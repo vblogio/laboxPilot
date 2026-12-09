@@ -87,8 +87,12 @@ func authentication(ctx context.Context, mode, dataDir, registration string) (*a
 		return nil, nil, err
 	}
 	a.OIDC = o
+	clientAuth := "client_secret_basic"
+	if cfg.ClientSecret == "" {
+		clientAuth = "aucune (client public, PKCE seul : OIDC_CLIENT_SECRET absent)"
+	}
 	slog.Info("authentification OIDC activée", "issuer", cfg.Issuer, "client_id", cfg.ClientID,
-		"groups", cfg.AllowedGroups, "admin_groups", policy.AdminGroups)
+		"client_auth", clientAuth, "groups", cfg.AllowedGroups, "admin_groups", policy.AdminGroups)
 	return a, accounts, nil
 }
 
