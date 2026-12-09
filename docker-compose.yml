@@ -13,7 +13,7 @@ services:
       DOCKER_HOST: tcp://docker-proxy:2375
       # URL publique (HTTPS) servie par le reverse proxy, affichée par « token create ».
       PUBLIC_URL: ${PUBLIC_URL:-http://localhost:8080}
-      # Images des instances (à construire : docker compose --profile images build).
+      # Images des instances (construites par les services image-* ci-dessous).
       IMAGE_DEBIAN: ${IMAGE_DEBIAN:-laboxpilot/debian:13}
       IMAGE_UBUNTU: ${IMAGE_UBUNTU:-laboxpilot/ubuntu:24.04}
       # Interface web : authentification (local, oidc, both, none), inscriptions, administrateur initial.
@@ -49,7 +49,13 @@ services:
     security_opt:
       - no-new-privileges:true
     depends_on:
-      - docker-proxy
+      docker-proxy:
+        condition: service_started
+      # Images d'instances construites (ou reconstruites depuis le cache) avant le démarrage.
+      image-debian:
+        condition: service_completed_successfully
+      image-ubuntu:
+        condition: service_completed_successfully
     networks:
       - traefik-net
       - backend
@@ -72,21 +78,30 @@ services:
     networks:
       - backend
 
-  # Construction des images d'instances : docker compose --profile images build
+  # Images d'instances : construites automatiquement par « docker compose up -d »
+  # (pull_policy: build, jamais tirées d'un registre). Le conteneur ne fait que
+  # « true » et s'arrête aussitôt : il n'existe que pour porter la construction.
+  # Construction seule : docker compose build image-debian image-ubuntu
   image-debian:
-    profiles: ["images"]
     build:
       context: images/debian
       args:
         EXTRA_PACKAGES: ${EXTRA_PACKAGES:-}
     image: ${IMAGE_DEBIAN:-laboxpilot/debian:13}
+    pull_policy: build
+    entrypoint: ["true"]
+    restart: "no"
+    network_mode: none
   image-ubuntu:
-    profiles: ["images"]
     build:
       context: images/ubuntu
       args:
         EXTRA_PACKAGES: ${EXTRA_PACKAGES:-}
     image: ${IMAGE_UBUNTU:-laboxpilot/ubuntu:24.04}
+    pull_policy: build
+    entrypoint: ["true"]
+    restart: "no"
+    network_mode: none
 
 networks:
   traefik-net:

@@ -14,6 +14,7 @@ type fakeEngine struct {
 	calls     []string
 	specs     map[string]docker.Spec
 	failStart bool
+	createErr error
 }
 
 func (f *fakeEngine) rec(s string) { f.calls = append(f.calls, s) }
@@ -25,6 +26,9 @@ func (f *fakeEngine) RemoveNetwork(_ context.Context, n string) error { f.rec("n
 func (f *fakeEngine) RemoveVolume(_ context.Context, n string) error  { f.rec("vol-" + n); return nil }
 func (f *fakeEngine) CreateContainer(_ context.Context, n string, s docker.Spec) (string, error) {
 	f.rec("ctr+" + n)
+	if f.createErr != nil {
+		return "", f.createErr
+	}
 	if f.specs == nil {
 		f.specs = map[string]docker.Spec{}
 	}
@@ -165,5 +169,31 @@ func TestToolEnabled(t *testing.T) {
 	i.Tools = []string{"read_file"}
 	if i.ToolEnabled("exec") || !i.ToolEnabled("read_file") {
 		t.Fatal("liste explicite ignorée")
+	}
+}
+
+func TestCreateImageMissing(t *testing.T) {
+	eng := &fakeEngine{createErr: &docker.Error{Status: 404, Message: "No such image: laboxpilot/debian:13"}}
+	m, err := Open(t.TempDir(), eng, images)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = m.Create(context.Background(), "dev", "debian", Options{})
+	if !errors.Is(err, ErrImageMissing) {
+		t.Fatalf("attendu ErrImageMissing, obtenu %v", err)
+	}
+	if !strings.Contains(err.Error(), "laboxpilot/debian:13") {
+		t.Errorf("message sans le nom de l'image : %v", err)
+	}
+	if !slices.Contains(eng.calls, "net-"+NetworkName("dev")) {
+		t.Errorf("réseau non retiré : %v", eng.calls)
+	}
+	if len(m.List()) != 0 {
+		t.Errorf("instance conservée malgré l'échec")
+	}
+	// Une autre erreur 404 n'est pas confondue avec une image absente.
+	eng.createErr = &docker.Error{Status: 404, Message: "network not found"}
+	if _, err = m.Create(context.Background(), "dev", "debian", Options{}); errors.Is(err, ErrImageMissing) || err == nil {
+		t.Fatalf("erreur inattendue : %v", err)
 	}
 }

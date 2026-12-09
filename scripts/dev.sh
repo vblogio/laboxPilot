@@ -6,7 +6,7 @@
 #   PORT=8093 bash scripts/dev.sh
 #
 # Les images d'instances (laboxpilot/debian:13, laboxpilot/ubuntu:24.04) doivent
-# exister : « docker compose --profile images build » les crée.
+# exister : « docker compose build image-debian image-ubuntu » les crée.
 
 cd "$(dirname "$0")/.." || exit 1
 PORT="${PORT:-8092}"
@@ -21,5 +21,5 @@ if [ -z "$DOCKER_HOST" ]; then
 fi
 mkdir -p "$DATA_DIR"
 echo "laBoxPilot dev : $PUBLIC_URL (données : $DATA_DIR, Docker : $DOCKER_HOST)"
-docker image inspect laboxpilot/debian:13 >/dev/null 2>&1 || echo "ATTENTION : image laboxpilot/debian:13 absente (docker compose --profile images build)"
+docker image inspect laboxpilot/debian:13 >/dev/null 2>&1 || echo "ATTENTION : image laboxpilot/debian:13 absente (docker compose build image-debian image-ubuntu)"
 exec go run ./cmd/laboxpilot serve
