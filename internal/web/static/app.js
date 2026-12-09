@@ -1244,7 +1244,8 @@ const TOOL_LABEL = {
   "ui:token.create": "création de jeton", "ui:token.revoke": "révocation de jeton",
   "ui:user.create": "création de compte", "ui:user.update": "modification de compte", "ui:user.delete": "suppression de compte",
   "ui:console.open": "console ouverte", "ui:console.close": "console fermée", "ui:console.watch": "console observée",
-  "ui:console.kill": "console coupée", "ui:recording.view": "session relue", "ui:recording.delete": "session supprimée",
+  "ui:console.kill": "console coupée", "ui:console.attach": "console rattachée", "ui:console.detach": "console détachée",
+  "ui:console.take": "main reprise sur une console", "ui:recording.view": "session relue", "ui:recording.delete": "session supprimée",
 };
 const MCP_TOOLS = ["exec", "read_file", "write_file", "list_dir"];
 
@@ -1661,57 +1662,98 @@ function termPage(main, title, ...tools) {
   return box;
 }
 
-function consoleAsRoot() { return new URLSearchParams(location.search).get("root") === "1"; }
+function consoleParams() { return new URLSearchParams(location.search); }
+function consoleAsRoot() { return consoleParams().get("root") === "1"; }
 
+// Console : ouvre une session (/console/<instance>) ou s'y rattache (?session=<id>). La session vit
+// sur le serveur : quitter la vue ne fait que la détacher, on la reprend depuis Sessions.
 async function viewConsole(main, name) {
-  await loadXterm();
-  const asRoot = consoleAsRoot();
-  const status = h("span", { class: "badge warn" }, "connexion…");
-  const rec = h("a", { class: "btn small hidden", href: "/recordings" }, "Voir l'enregistrement");
-  const box = termPage(main, `Console${asRoot ? " root" : ""} : ${name}`, asRoot ? h("span", { class: "badge bad" }, "root") : null, status, rec,
-    h("button", { class: "small", onclick: () => go("/") }, "Retour aux instances"));
-  const { term, fit } = newTerm({ cursorBlink: true });
-  term.open(box);
-  fit.fit();
-  const ws = new WebSocket(wsURL(`/api/instances/${encodeURIComponent(name)}/console?cols=${term.cols}&rows=${term.rows}${asRoot ? "&root=1" : ""}`));
-  ws.binaryType = "arraybuffer";
-  let opened = false;
-  ws.onopen = () => { opened = true; status.className = "badge ok"; status.textContent = "connectée, enregistrée"; term.focus(); };
-  ws.onmessage = (e) => term.write(new Uint8Array(e.data));
-  ws.onclose = () => {
-    status.className = "badge bad";
-    status.textContent = opened ? "session terminée" : "connexion refusée";
-    rec.classList.toggle("hidden", !opened);
-    term.write(opened ? "\r\n\x1b[2m[session terminée, voir Sessions]\x1b[0m\r\n"
-      : "\r\n\x1b[31mConnexion impossible : l'instance est-elle démarrée, et avez-vous le droit d'y accéder ?\x1b[0m\r\n");
-  };
-  term.onData((d) => { if (ws.readyState === 1) ws.send(utf8.encode(d)); });
-  term.onResize(({ cols, rows }) => { if (ws.readyState === 1) ws.send(JSON.stringify({ type: "resize", cols, rows })); });
-  const ro = new ResizeObserver(() => fit.fit());
-  ro.observe(box);
-  cleanup = () => { ro.disconnect(); ws.onclose = null; ws.close(); term.dispose(); };
+  const sid = consoleParams().get("session");
+  await termSession(main, {
+    title: `Console${consoleAsRoot() ? " root" : ""} : ${name}`, root: consoleAsRoot(), open: !sid,
+    url: sid ? `/api/console/sessions/${encodeURIComponent(sid)}/attach` : `/api/instances/${encodeURIComponent(name)}/console`,
+  });
 }
 
-// Supervision en direct, en lecture seule.
+// Supervision en direct, en lecture seule (administrateurs).
 async function viewWatch(main, id) {
+  await termSession(main, { title: "Supervision en direct", view: true, url: `/api/console/sessions/${encodeURIComponent(id)}/watch` });
+}
+
+const plain = (s) => String(s).replace(/[\x00-\x1f\x7f]/g, ""); // texte du serveur écrit dans le terminal
+
+async function termSession(main, o) {
   await loadXterm();
+  let sid = null, control = false, ended = null, opened = false;
   const status = h("span", { class: "badge warn" }, "connexion…");
-  const box = termPage(main, "Supervision en direct", status,
-    h("button", { class: "small danger", onclick: async () => {
-      if (await confirmBox("Terminer cette session ?", "Le shell de l'utilisateur sera fermé immédiatement.", "Terminer")) {
-        try { await api("DELETE", `/api/console/sessions/${id}`); toast("Session terminée"); } catch (e) { toast(e.message); }
-      }
-    } }, "Terminer la session"),
-    h("button", { class: "small", onclick: () => go("/recordings") }, "Retour"));
-  const { term, fit } = newTerm({ disableStdin: true, cursorBlink: false });
+  const rootBadge = h("span", { class: "badge bad" + (o.root ? "" : " hidden") }, "root");
+  const takeBtn = h("button", { class: "small primary hidden", title: "Cet onglet reprend la saisie ; l'autre passe en lecture seule",
+    onclick: () => send({ type: "take" }) }, "Prendre la main");
+  const again = h("button", { class: "small primary hidden", onclick: () => render() }, "Se rattacher");
+  const recBtn = h("button", { class: "small hidden", onclick: () => go(`/recordings/${sid}`) }, "Voir l'enregistrement");
+  const kill = h("button", { class: "small danger", disabled: true, onclick: async () => {
+    if (await confirmBox("Terminer cette session ?", "Le shell et les processus lancés dedans sont arrêtés. L'enregistrement est conservé.", "Terminer")) {
+      try { await api("DELETE", `/api/console/sessions/${sid}`); } catch (e) { toast(e.message); }
+    }
+  } }, "Terminer");
+  const leave = h("button", { class: "small", title: o.view ? "" : "La session continue sur le serveur : on s'y rattache depuis Sessions",
+    onclick: () => go("/recordings") }, o.view ? "Retour" : "Détacher");
+  const box = termPage(main, o.title, rootBadge, status, takeBtn, again, recBtn, leave, kill);
+  const { term, fit } = newTerm({ cursorBlink: !o.view, disableStdin: !!o.view });
   term.open(box);
   fit.fit();
-  const ws = new WebSocket(wsURL(`/api/console/sessions/${encodeURIComponent(id)}/watch`));
+  const q = o.open ? `?cols=${term.cols}&rows=${term.rows}${o.root ? "&root=1" : ""}` : "";
+  const ws = new WebSocket(wsURL(o.url + q));
   ws.binaryType = "arraybuffer";
-  let opened = false;
-  ws.onopen = () => { opened = true; status.className = "badge ok"; status.textContent = "en direct (lecture seule)"; };
-  ws.onmessage = (e) => term.write(new Uint8Array(e.data));
-  ws.onclose = () => { status.className = "badge bad"; status.textContent = opened ? "session terminée" : "session introuvable"; };
+  function send(m) { if (ws.readyState === 1) ws.send(JSON.stringify(m)); }
+  function paint() {
+    if (ended != null || !opened) return;
+    if (o.view) { status.className = "badge acc"; status.textContent = "en direct (lecture seule)"; }
+    else if (control) { status.className = "badge ok"; status.textContent = "attachée, enregistrée"; }
+    else { status.className = "badge warn"; status.textContent = "lecture seule : un autre onglet a la main"; }
+    takeBtn.classList.toggle("hidden", !!o.view || control);
+  }
+  ws.onopen = () => { opened = true; paint(); };
+  ws.onmessage = (e) => {
+    if (typeof e.data !== "string") { term.write(new Uint8Array(e.data)); return; }
+    let m;
+    try { m = JSON.parse(e.data); } catch { return; }
+    if (m.type === "hello") {
+      sid = m.id;
+      kill.disabled = false;
+      rootBadge.classList.toggle("hidden", !m.root);
+      // L'adresse désigne désormais la session : recharger la page ou y revenir s'y rattache.
+      if (o.open) history.replaceState({}, "", `/console/${encodeURIComponent(m.instance)}?session=${encodeURIComponent(m.id)}${m.root ? "&root=1" : ""}`);
+    } else if (m.type === "control") {
+      control = !!m.control;
+      if (control) { send({ type: "resize", cols: term.cols, rows: term.rows }); term.focus(); }
+      else if (m.by) toast(`${m.by} a pris la main dans un autre onglet : celui-ci passe en lecture seule`);
+    } else if (m.type === "end") {
+      ended = m.reason || "session terminée";
+    }
+    paint();
+  };
+  ws.onclose = () => {
+    takeBtn.classList.add("hidden");
+    kill.disabled = true;
+    status.className = "badge bad";
+    if (ended != null) {
+      status.textContent = "session terminée";
+      leave.textContent = "Retour";
+      recBtn.classList.toggle("hidden", !sid);
+      term.write(`\r\n\x1b[2m[session terminée : ${plain(ended)}]\x1b[0m\r\n`);
+    } else if (opened) {
+      status.textContent = "déconnectée";
+      again.classList.toggle("hidden", !!o.view || !sid);
+      term.write("\r\n\x1b[33m[connexion perdue : la session continue sur le serveur]\x1b[0m\r\n");
+    } else {
+      status.textContent = o.open ? "connexion refusée" : "session introuvable";
+      term.write(o.open ? "\r\n\x1b[31mConnexion impossible : l'instance est-elle démarrée, et avez-vous le droit d'y accéder ?\x1b[0m\r\n"
+        : "\r\n\x1b[31mSession introuvable ou terminée : voir Sessions.\x1b[0m\r\n");
+    }
+  };
+  term.onData((d) => { if (control && ws.readyState === 1) ws.send(utf8.encode(d)); });
+  term.onResize(({ cols, rows }) => { if (control) send({ type: "resize", cols, rows }); });
   const ro = new ResizeObserver(() => fit.fit());
   ro.observe(box);
   cleanup = () => { ro.disconnect(); ws.onclose = null; ws.close(); term.dispose(); };
@@ -1735,18 +1777,33 @@ async function viewRecordings(main) {
     const [sessions, recs] = await Promise.all([api("GET", "/api/console/sessions"), api("GET", "/api/recordings")]);
     live.classList.toggle("hidden", !sessions.length);
     if (sessions.length) {
-      live.replaceChildren(h("h2", {}, "En cours"), h("table", {},
-        h("thead", {}, h("tr", {}, ["Instance", "Utilisateur", "Depuis", "Superviseurs", ""].map((x) => h("th", {}, x)))),
-        h("tbody", {}, sessions.map((s) => h("tr", {},
-          h("td", {}, h("strong", {}, s.instance)), h("td", {}, s.userName || s.user), h("td", {}, ago(s.start)), h("td", {}, s.watchers),
-          h("td", {},
-            me.admin ? h("button", { class: "small primary", onclick: () => go(`/watch/${s.id}`) }, "Superviser") : null, " ",
-            h("button", { class: "small danger", onclick: async () => {
-              if (await confirmBox("Terminer cette session ?", `La console de « ${s.userName || s.user} » sur ${s.instance} sera fermée.`, "Terminer")) {
-                try { await api("DELETE", `/api/console/sessions/${s.id}`); } catch (e) { toast(e.message); }
-                reload();
-              }
-            } }, "Terminer")))))));
+      live.replaceChildren(h("h2", {}, "En cours"),
+        h("p", { class: "muted hint" }, "Quitter une console ne la ferme pas : le shell et l'enregistrement continuent, on s'y rattache ici. "
+          + "Un seul onglet a la main à la fois ; « Terminer » arrête le shell."),
+        h("table", {},
+        h("thead", {}, h("tr", {}, ["Instance", "Utilisateur", "Ouverte", "État", "Fermeture auto", ""].map((x) => h("th", {}, x)))),
+        h("tbody", {}, sessions.map((s) => {
+          const mine = s.user === me.user.id;
+          return h("tr", {},
+            h("td", {}, h("strong", {}, s.instance), s.root ? [" ", h("span", { class: "badge bad" }, "root")] : null),
+            h("td", {}, s.userName || s.user),
+            h("td", { title: fmtDate(s.start) }, ago(s.start)),
+            h("td", {},
+              s.attached ? h("span", { class: "badge ok", title: s.controller ? `la main : ${s.controller}` : "" }, s.attached > 1 ? `attachée (${s.attached} onglets)` : "attachée")
+                : h("span", { class: "badge warn", title: fmtDate(s.detachedSince) }, `détachée ${ago(s.detachedSince)}`),
+              s.watchers ? [" ", h("span", { class: "badge acc" }, `${s.watchers} superviseur${s.watchers > 1 ? "s" : ""}`)] : null),
+            h("td", { title: s.closesAt ? fmtDate(s.closesAt) : "" }, s.closesAt ? `dans ${fmtDur(Math.max(0, (new Date(s.closesAt) - Date.now()) / 1000))}` : "-"),
+            h("td", {},
+              h("button", { class: "small primary", title: mine ? "" : `Session de ${s.userName || s.user} : vous prendrez la main`,
+                onclick: () => go(`/console/${encodeURIComponent(s.instance)}?session=${encodeURIComponent(s.id)}${s.root ? "&root=1" : ""}`) }, "Se rattacher"), " ",
+              me.admin && !mine ? [h("button", { class: "small", onclick: () => go(`/watch/${s.id}`) }, "Superviser"), " "] : null,
+              h("button", { class: "small danger", onclick: async () => {
+                if (await confirmBox("Terminer cette session ?", `La console de « ${s.userName || s.user} » sur ${s.instance} sera fermée (shell et processus lancés dedans).`, "Terminer")) {
+                  try { await api("DELETE", `/api/console/sessions/${s.id}`); } catch (e) { toast(e.message); }
+                  reload();
+                }
+              } }, "Terminer")));
+        }))));
     }
     if (!recs.length) { body.replaceChildren(h("div", { class: "empty" }, "Aucune session enregistrée. Ouvrez la console d'une instance démarrée.")); return; }
     body.replaceChildren(h("table", {},
