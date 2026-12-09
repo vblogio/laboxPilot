@@ -184,6 +184,7 @@ func serve() {
 		Instances: mgr, Tokens: tk, Audit: al, AuditFile: filepath.Join(cfg.DataDir, "audit", "audit.jsonl"),
 		Auth: a, Accounts: accounts, Mode: mode, OIDCName: env("OIDC_NAME", "SSO"),
 		Version: version, PublicURL: cfg.PublicURL, Registration: registration,
+		Metrics: eng,
 	}
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) { fmt.Fprintln(w, "ok") })

@@ -57,6 +57,16 @@ const (
 // setuid n'élèvent pas les droits).
 var RootCaps = []string{"CHOWN", "DAC_OVERRIDE", "FOWNER", "FSETID", "SETUID", "SETGID", "SETFCAP", "KILL", "AUDIT_WRITE"}
 
+// Bornes des ressources d'une instance.
+const (
+	MinMemoryMB = 256
+	MaxMemoryMB = 262144
+	MinCPUs     = 0.1
+	MaxCPUs     = 128
+	MinPids     = 32
+	MaxPids     = 65536
+)
+
 var nameRe = regexp.MustCompile(`^[a-z]([a-z0-9-]{0,29}[a-z0-9])?$`)
 
 // ContainerName, NetworkName et VolumeName donnent les noms Docker d'une instance.
@@ -359,12 +369,12 @@ func (m *Manager) Create(ctx context.Context, name, distro string, o Options) (I
 		o.Pids = 512
 	}
 	switch {
-	case o.MemoryMB < 256 || o.MemoryMB > 262144:
-		return Instance{}, invalid("mémoire entre 256 et 262144 Mo")
-	case o.CPUs < 0.1 || o.CPUs > 128:
-		return Instance{}, invalid("CPU entre 0,1 et 128")
-	case o.Pids < 32 || o.Pids > 65536:
-		return Instance{}, invalid("processus entre 32 et 65536")
+	case o.MemoryMB < MinMemoryMB || o.MemoryMB > MaxMemoryMB:
+		return Instance{}, invalid("mémoire entre %d et %d Mo", MinMemoryMB, MaxMemoryMB)
+	case o.CPUs < MinCPUs || o.CPUs > MaxCPUs:
+		return Instance{}, invalid("CPU entre 0,1 et %d", MaxCPUs)
+	case o.Pids < MinPids || o.Pids > MaxPids:
+		return Instance{}, invalid("processus entre %d et %d", MinPids, MaxPids)
 	}
 	for _, t := range o.Tools {
 		if !slices.Contains(KnownTools, t) {

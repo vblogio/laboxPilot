@@ -457,3 +457,74 @@ func (c *Client) GetFile(ctx context.Context, name, file string, max int64) ([]b
 	}
 	return io.ReadAll(io.LimitReader(tr, max+1))
 }
+
+// Stats est l'usage instantané d'un conteneur.
+type Stats struct {
+	MemBytes  int64   // mémoire utilisée, hors cache de pages inactif
+	MemLimit  int64   // limite vue par le noyau
+	CPUs      float64 // processeurs consommés (1.5 = un cœur et demi)
+	OnlineCPU int
+}
+
+// Stats lit l'usage d'un conteneur (GET /containers/{name}/stats?stream=false :
+// Docker prend deux mesures à une seconde d'intervalle environ).
+func (c *Client) Stats(ctx context.Context, name string) (Stats, error) {
+	type cpu struct {
+		Usage struct {
+			Total uint64 `json:"total_usage"`
+		} `json:"cpu_usage"`
+		System uint64 `json:"system_cpu_usage"`
+		Online int    `json:"online_cpus"`
+	}
+	var out struct {
+		CPU    cpu `json:"cpu_stats"`
+		PreCPU cpu `json:"precpu_stats"`
+		Mem    struct {
+			Usage int64            `json:"usage"`
+			Limit int64            `json:"limit"`
+			Stats map[string]int64 `json:"stats"`
+		} `json:"memory_stats"`
+	}
+	if err := c.call(ctx, http.MethodGet, "/containers/"+url.PathEscape(name)+"/stats", url.Values{"stream": {"false"}}, nil, &out); err != nil {
+		return Stats{}, err
+	}
+	return statsFrom(out.CPU.Usage.Total, out.PreCPU.Usage.Total, out.CPU.System, out.PreCPU.System, out.CPU.Online,
+		out.Mem.Usage, out.Mem.Limit, out.Mem.Stats), nil
+}
+
+// statsFrom applique le calcul de « docker stats » : part du temps système
+// consommée par le conteneur, rapportée au nombre de processeurs ; mémoire
+// sans le cache inactif (inactive_file en cgroup v2, total_inactive_file en v1).
+func statsFrom(cpuTotal, preTotal, sys, preSys uint64, online int, mem, limit int64, ms map[string]int64) Stats {
+	s := Stats{MemLimit: limit, OnlineCPU: online}
+	if sys > preSys && cpuTotal >= preTotal && online > 0 {
+		s.CPUs = float64(cpuTotal-preTotal) / float64(sys-preSys) * float64(online)
+	}
+	cache := ms["inactive_file"]
+	if v, ok := ms["total_inactive_file"]; ok {
+		cache = v
+	}
+	if cache < mem {
+		mem -= cache
+	}
+	s.MemBytes = mem
+	return s
+}
+
+// HostInfo décrit les ressources de l'hôte Docker.
+type HostInfo struct {
+	CPUs     int
+	MemBytes int64
+}
+
+// Info lit les ressources de l'hôte (GET /info ; INFO=1 sur docker-socket-proxy).
+func (c *Client) Info(ctx context.Context) (HostInfo, error) {
+	var out struct {
+		NCPU     int   `json:"NCPU"`
+		MemTotal int64 `json:"MemTotal"`
+	}
+	if err := c.call(ctx, http.MethodGet, "/info", nil, nil, &out); err != nil {
+		return HostInfo{}, err
+	}
+	return HostInfo{CPUs: out.NCPU, MemBytes: out.MemTotal}, nil
+}

@@ -200,3 +200,25 @@ func TestCreateContainerPublishesPorts(t *testing.T) {
 		t.Fatalf("publication inattendue : %v", body)
 	}
 }
+
+func TestStats(t *testing.T) {
+	c := NewWithTransport(rtFunc(func(r *http.Request) (*http.Response, error) {
+		if r.URL.Path != "/containers/laboxpilot-dev/stats" || r.URL.Query().Get("stream") != "false" {
+			t.Errorf("requête = %s", r.URL)
+		}
+		return reply(200, `{"cpu_stats":{"cpu_usage":{"total_usage":3000},"system_cpu_usage":20000,"online_cpus":4},
+			"precpu_stats":{"cpu_usage":{"total_usage":1000},"system_cpu_usage":10000},
+			"memory_stats":{"usage":300000000,"limit":2147483648,"stats":{"inactive_file":100000000}}}`), nil
+	}))
+	s, err := c.Stats(context.Background(), "laboxpilot-dev")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if s.CPUs != 0.8 || s.MemBytes != 200000000 || s.MemLimit != 2147483648 {
+		t.Fatalf("stats = %+v", s)
+	}
+	// Première mesure (pas de précédente) : CPU nul, pas de division par zéro.
+	if s := statsFrom(5, 0, 10, 0, 0, 10, 20, nil); s.CPUs != 0 || s.MemBytes != 10 {
+		t.Fatalf("statsFrom = %+v", s)
+	}
+}

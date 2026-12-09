@@ -364,3 +364,48 @@ func TestPortsAdminSeulement(t *testing.T) {
 		t.Fatalf("après retrait : %+v", v)
 	}
 }
+
+type fakeMetrics struct{ infoErr error }
+
+func (fakeMetrics) Stats(_ context.Context, name string) (docker.Stats, error) {
+	if name == "laboxpilot-arretee" {
+		return docker.Stats{}, nil
+	}
+	return docker.Stats{MemBytes: 300 << 20, MemLimit: 2048 << 20, CPUs: 0.25}, nil
+}
+func (f fakeMetrics) Info(context.Context) (docker.HostInfo, error) {
+	return docker.HostInfo{CPUs: 8, MemBytes: 16 << 30}, f.infoErr
+}
+
+func TestInstanceStats(t *testing.T) {
+	ts, s := setup(t)
+	admin := newClient(t, ts.URL)
+	admin.want(201, "POST", "/auth/local/register", map[string]string{"username": "alice", "name": "Alice", "password": "motdepasse-alice"})
+	admin.want(201, "POST", "/api/admin/users", map[string]string{"username": "bob", "name": "Bob", "password": "motdepasse-bob-1"})
+	bob := login(t, ts.URL, "bob", "motdepasse-bob-1")
+	admin.want(201, "POST", "/api/instances", map[string]any{"name": "web", "distro": "debian"})
+	admin.want(201, "POST", "/api/instances", map[string]any{"name": "arretee", "distro": "debian"})
+	bob.want(201, "POST", "/api/instances", map[string]any{"name": "bobbox", "distro": "debian"})
+
+	var st statsResponse
+	json.Unmarshal(admin.want(200, "GET", "/api/instances/stats", nil), &st)
+	if st.Host != nil || len(st.Instances) != 0 {
+		t.Fatalf("sans Metrics : %+v", st)
+	}
+	s.Metrics = fakeMetrics{}
+	st = statsResponse{}
+	json.Unmarshal(admin.want(200, "GET", "/api/instances/stats", nil), &st)
+	if st.Host == nil || st.Host.CPUs != 8 || st.Host.MemMB != 16384 || len(st.Instances) != 2 || st.Instances["web"].MemMB != 300 || st.Instances["web"].CPUs != 0.25 {
+		t.Fatalf("admin : %+v", st)
+	}
+	st = statsResponse{}
+	json.Unmarshal(bob.want(200, "GET", "/api/instances/stats", nil), &st)
+	if len(st.Instances) != 1 || st.Instances["bobbox"].MemMB == 0 {
+		t.Fatalf("bob ne voit que ses instances : %+v", st)
+	}
+	var me meResponse
+	json.Unmarshal(bob.want(200, "GET", "/api/me", nil), &me)
+	if me.Limits.MinMemoryMB != 256 || me.Limits.MinCPUs != 0.1 {
+		t.Fatalf("limites : %+v", me.Limits)
+	}
+}

@@ -68,6 +68,7 @@ services:
     restart: unless-stopped
     environment:
       CONTAINERS: 1
+      INFO: 1 # GET /info en lecture : CPU et mémoire de l'hôte (jauges)
       NETWORKS: 1
       VOLUMES: 1
       EXEC: 1
