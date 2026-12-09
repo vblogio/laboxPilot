@@ -354,7 +354,8 @@ async function viewInstances(main) {
   if (!main.isConnected) return; // vue quittée pendant le chargement
   timer = setInterval(() => reload().catch(() => {}), 8000);
   const stopBeats = followBeats(conn);
-  cleanup = () => stopBeats();
+  const stopGauges = followGauges();
+  cleanup = () => { stopBeats(); stopGauges(); };
 }
 
 // --- Heartbeat d'activité --------------------------------------------------------------------
@@ -465,6 +466,80 @@ function followBeats(conn) {
   return () => { closed = true; clearTimeout(retry); clearInterval(tick); if (es) es.close(); beats.els.clear(); };
 }
 
+// --- Jauges RAM / vCPU ---------------------------------------------------------------------
+/* Sur chaque carte : la barre représente l'allocation (limite du conteneur), le remplissage
+   l'usage réel mesuré par Docker (instance démarrée), le trait « min » le minimum autorisé.
+   Info-bulle : allocation en multiple du minimum et part de l'hôte (si Docker la donne).
+   Mesures : GET /api/instances/stats toutes les 5 s tant que la vue est affichée. */
+
+const gauges = { usage: new Map(), host: null, els: new Map() }; // instance → usage / ressources hôte / élément
+
+function fmtMB(mb) {
+  if (mb < 1024) return `${Math.round(mb)} Mo`;
+  return `${(mb / 1024).toLocaleString("fr-FR", { maximumFractionDigits: 1 })} Go`;
+}
+const fmtCPU = (n) => n.toLocaleString("fr-FR", { maximumFractionDigits: n < 1 ? 2 : 1 });
+const pct = (a, b) => Math.max(0, Math.min(100, b > 0 ? (a / b) * 100 : 0));
+
+function gaugeRow(label) {
+  const fill = h("span", { class: "g-fill" });
+  const min = h("span", { class: "g-min" });
+  const bar = h("span", { class: "g-bar" }, fill, min);
+  const val = h("span", { class: "g-val" });
+  const row = h("div", { class: "g-row", role: "img" }, h("span", { class: "g-label" }, label), bar, val);
+  return { row, fill, min, val };
+}
+
+function paintGauges(el) {
+  const i = el._inst, u = gauges.usage.get(i.name), host = gauges.host, L = me.limits;
+  const running = i.status === "running";
+  const rows = [
+    { g: el._ram, used: u && u.memMB, alloc: i.memoryMB, min: L.minMemoryMB, fmt: fmtMB, hostTotal: host && host.memMB, unit: "" },
+    { g: el._cpu, used: u && u.cpus, alloc: i.cpus, min: L.minCPUs, fmt: fmtCPU, hostTotal: host && host.cpus, unit: " vCPU" },
+  ];
+  for (const r of rows) {
+    const p = r.used != null ? pct(r.used, r.alloc) : 0;
+    r.g.fill.style.width = p + "%";
+    r.g.fill.dataset.level = p >= 95 ? "crit" : p >= 80 ? "high" : "ok";
+    r.g.min.style.left = pct(r.min, r.alloc) + "%";
+    r.g.row.classList.toggle("idle", !running || r.used == null);
+    r.g.val.textContent = (running && r.used != null ? `${r.fmt(r.used)} / ` : "") + r.fmt(r.alloc) + r.unit;
+    const times = r.alloc / r.min;
+    const tip = [`Alloué : ${r.fmt(r.alloc)}${r.unit}, soit ${times.toLocaleString("fr-FR", { maximumFractionDigits: 1 })} × le minimum (${r.fmt(r.min)}${r.unit})`];
+    if (r.hostTotal) tip.push(`${pct(r.alloc, r.hostTotal).toLocaleString("fr-FR", { maximumFractionDigits: 1 })} % de l'hôte (${r.fmt(r.hostTotal)}${r.unit})`);
+    if (running && r.used != null) tip.push(`Utilisé : ${r.fmt(r.used)}${r.unit} (${Math.round(p)} % de l'allocation)`);
+    else tip.push(running ? "Usage : mesure en cours" : "Usage : instance arrêtée");
+    r.g.row.title = tip.join("\n");
+    r.g.row.setAttribute("aria-label", tip.join(". "));
+  }
+}
+
+function gaugesEl(i) {
+  const ram = gaugeRow("RAM"), cpu = gaugeRow("vCPU");
+  const el = h("div", { class: "gauges" }, ram.row, cpu.row);
+  Object.assign(el, { _inst: i, _ram: ram, _cpu: cpu });
+  gauges.els.set(i.name, el);
+  paintGauges(el);
+  return el;
+}
+
+// Interroge les mesures tant que la vue Instances est affichée ; renvoie la fonction d'arrêt.
+function followGauges() {
+  let stopped = false, t = null;
+  async function poll() {
+    try {
+      const st = await api("GET", "/api/instances/stats");
+      if (stopped) return;
+      gauges.host = st.host || null;
+      gauges.usage = new Map(Object.entries(st.instances || {}));
+      for (const [, el] of gauges.els) if (el.isConnected) paintGauges(el);
+    } catch { /* mesure indisponible : les jauges montrent l'allocation seule */ }
+    if (!stopped) t = setTimeout(poll, 5000);
+  }
+  poll();
+  return () => { stopped = true; clearTimeout(t); gauges.els.clear(); };
+}
+
 // --- docker-compose équivalent ----------------------------------------------------------------
 /* Panneau latéral de la vue Instances : pour chaque instance, le fichier docker compose
    équivalent (généré côté serveur à partir de la même description que le conteneur créé),
@@ -536,8 +611,8 @@ function instanceCard(i, reload, panel) {
       h("span", { class: "badge " + (running ? "ok" : "warn") }, running ? "démarrée" : i.status === "exited" ? "arrêtée" : i.status),
       beatEl(i.name)),
     i.description ? h("p", { class: "muted" }, i.description) : null,
-    h("div", { class: "meta" }, h("span", {}, i.distro), h("span", {}, `${i.memoryMB} Mo`), h("span", {}, `${i.cpus} CPU`),
-      h("span", {}, `${i.pids} proc.`), i.owner ? null : h("span", {}, "créée en CLI")),
+    h("div", { class: "meta" }, h("span", {}, i.distro), h("span", {}, `${i.pids} proc.`), i.owner ? null : h("span", {}, "créée en CLI")),
+    gaugesEl(i),
     h("div", { class: "meta" }, i.tools.map((t) => h("span", { class: "badge acc" }, t)),
       i.root ? h("span", { class: "badge bad", title: "Commandes en root autorisées (console root, exec avec as_root)" }, "accès root") : null),
     i.ports && i.ports.length ? h("div", { class: "meta ports" }, i.ports.map((p) => h("span", {

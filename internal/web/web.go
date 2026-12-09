@@ -35,6 +35,7 @@ import (
 
 	"github.com/vLab-BZH/laboxpilot/internal/audit"
 	"github.com/vLab-BZH/laboxpilot/internal/auth"
+	"github.com/vLab-BZH/laboxpilot/internal/docker"
 	"github.com/vLab-BZH/laboxpilot/internal/instances"
 	"github.com/vLab-BZH/laboxpilot/internal/recordings"
 	"github.com/vLab-BZH/laboxpilot/internal/tokens"
@@ -68,8 +69,22 @@ type Server struct {
 	OpenTTY     OpenTTYFunc
 	RecordInput bool // enregistrer aussi la saisie (capte les mots de passe tapés)
 
+	// Metrics : usage des conteneurs et ressources de l'hôte (jauges) ; nil : pas de mesure.
+	Metrics Metrics
+
 	liveMu sync.Mutex
 	live   map[string]*liveSession
+
+	hostMu   sync.Mutex
+	host     *docker.HostInfo
+	hostErr  error
+	hostSeen time.Time
+}
+
+// Metrics est ce que les jauges attendent de Docker (docker.Client le satisfait).
+type Metrics interface {
+	Stats(ctx context.Context, container string) (docker.Stats, error)
+	Info(ctx context.Context) (docker.HostInfo, error)
 }
 
 // Handler renvoie le gestionnaire de l'interface : API, authentification et fichiers statiques.
@@ -77,6 +92,7 @@ func (s *Server) Handler() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /api/me", s.me)
 	mux.HandleFunc("GET /api/instances", s.listInstances)
+	mux.HandleFunc("GET /api/instances/stats", s.instanceStats)
 	mux.HandleFunc("POST /api/instances", s.createInstance)
 	mux.HandleFunc("POST /api/instances/{name}/start", s.startInstance)
 	mux.HandleFunc("POST /api/instances/{name}/stop", s.stopInstance)
@@ -283,6 +299,7 @@ type meResponse struct {
 	Tools        []string `json:"tools"`
 	DefaultTools []string `json:"defaultTools"`
 	Console      bool     `json:"console"`
+	Limits       limits   `json:"limits"`
 	RecordInput  bool     `json:"recordInput,omitempty"`
 
 	User        *meUser `json:"user,omitempty"`
@@ -290,6 +307,14 @@ type meResponse struct {
 	Logout      string  `json:"logout,omitempty"`
 	CanChangePW bool    `json:"canChangePassword,omitempty"`
 	Pending     int     `json:"pending,omitempty"`
+}
+
+// limits : bornes des ressources d'une instance (jauges, formulaire de création).
+type limits struct {
+	MinMemoryMB int     `json:"minMemoryMB"`
+	MaxMemoryMB int     `json:"maxMemoryMB"`
+	MinCPUs     float64 `json:"minCPUs"`
+	MaxCPUs     float64 `json:"maxCPUs"`
 }
 
 type meUser struct {
@@ -307,6 +332,7 @@ func (s *Server) me(w http.ResponseWriter, r *http.Request) {
 		PublicURL: s.PublicURL, Distros: s.Instances.Distros(),
 		Tools: instances.KnownTools, DefaultTools: instances.DefaultTools,
 		Console: s.Recordings != nil && s.OpenTTY != nil, RecordInput: s.RecordInput,
+		Limits: limits{MinMemoryMB: instances.MinMemoryMB, MaxMemoryMB: instances.MaxMemoryMB, MinCPUs: instances.MinCPUs, MaxCPUs: instances.MaxCPUs},
 	}
 	if m.Local && s.Accounts != nil {
 		m.Setup = s.Accounts.NeedsSetup()
@@ -358,6 +384,80 @@ func (s *Server) listInstances(w http.ResponseWriter, r *http.Request) {
 			out = append(out, s.view(ctx, i))
 		}
 	}
+	writeJSON(w, http.StatusOK, out)
+}
+
+type usageView struct {
+	MemMB float64 `json:"memMB"` // mémoire utilisée (hors cache inactif)
+	CPUs  float64 `json:"cpus"`  // processeurs consommés
+}
+
+type hostView struct {
+	CPUs  int     `json:"cpus"`
+	MemMB float64 `json:"memMB"`
+}
+
+type statsResponse struct {
+	Host      *hostView            `json:"host,omitempty"` // absent si /info est refusé (INFO=0 sur le proxy)
+	Instances map[string]usageView `json:"instances"`      // instances démarrées visibles
+}
+
+// hostInfo garde les ressources de l'hôte 10 minutes (1 minute après un échec).
+func (s *Server) hostInfo(ctx context.Context) *docker.HostInfo {
+	s.hostMu.Lock()
+	defer s.hostMu.Unlock()
+	ttl := 10 * time.Minute
+	if s.hostErr != nil {
+		ttl = time.Minute
+	}
+	if s.hostSeen.IsZero() || time.Since(s.hostSeen) > ttl {
+		hi, err := s.Metrics.Info(ctx)
+		s.hostSeen, s.hostErr, s.host = time.Now(), err, nil
+		if err == nil {
+			s.host = &hi
+		} else {
+			slog.Warn("docker info (jauges : part de l'hôte indisponible)", "err", err)
+		}
+	}
+	return s.host
+}
+
+// instanceStats donne l'usage mémoire et CPU des instances démarrées visibles,
+// mesuré en parallèle (Docker prend environ une seconde par conteneur).
+func (s *Server) instanceStats(w http.ResponseWriter, r *http.Request) {
+	c, ok := s.need(w, r)
+	if !ok {
+		return
+	}
+	out := statsResponse{Instances: map[string]usageView{}}
+	if s.Metrics == nil {
+		writeJSON(w, http.StatusOK, out)
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
+	defer cancel()
+	if hi := s.hostInfo(ctx); hi != nil {
+		out.Host = &hostView{CPUs: hi.CPUs, MemMB: float64(hi.MemBytes) / (1 << 20)}
+	}
+	var mu sync.Mutex
+	var wg sync.WaitGroup
+	for _, i := range s.Instances.List() {
+		if !c.CanSee(i) {
+			continue
+		}
+		wg.Add(1)
+		go func(name string) {
+			defer wg.Done()
+			st, err := s.Metrics.Stats(ctx, instances.ContainerName(name))
+			if err != nil || st.MemLimit == 0 && st.MemBytes == 0 { // arrêtée ou absente
+				return
+			}
+			mu.Lock()
+			out.Instances[name] = usageView{MemMB: float64(st.MemBytes) / (1 << 20), CPUs: st.CPUs}
+			mu.Unlock()
+		}(i.Name)
+	}
+	wg.Wait()
 	writeJSON(w, http.StatusOK, out)
 }
 

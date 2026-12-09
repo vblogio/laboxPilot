@@ -341,3 +341,19 @@ pre.compose { margin: 4px 0 6px; font-size: 10.5px; line-height: 1.35; color: va
   .compose-panel { position: static; max-height: 60vh; }
 }
 @media (prefers-reduced-motion: reduce) { .compose-sec.hl { animation: none; } }
+
+/* Jauges RAM / vCPU des cartes d'instance */
+.gauges { display: grid; gap: 5px; margin: 2px 0 12px; }
+.g-row { display: grid; grid-template-columns: 38px minmax(60px, 1fr) auto; align-items: center; gap: 8px; font-size: 12px; }
+.g-label { color: var(--muted); font-weight: 600; font-size: 11px; letter-spacing: .03em; }
+.g-val { font-family: var(--mono); font-size: 11.5px; color: var(--fg); white-space: nowrap; }
+.g-bar { position: relative; height: 8px; border-radius: 999px; background: var(--panel-2); border: 1px solid var(--border); overflow: visible; }
+.g-fill { position: absolute; inset: 0 auto 0 0; width: 0; border-radius: 999px; background: var(--accent); transition: width .4s ease; }
+.g-fill[data-level=high] { background: var(--warn); }
+.g-fill[data-level=crit] { background: var(--danger); }
+.g-min { position: absolute; top: -3px; bottom: -3px; width: 2px; margin-left: -1px; background: var(--muted); border-radius: 1px; }
+.g-min::after { content: "min"; position: absolute; top: -12px; left: 50%; transform: translateX(-50%); font-size: 8.5px; color: var(--muted); line-height: 1; }
+.g-row:not(:first-child) .g-min::after { content: none; }
+.g-row.idle .g-bar { background: repeating-linear-gradient(135deg, var(--panel-2) 0 4px, transparent 4px 8px); }
+.g-row.idle .g-val { color: var(--muted); }
+@media (prefers-reduced-motion: reduce) { .g-fill { transition: none; } }
