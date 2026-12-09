@@ -1,0 +1,103 @@
+package instances
+
+import (
+	"encoding/json"
+	"fmt"
+	"regexp"
+	"sort"
+	"strings"
+
+	"github.com/vLab-BZH/laboxpilot/internal/docker"
+)
+
+// plainYAML : scalaires écrits sans guillemets (le reste passe en chaîne JSON,
+// qui est aussi du YAML valide).
+var plainYAML = regexp.MustCompile(`^[A-Za-z_/]([A-Za-z0-9_./:=-]*[A-Za-z0-9_./=-])?$`)
+
+// yamlReserved : mots que YAML interpréterait (booléens, nul).
+var yamlReserved = map[string]bool{"true": true, "false": true, "yes": true, "no": true, "on": true, "off": true, "null": true, "y": true, "n": true}
+
+func yq(s string) string {
+	if plainYAML.MatchString(s) && !yamlReserved[strings.ToLower(s)] {
+		return s
+	}
+	b, _ := json.Marshal(s)
+	return string(b)
+}
+
+func yflow(l []string) string {
+	q := make([]string, len(l))
+	for k, s := range l {
+		q[k] = yq(s)
+	}
+	return "[" + strings.Join(q, ", ") + "]"
+}
+
+// Compose rend la configuration de l'instance sous la forme d'un fichier
+// docker compose équivalent, déduit de la même description que le conteneur
+// réellement créé (spec) : image, limites, capacités, options de sécurité,
+// utilisateur, volume, réseau et ports. Lecture seule : laBoxPilot ne
+// l'utilise pas pour créer l'instance.
+func (i Instance) Compose() string {
+	s := spec(&i)
+	var b strings.Builder
+	w := func(format string, a ...any) { fmt.Fprintf(&b, format+"\n", a...) }
+	w("# laBoxPilot : instance %s (généré, lecture seule)", yq(i.Name))
+	w("services:")
+	w("  %s:", yq(i.Name))
+	w("    image: %s", yq(s.Image))
+	w("    container_name: %s", yq(ContainerName(i.Name)))
+	w("    hostname: %s", yq(s.Hostname))
+	w("    user: %s  # uid %d", yq(s.User), UID)
+	w("    working_dir: %s", yq(docker.WorkingDir))
+	w("    command: %s", yflow(s.Cmd))
+	w("    init: true")
+	w("    restart: %s", yq(docker.RestartPolicy))
+	if len(s.Env) > 0 {
+		w("    environment:")
+		for _, e := range s.Env {
+			w("      - %s", yq(e))
+		}
+	}
+	w("    mem_limit: %dm", s.MemoryBytes>>20)
+	w("    cpus: %g", float64(s.NanoCPUs)/1e9)
+	w("    pids_limit: %d", s.PidsLimit)
+	w("    cap_drop: %s", yflow(docker.CapDrop))
+	if len(s.CapAdd) > 0 {
+		w("    cap_add: %s  # accès root (apt)", yflow(s.CapAdd))
+	}
+	w("    security_opt:")
+	for _, o := range docker.SecurityOpt {
+		w("      - %s", yq(o))
+	}
+	w("    volumes:")
+	w("      - work:%s", docker.WorkingDir)
+	w("    networks:")
+	w("      - net")
+	if len(i.Ports) > 0 {
+		w("    ports:")
+		for _, p := range i.Ports {
+			w("      - %s", yq(p.String()))
+		}
+	}
+	keys := make([]string, 0, len(s.Labels))
+	for k := range s.Labels {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	w("    labels:")
+	for _, k := range keys {
+		w("      %s: %s", yq(k), yq(s.Labels[k]))
+	}
+	w("    logging:")
+	w("      driver: %s", yq(docker.LogDriver))
+	w("      options: {max-size: %s, max-file: %s}", yq(docker.LogMaxSize), yq(docker.LogMaxFile))
+	w("volumes:")
+	w("  work:")
+	w("    name: %s", yq(VolumeName(i.Name)))
+	w("networks:")
+	w("  net:")
+	w("    name: %s", yq(NetworkName(i.Name)))
+	w("    driver: bridge")
+	return b.String()
+}

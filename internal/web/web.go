@@ -333,6 +333,8 @@ type instanceView struct {
 	Status string   `json:"status"`
 	Tools  []string `json:"tools"` // outils effectivement activés
 	MCP    string   `json:"mcp"`   // chemin du point d'entrée MCP
+	// Compose : docker-compose équivalent (affichage seulement).
+	Compose string `json:"compose"`
 }
 
 func (s *Server) view(ctx context.Context, i instances.Instance) instanceView {
@@ -340,7 +342,7 @@ func (s *Server) view(ctx context.Context, i instances.Instance) instanceView {
 	if err != nil {
 		st = "inconnu"
 	}
-	return instanceView{Instance: i, Status: st, Tools: i.EnabledTools(), MCP: "/mcp/" + i.Name}
+	return instanceView{Instance: i, Status: st, Tools: i.EnabledTools(), MCP: "/mcp/" + i.Name, Compose: i.Compose()}
 }
 
 func (s *Server) listInstances(w http.ResponseWriter, r *http.Request) {
