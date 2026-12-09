@@ -337,7 +337,7 @@ async function viewInstances(main) {
   const list = h("div", { class: "grid" });
   const conn = h("span", { class: "conn", title: "Pastille d'activité de chaque instance : suivi en direct du journal" });
   main.append(h("div", { class: "head" }, h("h1", {}, "Instances"), h("div", { class: "spacer" }), conn,
-    h("button", { class: "primary", onclick: () => createInstanceDialog(reload) }, "+ Nouvelle instance")), list);
+    h("button", { class: "primary", onclick: () => createInstanceDialog(reload) }, "+ Nouvelle instance")), beatLegend(), list);
 
   async function reload() {
     const items = await api("GET", "/api/instances");
@@ -355,13 +355,14 @@ async function viewInstances(main) {
 }
 
 // --- Heartbeat d'activité --------------------------------------------------------------------
-// Chaque carte d'instance porte une pastille qui bat à chaque appel consigné au journal
-// (outils MCP, actions de l'interface) : couleur selon le résultat, info-bulle avec le
-// dernier appel. Source : le flux SSE du journal (/api/audit/stream), déjà filtré selon
-// les droits. L'instantané initial renseigne le dernier appel sans faire battre la pastille.
+// Chaque carte d'instance porte une pastille qui s'allume un bref instant (~100 ms) à chaque
+// appel MCP d'un assistant, dans une couleur qui dépend du résultat (légende en tête de vue).
+// L'info-bulle donne le dernier appel. Source : le flux SSE du journal (/api/audit/stream),
+// déjà filtré selon les droits ; l'événement est publié à la fin de l'appel (l'audit est écrit
+// après l'appel). L'instantané initial renseigne le dernier appel sans allumer la pastille.
 
-const BEAT_HOT_MS = 5000; // durée de la couleur après un appel, avant le retour au repos
-const beats = { last: new Map(), els: new Map() }; // instance → dernier événement / pastille affichée
+const BEAT_FLASH_MS = 100;
+const beats = { last: new Map(), els: new Map() }; // instance → dernier appel MCP / pastille affichée
 
 function beatKind(e) {
   if (!e.ok) return "err";
@@ -370,7 +371,8 @@ function beatKind(e) {
   return "ok";
 }
 
-const BEAT_LABEL = { ok: "succès", warn: "sortie non nulle", err: "erreur", root: "succès en root" };
+const BEAT_LABEL = { ok: "succès", warn: "sortie non nulle", err: "erreur", root: "root (as_root)" };
+const isMcpEvent = (e) => e.instance && !e.tool.startsWith("ui:");
 
 function beatAgo(ms) {
   const s = Math.max(0, Math.round(ms / 1000));
@@ -380,31 +382,35 @@ function beatAgo(ms) {
   return `${Math.floor(s / 86400)} j`;
 }
 
-// Met à jour la pastille (et son libellé) d'après le dernier événement connu ; pulse : rejoue le battement.
-function paintBeat(el, pulse) {
+function beatLegend() {
+  return h("div", { class: "beat-legend muted", title: "Pastille d'activité : s'allume brièvement à chaque appel MCP d'un assistant" },
+    h("span", {}, "Pastille d'activité (appel MCP) :"),
+    ["ok", "warn", "err", "root"].map((k) => h("span", { class: "beat-key" },
+      h("span", { class: "beat-dot lit", "data-kind": k }), BEAT_LABEL[k])));
+}
+
+// Met à jour l'info-bulle et le libellé d'après le dernier appel connu ; flash : allume la pastille.
+function paintBeat(el, flash) {
   const e = beats.last.get(el.dataset.instance);
   const dot = el.firstChild, ago = el.lastChild;
   if (!e) {
-    el.dataset.state = "idle";
-    el.title = "Aucun appel récent";
-    el.setAttribute("aria-label", "Activité : aucun appel récent");
+    el.title = "Aucun appel MCP récent";
+    el.setAttribute("aria-label", "Activité : aucun appel MCP récent");
     ago.textContent = "";
     return;
   }
   const kind = beatKind(e);
   const age = Date.now() - new Date(e.time).getTime();
-  el.dataset.state = age < BEAT_HOT_MS ? kind : "idle";
-  el.dataset.kind = kind;
   ago.textContent = beatAgo(age);
-  const who = e.user ? "compte " + e.user : e.tokenName ? "jeton " + e.tokenName : "?";
   const msg = eventMessage(e);
-  el.title = `Dernier appel : ${TOOL_LABEL[e.tool] || e.tool} (${BEAT_LABEL[kind]})\n` +
-    (msg ? msg.slice(0, 160) + "\n" : "") + `${fmtDate(e.time)} · ${who}` + (e.durationMs ? ` · ${fmtDuration(e.durationMs)}` : "");
-  el.setAttribute("aria-label", `Activité : dernier appel ${TOOL_LABEL[e.tool] || e.tool}, ${BEAT_LABEL[kind]}, il y a ${beatAgo(age)}`);
-  if (pulse) { // relance l'animation même si elle est en cours (rafale d'appels)
-    dot.classList.remove("pulse");
-    void dot.offsetWidth;
-    dot.classList.add("pulse");
+  el.title = `Dernier appel MCP : ${e.tool} (${BEAT_LABEL[kind]})\n` +
+    (msg ? msg.slice(0, 160) + "\n" : "") + `${fmtDate(e.time)} · jeton ${e.tokenName || "?"}` + (e.durationMs ? ` · ${fmtDuration(e.durationMs)}` : "");
+  el.setAttribute("aria-label", `Activité : dernier appel MCP ${e.tool}, ${BEAT_LABEL[kind]}, il y a ${beatAgo(age)}`);
+  if (flash) { // une rafale d'appels donne une suite de flashs ; le dernier fixe la couleur
+    dot.dataset.kind = kind;
+    dot.classList.add("lit");
+    clearTimeout(dot._off);
+    dot._off = setTimeout(() => dot.classList.remove("lit"), BEAT_FLASH_MS);
   }
 }
 
@@ -412,8 +418,7 @@ function beatEl(name) {
   const el = h("span", { class: "beat", role: "img", "data-instance": name },
     h("span", { class: "beat-dot" }), h("span", { class: "beat-ago" }));
   beats.els.set(name, el);
-  const e = beats.last.get(name); // carte recréée (rafraîchissement) pendant un battement : on le poursuit
-  paintBeat(el, !!e && Date.now() - new Date(e.time).getTime() < 900);
+  paintBeat(el, false);
   return el;
 }
 
@@ -422,7 +427,7 @@ function followBeats(conn) {
   let es = null, retry = null, closed = false;
   const setConn = (cls, text) => { conn.className = "conn " + cls; conn.textContent = text; };
   const visibleEls = () => [...beats.els].filter(([, el]) => el.isConnected);
-  // Libellés « il y a » et retour au repos, une fois par seconde (rien n'est recréé).
+  // Libellés « il y a », une fois par seconde (rien n'est recréé).
   const tick = setInterval(() => {
     for (const [name, el] of visibleEls()) if (beats.last.has(name)) paintBeat(el, false);
   }, 1000);
@@ -435,13 +440,13 @@ function followBeats(conn) {
       setConn("ok", "activité en direct");
       beats.last.clear();
       for (const e of JSON.parse(ev.data) || []) { // du plus récent au plus ancien
-        if (e.instance && !beats.last.has(e.instance)) beats.last.set(e.instance, e);
+        if (isMcpEvent(e) && !beats.last.has(e.instance)) beats.last.set(e.instance, e);
       }
       for (const [, el] of visibleEls()) paintBeat(el, false);
     });
     es.onmessage = (ev) => {
       const e = JSON.parse(ev.data);
-      if (!e.instance) return;
+      if (!isMcpEvent(e)) return;
       beats.last.set(e.instance, e);
       const el = beats.els.get(e.instance);
       if (el && el.isConnected) paintBeat(el, true);
