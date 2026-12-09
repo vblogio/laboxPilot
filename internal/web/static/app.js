@@ -224,6 +224,7 @@ function mcpURL(name) { return `${(me.publicUrl || location.origin).replace(/\/$
 
 const ROUTES = [
   { path: "/", label: "Instances", icon: "▣", view: viewInstances },
+  { path: "/infra", label: "Infra", icon: "⬡", view: viewInfra },
   { path: "/recordings", label: "Sessions", icon: "◉", view: viewRecordings },
   { path: "/tokens", label: "Jetons", icon: "⚿", view: viewTokens },
   { path: "/audit", label: "Journal", icon: "☰", view: viewAudit },
@@ -426,8 +427,9 @@ function beatEl(name) {
   return el;
 }
 
-// Abonnement au flux du journal tant que la vue Instances est affichée ; renvoie la fonction d'arrêt.
-function followBeats(conn) {
+// Abonnement au flux du journal tant que la vue Instances (ou Infra) est affichée ; renvoie la
+// fonction d'arrêt. onEvent : appelé pour chaque nouvel événement (tous outils, y compris ui:*).
+function followBeats(conn, onEvent) {
   let es = null, retry = null, closed = false;
   const setConn = (cls, text) => { conn.className = "conn " + cls; conn.textContent = text; };
   const visibleEls = () => [...beats.els].filter(([, el]) => el.isConnected);
@@ -450,6 +452,7 @@ function followBeats(conn) {
     });
     es.onmessage = (ev) => {
       const e = JSON.parse(ev.data);
+      if (onEvent) onEvent(e);
       if (!isMcpEvent(e)) return;
       beats.last.set(e.instance, e);
       const el = beats.els.get(e.instance);
@@ -539,8 +542,9 @@ function gaugesEl(i) {
   return el;
 }
 
-// Interroge les mesures tant que la vue Instances est affichée ; renvoie la fonction d'arrêt.
-function followGauges() {
+// Interroge les mesures tant que la vue Instances (ou Infra) est affichée ; renvoie la fonction
+// d'arrêt. onPoll : appelé après chaque mesure reçue.
+function followGauges(onPoll) {
   let stopped = false, t = null;
   async function poll() {
     try {
@@ -549,11 +553,278 @@ function followGauges() {
       gauges.host = st.host || null;
       gauges.usage = new Map(Object.entries(st.instances || {}));
       for (const [, el] of gauges.els) if (el.isConnected) paintGauges(el);
+      if (onPoll) onPoll();
     } catch { /* mesure indisponible : les jauges montrent l'allocation seule */ }
     if (!stopped) t = setTimeout(poll, 5000);
   }
   poll();
   return () => { stopped = true; clearTimeout(t); gauges.els.clear(); };
+}
+
+// --- Vue Infra ----------------------------------------------------------------------------------
+/* Schéma de l'infrastructure, dessiné en SVG côté client (aucune bibliothèque) : l'hôte Docker,
+   laBoxPilot (point d'entrée MCP, docker exec via le socket-proxy), un réseau bridge par instance
+   avec son conteneur (état, jauges RAM / vCPU, accès root), les ports publiés sur l'hôte (adresse
+   d'écoute → port du conteneur), et le volume de travail monté sur /work (volume nommé ou dossier
+   de l'hôte). Couleurs par variables CSS : lisible en clair et en sombre.
+   En direct : le flux SSE du journal redessine le schéma après chaque action sur une instance
+   (création, ports, arrêt...) et fait clignoter le lien exec à chaque appel MCP ; états et
+   mesures sont relus toutes les 5 à 8 s. */
+
+const INFRA = { PAD: 20, CP: 180, CW: 272, GAP: 26, PILL: 26, MAXPILLS: 3, CH: 132 };
+
+function svg(tag, attrs, ...kids) {
+  const el = document.createElementNS(SVGNS, tag);
+  for (const [k, v] of Object.entries(attrs || {})) if (v != null && v !== false) el.setAttribute(k, v);
+  for (const k of kids.flat()) if (k != null && k !== false) el.append(typeof k === "string" ? document.createTextNode(k) : k);
+  return el;
+}
+const svgText = (x, y, text, cls, extra) => svg("text", { x, y, class: cls, ...extra }, text);
+const svgTip = (text) => svg("title", {}, text);
+const clip = (s, n) => (s.length > n ? s.slice(0, n - 1) + "…" : s);
+
+// Bloc de jauge SVG (allocation = largeur, usage = remplissage, trait = minimum) ; mis à jour en place.
+function infraGauge(x, y, w, label) {
+  const fill = svg("rect", { x: x + 40, y: y - 8, width: 0, height: 8, rx: 2, class: "ig-fill" });
+  const min = svg("line", { x1: x + 40, x2: x + 40, y1: y - 10, y2: y + 2, class: "ig-min" });
+  const val = svgText(x + w, y, "", "ig-val", { "text-anchor": "end" });
+  const tip = svgTip("");
+  const g = svg("g", { class: "ig" }, tip, svgText(x, y, label, "ig-label"),
+    svg("rect", { x: x + 40, y: y - 8, width: w - 132, height: 8, rx: 2, class: "ig-bar" }), fill, min, val);
+  return { g, fill, min, val, tip, x: x + 40, w: w - 132 };
+}
+
+function paintInfraGauges(ref) {
+  const i = ref.inst, u = gauges.usage.get(i.name), L = me.limits, host = gauges.host;
+  const running = i.status === "running";
+  for (const r of [
+    { g: ref.ram, used: u && u.memMB, alloc: i.memoryMB, min: L.minMemoryMB, fmt: fmtMB, unit: "", total: host && host.memMB },
+    { g: ref.cpu, used: u && u.cpus, alloc: i.cpus, min: L.minCPUs, fmt: fmtCPU, unit: " vCPU", total: host && host.cpus },
+  ]) {
+    const p = running && r.used != null ? pct(r.used, r.alloc) : 0;
+    r.g.fill.setAttribute("width", (r.g.w * p) / 100);
+    r.g.fill.dataset.level = p >= 95 ? "crit" : p >= 80 ? "high" : "ok";
+    const mx = r.g.x + (r.g.w * pct(r.min, r.alloc)) / 100;
+    r.g.min.setAttribute("x1", mx); r.g.min.setAttribute("x2", mx);
+    r.g.g.classList.toggle("idle", !running || r.used == null);
+    r.g.val.textContent = (running && r.used != null ? `${r.fmt(r.used)} / ` : "") + r.fmt(r.alloc) + r.unit;
+    r.g.tip.textContent = `Alloué : ${r.fmt(r.alloc)}${r.unit} (${(r.alloc / r.min).toLocaleString("fr-FR", { maximumFractionDigits: 1 })} × le minimum ${r.fmt(r.min)}${r.unit})`
+      + (r.total ? `, ${pct(r.alloc, r.total).toLocaleString("fr-FR", { maximumFractionDigits: 1 })} % de l'hôte` : "")
+      + (running && r.used != null ? `\nUtilisé : ${r.fmt(r.used)}${r.unit}` : "");
+  }
+}
+
+// Construit le schéma pour une largeur disponible (instances sur plusieurs rangées au besoin) ;
+// renvoie le SVG et les références des éléments vivants.
+function infraDiagram(items, avail) {
+  const { PAD, CP, CW, GAP, PILL, MAXPILLS, CH } = INFRA;
+  const refs = new Map(); // instance → { inst, ram, cpu, exec, dot }
+  const ax = PAD + 16, aw = CP; // laBoxPilot, en haut à gauche du cadre de l'hôte
+  const spine = ax + 24; // descente de la ligne docker exec vers chaque rangée
+  const X0 = ax + 40; // première colonne d'instance
+  const cols = Math.max(1, Math.min(items.length || 1, Math.floor((avail - X0 - 16 - PAD + GAP) / (CW + GAP))));
+  const W = Math.max(X0 + cols * (CW + GAP) - GAP + 16 + PAD, 620);
+  const HY = 92; // haut du cadre de l'hôte
+  const LY = HY + 18; // haut de laBoxPilot
+  const rows = [];
+  let top = LY + 68 + 22;
+  for (let k = 0; k < Math.max(items.length, 1); k += cols) {
+    const row = items.slice(k, k + cols);
+    const pills = Math.min(MAXPILLS + 1, Math.max(1, ...row.map((i) => (i.ports || []).length)));
+    const r = { items: row, PY: top };
+    r.BUS = r.PY + pills * PILL + 18; // ligne docker exec
+    r.NY = r.BUS + 26; // haut des réseaux
+    r.CY = r.NY + 34; // haut des conteneurs
+    r.NB = r.CY + CH + 14; // bas des réseaux
+    r.VY = r.NB + 40; // haut des volumes
+    top = r.VY + 52 + 26;
+    rows.push(r);
+  }
+  const HB = top - 6; // bas de l'hôte
+  const H = HB + PAD;
+  const root = svg("svg", { class: "infra", viewBox: `0 0 ${W} ${H}`, width: W, height: H, role: "img",
+    "aria-label": `Schéma : hôte Docker, laBoxPilot et ${items.length} instance(s), réseaux, ports publiés et volumes de travail` });
+  root.append(svg("defs", {},
+    svg("marker", { id: "ia-arrow", viewBox: "0 0 10 10", refX: 9, refY: 5, markerWidth: 7, markerHeight: 7, orient: "auto-start-reverse" },
+      svg("path", { d: "M0 0L10 5L0 10z", class: "ia-head" }))));
+
+  // Extérieur : assistants IA (au-dessus de laBoxPilot) et Internet (sortie NAT des réseaux).
+  root.append(svg("g", { class: "ext" },
+    svgTip("Clients MCP (claude.ai, Claude Code, ChatGPT...) : un jeton Bearer par instance"),
+    svg("rect", { x: ax, y: PAD - 6, width: aw, height: 40, rx: 8 }),
+    svgText(ax + aw / 2, PAD + 19, "Assistants IA (clients MCP)", "t-b", { "text-anchor": "middle" })));
+  root.append(svg("line", { x1: ax + 60, y1: PAD + 34, x2: ax + 60, y2: LY, class: "lk mcp", "marker-end": "url(#ia-arrow)" }),
+    svgText(ax + 68, HY - 10, "HTTPS /mcp/<instance>", "t-s"));
+  const ix = W - PAD - 16 - 180;
+  root.append(svg("g", { class: "ext cloud" },
+    svgTip("Sortie Internet des instances : réseaux bridge en NAT (pas d'entrée sans port publié)"),
+    svg("rect", { x: ix, y: PAD - 6, width: 180, height: 40, rx: 20 }),
+    svgText(ix + 90, PAD + 19, "Internet", "t-b", { "text-anchor": "middle" })));
+  root.append(svg("line", { x1: ix + 90, y1: HY, x2: ix + 90, y2: PAD + 36, class: "lk nat", "marker-end": "url(#ia-arrow)" }),
+    svgText(ix + 82, HY - 10, "sortie NAT des réseaux bridge", "t-s", { "text-anchor": "end" }));
+
+  // Hôte Docker.
+  const host = gauges.host;
+  root.append(svg("rect", { x: PAD, y: HY, width: W - 2 * PAD, height: HB - HY, rx: 12, class: "host" }),
+    svgText(ax + aw + 24, HY + 34, "Hôte Docker", "t-h"),
+    svgText(ax + aw + 24, HY + 52, (host ? `${fmtCPU(host.cpus)} vCPU · ${fmtMB(host.memMB)} · ` : "")
+      + (items.some((i) => (i.ports || []).length) ? "ports publiés : adresse d'écoute → port du conteneur" : "aucun port publié sur l'hôte"), "t-s"));
+
+  // laBoxPilot : point d'entrée MCP et consoles ; exécute dans les conteneurs par docker exec.
+  root.append(svg("g", { class: "lbp" },
+    svgTip("laBoxPilot : point d'entrée MCP, interface web et consoles ; agit sur Docker via docker-socket-proxy"),
+    svg("rect", { x: ax, y: LY, width: aw, height: 68, rx: 10 }),
+    svgText(ax + 14, LY + 24, "laBoxPilot", "t-b"),
+    svgText(ax + 14, LY + 42, "MCP · console · API", "t-s"),
+    svgText(ax + 14, LY + 58, "via docker-socket-proxy", "t-s")));
+  if (!items.length) {
+    root.append(svgText(X0, rows[0].NY + 40, "Aucune instance.", "t-b"),
+      svgText(X0, rows[0].NY + 60, "Créez-en une depuis la vue Instances.", "t-s"));
+  }
+  // Ligne docker exec : descend de laBoxPilot, une branche par rangée.
+  if (items.length) {
+    root.append(svg("line", { x1: spine, y1: LY + 68, x2: spine, y2: rows[rows.length - 1].BUS, class: "lk exec-bus" }),
+      svgText(spine + 8, LY + 84, "docker exec", "t-s"));
+  }
+  rows.forEach((r) => {
+    if (!r.items.length) return;
+    const last = X0 + (r.items.length - 1) * (CW + GAP) + 28;
+    root.append(svg("line", { x1: spine, y1: r.BUS, x2: last, y2: r.BUS, class: "lk exec-bus" }));
+    r.items.forEach((i, k) => infraInstance(root, refs, i, X0 + k * (CW + GAP), r));
+  });
+  return { el: root, refs };
+}
+
+// Une instance : réseau bridge, conteneur, ports publiés, volume /work.
+function infraInstance(root, refs, i, x, r) {
+  const { CW, PILL, MAXPILLS, CH } = INFRA;
+  const { PY, BUS, NY, CY, NB, VY } = r;
+  const running = i.status === "running";
+  const g = svg("g", { class: "inst" + (running ? "" : " stopped") });
+  root.append(g);
+  // Réseau bridge propre à l'instance.
+  g.append(svg("rect", { x, y: NY, width: CW, height: NB - NY, rx: 10, class: "net" }, svgTip(`Réseau bridge laboxpilot-${i.name} : isolé des autres instances, sortie Internet en NAT`)),
+    svgText(x + 12, NY + 20, clip(`réseau laboxpilot-${i.name}`, 30), "t-net"),
+    svgText(x + CW - 12, NY + 20, "bridge · NAT", "t-s", { "text-anchor": "end" }));
+  // Lien docker exec (clignote à chaque appel MCP).
+  const exec = svg("line", { x1: x + 28, y1: BUS, x2: x + 28, y2: CY, class: "lk exec", "marker-end": "url(#ia-arrow)" });
+  g.append(exec);
+  // Conteneur.
+  const cx = x + 12, cw = CW - 24;
+  const dot = svg("circle", { cx: cx + 16, cy: CY + 20, r: 5, class: "i-dot" });
+  const state = running ? "démarrée" : i.status === "exited" ? "arrêtée" : i.status;
+  g.append(svg("rect", { x: cx, y: CY, width: cw, height: CH, rx: 8, class: "ctr" },
+    svgTip(`Conteneur laboxpilot-${i.name} (${i.image}) : cap_drop ALL, no-new-privileges, utilisateur 1000`)),
+  dot, svgText(cx + 28, CY + 25, clip(i.name, 18), "t-b"),
+  svgText(cx + cw - 10, CY + 25, state, "t-st " + (running ? "ok" : "warn"), { "text-anchor": "end" }),
+  svg("text", { x: cx + 12, y: CY + 45, class: "t-s" }, clip(`${i.distro} · ${i.pids} proc.`, 30),
+    i.root ? svg("tspan", { class: "t-root" }, " · accès root", svgTip("Commandes en root autorisées (console root, exec avec as_root)")) : null));
+  const ram = infraGauge(cx + 12, CY + 68, cw - 24, "RAM"), cpu = infraGauge(cx + 12, CY + 88, cw - 24, "vCPU");
+  g.append(ram.g, cpu.g);
+  const ports = i.ports || [];
+  const cports = [...new Set(ports.map((p) => `${p.container}/${p.proto}`))];
+  g.append(svgText(cx + 12, CY + 112, clip(cports.length ? "écoute : " + cports.join(", ") : "aucun port publié", 38), "t-s"));
+  // Ports publiés : pastilles dans la bande de l'hôte, reliées au conteneur.
+  if (ports.length) {
+    const pw = 202, px = x + CW - 12 - pw;
+    const shown = ports.length > MAXPILLS + 1 ? ports.slice(0, MAXPILLS) : ports;
+    g.append(svg("line", { x1: px + pw / 2, y1: PY + 20, x2: px + pw / 2, y2: CY, class: "lk port", "marker-end": "url(#ia-arrow)" }));
+    shown.forEach((p, n) => {
+      const wild = isWildcard(p.ip), label = `${hostAddr(p)} → ${p.container}/${p.proto}`;
+      g.append(svg("g", { class: "pill" + (wild ? " wild" : "") },
+        svgTip(`Publié sur l'hôte : ${p.ip}:${p.host} → conteneur ${p.container}/${p.proto}` + (wild ? " (toutes les interfaces : exposé au réseau)" : "")),
+        svg("rect", { x: px, y: PY + n * PILL, width: pw, height: 20, rx: 10 }),
+        svgText(px + pw / 2, PY + n * PILL + 14, clip(label, 30), "t-p", { "text-anchor": "middle" })));
+    });
+    if (shown.length < ports.length) {
+      g.append(svg("g", { class: "pill more" }, svgTip(ports.slice(MAXPILLS).map((p) => `${hostAddr(p)} → ${p.container}/${p.proto}`).join("\n")),
+        svg("rect", { x: px, y: PY + MAXPILLS * PILL, width: pw, height: 20, rx: 10 }),
+        svgText(px + pw / 2, PY + MAXPILLS * PILL + 14, `+ ${ports.length - MAXPILLS} autres`, "t-p", { "text-anchor": "middle" })));
+    }
+  }
+  // Volume de travail monté sur /work.
+  const w = workMount(i), bind = w.type === "bind", vx = x + 30, vw = CW - 60, mid = x + CW / 2;
+  const src = w.source.length > 30 ? "…" + w.source.slice(-29) : w.source; // la fin du chemin est la plus parlante
+  g.append(svg("line", { x1: mid, y1: CY + CH, x2: mid, y2: VY, class: "lk work", "marker-start": "url(#ia-arrow)" }),
+    svgText(mid + 8, NB + 24, "/work", "t-work"));
+  const vtip = svgTip((bind ? `Dossier de l'hôte ${w.source}` : `Volume Docker ${w.source}${w.reused ? " (repris à la création)" : ""}`)
+    + " monté sur /work : seul dossier accessible aux outils MCP, conservé à la recréation du conteneur");
+  if (bind) {
+    g.append(svg("g", { class: "vol bind" }, vtip,
+      svg("path", { d: `M${vx} ${VY + 8}h${vw * 0.32}l8 -8h${vw * 0.68 - 8}v52h${-vw}z` }),
+      svgText(vx + 12, VY + 26, "dossier de l'hôte", "t-s"),
+      svgText(vx + 12, VY + 43, src, "t-mono")));
+  } else {
+    g.append(svg("g", { class: "vol" }, vtip,
+      svg("path", { d: `M${vx} ${VY + 6}v40a${vw / 2} 6 0 0 0 ${vw} 0v-40` }),
+      svg("ellipse", { cx: vx + vw / 2, cy: VY + 6, rx: vw / 2, ry: 6 }),
+      svgText(vx + 12, VY + 28, w.reused ? "volume repris" : "volume nommé", "t-s"),
+      svgText(vx + 12, VY + 44, src, "t-mono")));
+  }
+  const ref = { inst: i, ram, cpu, exec, dot };
+  refs.set(i.name, ref);
+  paintInfraGauges(ref);
+  paintInfraBeat(ref, false);
+}
+
+// Couleur du dernier appel MCP sur la pastille du conteneur ; flash : allume brièvement le lien exec.
+function paintInfraBeat(ref, flash) {
+  const e = beats.last.get(ref.inst.name);
+  if (!e) { ref.dot.dataset.kind = ""; return; }
+  const kind = beatKind(e);
+  ref.dot.dataset.kind = kind;
+  if (!flash) return;
+  for (const el of [ref.exec, ref.dot]) {
+    el.dataset.kind = kind;
+    el.classList.add("lit");
+    clearTimeout(el._off);
+    el._off = setTimeout(() => el.classList.remove("lit"), BEAT_FLASH_MS);
+  }
+}
+
+async function viewInfra(main) {
+  const conn = h("span", { class: "conn", title: "Suivi en direct du journal : schéma redessiné à chaque action sur une instance" });
+  const box = h("div", { class: "infra-box" });
+  main.append(h("div", { class: "head" }, h("h1", {}, "Infra"), h("div", { class: "spacer" }), conn),
+    h("p", { class: "muted hint" }, "Instances, réseaux, ports publiés vers l'hôte et volumes de travail, en direct. Survolez un élément pour le détail."),
+    box,
+    h("div", { class: "infra-legend muted" },
+      h("span", {}, h("i", { class: "lg exec" }), "docker exec (clignote à chaque appel MCP)"),
+      h("span", {}, h("i", { class: "lg port" }), "port publié (127.0.0.1 : local seulement)"),
+      h("span", {}, h("i", { class: "lg wild" }), "port sur toutes les interfaces"),
+      h("span", {}, h("i", { class: "lg work" }), "volume de travail /work")));
+  let refs = new Map(), sig = "", hostDrawn = false;
+  async function reload() {
+    const items = await api("GET", "/api/instances");
+    // Redessin complet seulement si la topologie change ; sinon mise à jour en place.
+    const s = JSON.stringify(items.map((i) => [i.name, i.status, i.distro, i.image, i.pids, i.root, i.memoryMB, i.cpus, i.ports, i.work]))
+      + (gauges.host ? `${gauges.host.cpus}/${gauges.host.memMB}` : "");
+    if (s === sig) return;
+    sig = s;
+    hostDrawn = !!gauges.host;
+    const d = infraDiagram(items, box.clientWidth || 1200);
+    refs = d.refs;
+    box.replaceChildren(d.el);
+  }
+  await reload();
+  if (!main.isConnected) return;
+  const again = debounce(() => reload().catch(() => {}), 300);
+  timer = setInterval(again, 8000);
+  const onResize = debounce(() => { sig = ""; again(); }, 200); // nombre de colonnes selon la largeur
+  window.addEventListener("resize", onResize);
+  const stopBeats = followBeats(conn, (e) => {
+    if (e.tool.startsWith("ui:instance.")) again();
+    else if (isMcpEvent(e)) {
+      beats.last.set(e.instance, e);
+      const ref = refs.get(e.instance);
+      if (ref) paintInfraBeat(ref, true);
+    }
+  });
+  const stopGauges = followGauges(() => {
+    for (const [, r] of refs) paintInfraGauges(r);
+    if (gauges.host && !hostDrawn) again(); // ressources de l'hôte connues après le premier rendu
+  });
+  cleanup = () => { stopBeats(); stopGauges(); window.removeEventListener("resize", onResize); };
 }
 
 // --- docker-compose équivalent ----------------------------------------------------------------
