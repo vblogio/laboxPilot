@@ -242,7 +242,7 @@ window.addEventListener("popstate", render);
 
 // Pages dynamiques : /console/<instance>, /recordings/<id>, /watch/<id>.
 const DYNAMIC = [
-  { prefix: "/console/", parent: "/", sub: (a) => `Console ${a}`, view: (m, a) => viewConsole(m, a) },
+  { prefix: "/console/", parent: "/", sub: (a) => `Console ${a}${consoleAsRoot() ? " (root)" : ""}`, view: (m, a) => viewConsole(m, a) },
   { prefix: "/recordings/", parent: "/recordings", sub: (a) => `Lecture ${a}`, view: (m, a) => viewPlayer(m, a) },
   { prefix: "/watch/", parent: "/recordings", sub: (a) => `Supervision ${a}`, view: (m, a) => viewWatch(m, a) },
 ];
@@ -365,10 +365,13 @@ function instanceCard(i, reload) {
     i.description ? h("p", { class: "muted" }, i.description) : null,
     h("div", { class: "meta" }, h("span", {}, i.distro), h("span", {}, `${i.memoryMB} Mo`), h("span", {}, `${i.cpus} CPU`),
       h("span", {}, `${i.pids} proc.`), i.owner ? null : h("span", {}, "créée en CLI")),
-    h("div", { class: "meta" }, i.tools.map((t) => h("span", { class: "badge acc" }, t))),
+    h("div", { class: "meta" }, i.tools.map((t) => h("span", { class: "badge acc" }, t)),
+      i.root ? h("span", { class: "badge bad", title: "Commandes en root autorisées (console root, exec avec as_root)" }, "accès root") : null),
     h("div", { class: "actions" },
       h("button", { class: "primary small", onclick: () => connectDialog(i) }, "Connecter Claude"),
       me.console && running ? h("button", { class: "small", onclick: () => go(`/console/${i.name}`) }, "Console") : null,
+      me.console && running && i.root ? h("button", { class: "small", onclick: () => go(`/console/${i.name}?root=1`) }, "Console root") : null,
+      me.admin ? h("button", { class: "small", onclick: () => toggleRoot(i, reload) }, i.root ? "Retirer root" : "Autoriser root") : null,
       running ? h("button", { class: "small", onclick: act(() => api("POST", `/api/instances/${i.name}/stop`), "Instance arrêtée") }, "Arrêter")
         : h("button", { class: "small", onclick: act(() => api("POST", `/api/instances/${i.name}/start`), "Instance démarrée") }, "Démarrer"),
       h("button", { class: "small danger", onclick: async () => {
@@ -379,6 +382,23 @@ function instanceCard(i, reload) {
       } }, "Supprimer")));
 }
 
+// Active ou retire l'accès root (administrateurs). L'activation recrée le
+// conteneur s'il a été créé sans les capacités nécessaires.
+async function toggleRoot(i, reload) {
+  const enable = !i.root;
+  const text = enable
+    ? (i.rootCaps
+      ? "Les commandes en root (console root, exec avec as_root) seront de nouveau autorisées."
+      : "Le conteneur va être recréé avec les capacités nécessaires à apt : /work est conservé, le reste (paquets installés, /home/agent) repart de l'image, et les consoles ouvertes sont coupées.")
+    : "Les commandes en root seront refusées. Le conteneur n'est pas recréé : les paquets déjà installés restent.";
+  if (!(await confirmBox(enable ? `Autoriser root sur « ${i.name} » ?` : `Retirer root sur « ${i.name} » ?`, text, enable ? "Autoriser" : "Retirer"))) return;
+  try {
+    await api("POST", `/api/instances/${i.name}/root`, { enabled: enable });
+    toast(enable ? "Accès root autorisé" : "Accès root retiré");
+  } catch (e) { toast(e.message); }
+  reload();
+}
+
 function createInstanceDialog(done) {
   const name = h("input", { placeholder: "dev", required: true, pattern: "[a-z][a-z0-9-]{0,30}" });
   const distro = h("select", {}, me.distros.map((d) => h("option", { value: d }, d)));
@@ -387,6 +407,7 @@ function createInstanceDialog(done) {
   const cpus = h("input", { type: "number", value: "2", min: "0.1", step: "0.5" });
   const pids = h("input", { type: "number", value: "512", min: "32", step: "32" });
   const tools = me.tools.map((t) => h("input", { type: "checkbox", value: t, checked: me.defaultTools.includes(t) }));
+  const root = me.admin ? h("input", { type: "checkbox" }) : null;
   const err = h("div", { class: "err" });
   const body = h("div", {},
     h("label", {}, "Nom"), name, h("div", { class: "hint" }, "Minuscules, chiffres et tirets."),
@@ -395,7 +416,11 @@ function createInstanceDialog(done) {
     h("div", { class: "row2" }, h("div", {}, h("label", {}, "Mémoire (Mo)"), mem), h("div", {}, h("label", {}, "CPU"), cpus), h("div", {}, h("label", {}, "Processus max"), pids)),
     h("label", {}, "Outils MCP activés"),
     h("div", { class: "checks" }, me.tools.map((t, k) => h("label", { class: "inline" }, tools[k], h("code", {}, t)))),
-    h("div", { class: "hint" }, "Conteneur durci : sans privilèges, sans capacités, utilisateur non-root, fichiers dans /work."), err);
+    h("div", { class: "hint" }, "Conteneur durci : sans privilèges, sans capacités, utilisateur non-root, fichiers dans /work."),
+    root ? [h("label", {}, "Accès root"), h("label", { class: "inline" }, root, "Autoriser les commandes en root (apt install…)"),
+      h("div", { class: "hint" }, "Désactivé par défaut. Ajoute au conteneur les capacités nécessaires à apt (CHOWN, DAC_OVERRIDE, FOWNER, SETUID, SETGID…) ; "
+        + "l'utilisateur agent reste sans privilèges, root passe par la console root ou exec avec as_root, chaque usage est journalisé.")] : null,
+    err);
   modal("Nouvelle instance", body, (d) => {
     const go_ = h("button", { class: "primary", onclick: async () => {
       err.textContent = "";
@@ -405,6 +430,7 @@ function createInstanceDialog(done) {
           name: name.value.trim(), distro: distro.value, description: desc.value,
           memoryMB: +mem.value, cpus: +cpus.value, pids: +pids.value,
           tools: tools.filter((c) => c.checked).map((c) => c.value),
+          root: !!(root && root.checked),
         });
         d.close(); toast("Instance créée"); done();
       } catch (e) { err.textContent = e.message; go_.disabled = false; go_.textContent = "Créer"; }
@@ -641,16 +667,19 @@ function termPage(main, title, ...tools) {
   return box;
 }
 
+function consoleAsRoot() { return new URLSearchParams(location.search).get("root") === "1"; }
+
 async function viewConsole(main, name) {
   await loadXterm();
+  const asRoot = consoleAsRoot();
   const status = h("span", { class: "badge warn" }, "connexion…");
   const rec = h("a", { class: "btn small hidden", href: "/recordings" }, "Voir l'enregistrement");
-  const box = termPage(main, `Console : ${name}`, status, rec,
+  const box = termPage(main, `Console${asRoot ? " root" : ""} : ${name}`, asRoot ? h("span", { class: "badge bad" }, "root") : null, status, rec,
     h("button", { class: "small", onclick: () => go("/") }, "Retour aux instances"));
   const { term, fit } = newTerm({ cursorBlink: true });
   term.open(box);
   fit.fit();
-  const ws = new WebSocket(wsURL(`/api/instances/${encodeURIComponent(name)}/console?cols=${term.cols}&rows=${term.rows}`));
+  const ws = new WebSocket(wsURL(`/api/instances/${encodeURIComponent(name)}/console?cols=${term.cols}&rows=${term.rows}${asRoot ? "&root=1" : ""}`));
   ws.binaryType = "arraybuffer";
   let opened = false;
   ws.onopen = () => { opened = true; status.className = "badge ok"; status.textContent = "connectée, enregistrée"; term.focus(); };

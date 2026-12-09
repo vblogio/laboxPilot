@@ -14,6 +14,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/vLab-BZH/laboxpilot/internal/docker"
 )
 
 // fakeTerm simule un terminal : une invite, puis la saisie renvoyée en majuscules.
@@ -293,4 +295,64 @@ func list0(t *testing.T, c *client, field string) string {
 	}
 	v, _ := l[0][field].(string)
 	return v
+}
+
+func TestAccesRoot(t *testing.T) {
+	ts, srv := setup(t)
+	var users []string
+	var mu sync.Mutex
+	srv.OpenTTY = func(_ context.Context, _ string, o docker.TTYOpts) (Terminal, error) {
+		mu.Lock()
+		users = append(users, o.User)
+		mu.Unlock()
+		return newFakeTerm(), nil
+	}
+	alice := newClient(t, ts.URL)
+	alice.want(201, "POST", "/auth/local/register", map[string]string{"username": "alice", "name": "Alice", "password": "motdepasse-alice"})
+	alice.want(201, "POST", "/api/admin/users", map[string]string{"username": "bob", "name": "Bob", "password": "motdepasse-bob-1"})
+	bob := login(t, ts.URL, "bob", "motdepasse-bob-1")
+
+	// Réservé aux administrateurs, à la création comme ensuite.
+	bob.want(403, "POST", "/api/instances", map[string]any{"name": "bobroot", "distro": "debian", "root": true})
+	bob.want(201, "POST", "/api/instances", map[string]any{"name": "bobbox", "distro": "debian"})
+	bob.want(403, "POST", "/api/instances/bobbox/root", map[string]any{"enabled": true})
+
+	// Désactivé par défaut : console root refusée.
+	if _, code := dialWS(t, bob, "/api/instances/bobbox/console?root=1"); code != 403 {
+		t.Fatalf("console root sans accès root : %d", code)
+	}
+	var v instanceView
+	json.Unmarshal(alice.want(200, "POST", "/api/instances/bobbox/root", map[string]any{"enabled": true}), &v)
+	if !v.Root || !v.RootCaps {
+		t.Fatalf("après activation : %+v", v)
+	}
+	// Le propriétaire ouvre une console root ; sans ?root=1, il reste agent.
+	w, code := dialWS(t, bob, "/api/instances/bobbox/console?root=1")
+	if code != 101 {
+		t.Fatalf("console root : %d", code)
+	}
+	w.closeAndWait()
+	w, _ = dialWS(t, bob, "/api/instances/bobbox/console")
+	w.closeAndWait()
+	mu.Lock()
+	if len(users) != 2 || users[0] != "root" || users[1] != "agent" {
+		t.Fatalf("utilisateurs du terminal : %v", users)
+	}
+	mu.Unlock()
+
+	alice.want(201, "POST", "/api/instances", map[string]any{"name": "adminroot", "distro": "debian", "root": true})
+	v = instanceView{}
+	json.Unmarshal(alice.want(200, "POST", "/api/instances/bobbox/root", map[string]any{"enabled": false}), &v)
+	if v.Root {
+		t.Fatalf("après désactivation : %+v", v)
+	}
+	if _, code := dialWS(t, bob, "/api/instances/bobbox/console?root=1"); code != 403 {
+		t.Fatalf("console root après désactivation : %d", code)
+	}
+	b := string(alice.want(200, "GET", "/api/audit", nil))
+	for _, want := range []string{`"ui:instance.root"`, `"user":"root"`, `"root":true`} {
+		if !strings.Contains(b, want) {
+			t.Errorf("journal sans %s", want)
+		}
+	}
 }

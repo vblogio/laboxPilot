@@ -197,3 +197,68 @@ func TestCreateImageMissing(t *testing.T) {
 		t.Fatalf("erreur inattendue : %v", err)
 	}
 }
+
+func TestRootOption(t *testing.T) {
+	ctx := context.Background()
+	eng := &fakeEngine{}
+	m, _ := Open(t.TempDir(), eng, images)
+	// Par défaut : aucune capacité.
+	if _, err := m.Create(ctx, "sans", "debian", Options{}); err != nil {
+		t.Fatal(err)
+	}
+	if s := eng.specs["laboxpilot-sans"]; len(s.CapAdd) != 0 || s.User != "agent" {
+		t.Fatalf("spec par défaut = %+v", s)
+	}
+	// Création avec accès root : capacités, utilisateur par défaut inchangé.
+	inst, err := m.Create(ctx, "avec", "debian", Options{Root: true})
+	if err != nil || !inst.Root || !inst.RootCaps {
+		t.Fatalf("Create = %+v %v", inst, err)
+	}
+	if s := eng.specs["laboxpilot-avec"]; !slices.Equal(s.CapAdd, RootCaps) || s.User != "agent" {
+		t.Fatalf("spec root = %+v", s)
+	}
+
+	// Activation ensuite : le conteneur est recréé avec les capacités.
+	eng.calls = nil
+	inst, recreated, err := m.SetRoot(ctx, "sans", true)
+	if err != nil || !recreated || !inst.Root || !inst.RootCaps {
+		t.Fatalf("SetRoot(true) = %+v %v %v", inst, recreated, err)
+	}
+	want := []string{"ctr-laboxpilot-sans", "ctr+laboxpilot-sans", "start laboxpilot-sans"}
+	if !slices.Equal(eng.calls, want) || !slices.Equal(eng.specs["laboxpilot-sans"].CapAdd, RootCaps) {
+		t.Fatalf("appels = %v, spec = %+v", eng.calls, eng.specs["laboxpilot-sans"])
+	}
+	// Désactivation : rien n'est recréé, les capacités restent mais root est refusé.
+	eng.calls = nil
+	inst, recreated, err = m.SetRoot(ctx, "sans", false)
+	if err != nil || recreated || inst.Root || !inst.RootCaps || len(eng.calls) != 0 {
+		t.Fatalf("SetRoot(false) = %+v %v %v %v", inst, recreated, err, eng.calls)
+	}
+	// Réactivation : capacités déjà là, pas de recréation.
+	inst, recreated, err = m.SetRoot(ctx, "sans", true)
+	if err != nil || recreated || !inst.Root || len(eng.calls) != 0 {
+		t.Fatalf("SetRoot(true) bis = %+v %v %v %v", inst, recreated, err, eng.calls)
+	}
+	if got, _ := m.Get("sans"); !got.Root {
+		t.Fatalf("non persisté : %+v", got)
+	}
+	if _, _, err := m.SetRoot(ctx, "absente", true); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("err = %v", err)
+	}
+}
+
+func TestSetRootRestoresOnCreateFailure(t *testing.T) {
+	ctx := context.Background()
+	eng := &fakeEngine{}
+	m, _ := Open(t.TempDir(), eng, images)
+	if _, err := m.Create(ctx, "dev", "debian", Options{}); err != nil {
+		t.Fatal(err)
+	}
+	eng.createErr = errors.New("refus")
+	if _, _, err := m.SetRoot(ctx, "dev", true); err == nil {
+		t.Fatal("erreur attendue")
+	}
+	if got, _ := m.Get("dev"); got.Root || got.RootCaps {
+		t.Fatalf("état modifié malgré l'échec : %+v", got)
+	}
+}

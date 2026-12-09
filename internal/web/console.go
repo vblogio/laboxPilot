@@ -114,6 +114,15 @@ func (s *Server) console(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusConflict, "l'instance n'est pas démarrée")
 		return
 	}
+	asRoot := r.URL.Query().Get("root") == "1"
+	if asRoot && !inst.Root {
+		writeErr(w, http.StatusForbidden, "accès root désactivé pour cette instance")
+		return
+	}
+	user := instances.User
+	if asRoot {
+		user = instances.RootUser
+	}
 	cols, rows := clamp(queryUint(r, "cols"), 20, 500, 100), clamp(queryUint(r, "rows"), 5, 200, 30)
 	rec, err := s.Recordings.Start(inst.Name, c.ID, c.Name, cols, rows, s.RecordInput)
 	if err != nil {
@@ -124,12 +133,12 @@ func (s *Server) console(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	tty, err := s.OpenTTY(ctx, instances.ContainerName(inst.Name), docker.TTYOpts{
-		Cmd: []string{"/bin/bash", "-l"}, User: instances.User, WorkDir: "/work",
+		Cmd: []string{"/bin/bash", "-l"}, User: user, WorkDir: "/work",
 		Env: []string{"TERM=xterm-256color", "LANG=C.UTF-8"}, Cols: cols, Rows: rows,
 	})
 	if err != nil {
 		_, _ = rec.Close(nil)
-		s.Record(c, "ui:console.open", inst.Name, map[string]any{"recording": rec.ID()}, err)
+		s.Record(c, "ui:console.open", inst.Name, map[string]any{"recording": rec.ID(), "user": user}, err)
 		writeErr(w, http.StatusBadGateway, "terminal impossible : "+err.Error())
 		return
 	}
@@ -147,7 +156,7 @@ func (s *Server) console(w http.ResponseWriter, r *http.Request) {
 	}
 	s.live[live.ID] = live
 	s.liveMu.Unlock()
-	s.Record(c, "ui:console.open", inst.Name, map[string]any{"recording": rec.ID(), "inputRecorded": s.RecordInput}, nil)
+	s.Record(c, "ui:console.open", inst.Name, map[string]any{"recording": rec.ID(), "inputRecorded": s.RecordInput, "user": user}, nil)
 
 	var wg sync.WaitGroup
 	// Terminal -> navigateur, enregistrement et superviseurs.

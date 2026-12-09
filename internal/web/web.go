@@ -80,6 +80,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /api/instances/{name}/start", s.startInstance)
 	mux.HandleFunc("POST /api/instances/{name}/stop", s.stopInstance)
 	mux.HandleFunc("DELETE /api/instances/{name}", s.deleteInstance)
+	mux.HandleFunc("POST /api/instances/{name}/root", s.setRoot)
 	mux.HandleFunc("GET /api/tokens", s.listTokens)
 	mux.HandleFunc("POST /api/tokens", s.createToken)
 	mux.HandleFunc("DELETE /api/tokens/{id}", s.revokeToken)
@@ -385,8 +386,13 @@ func (s *Server) createInstance(w http.ResponseWriter, r *http.Request) {
 		CPUs        float64  `json:"cpus"`
 		Pids        int64    `json:"pids"`
 		Tools       []string `json:"tools"`
+		Root        bool     `json:"root"`
 	}
 	if !decode(w, r, &req) {
+		return
+	}
+	if req.Root && !c.Admin {
+		writeErr(w, http.StatusForbidden, "l'accès root est réservé aux administrateurs")
 		return
 	}
 	owner := c.ID
@@ -394,9 +400,13 @@ func (s *Server) createInstance(w http.ResponseWriter, r *http.Request) {
 	defer cancel()
 	inst, err := s.Instances.Create(ctx, req.Name, req.Distro, instances.Options{
 		Description: strings.TrimSpace(req.Description), Owner: owner,
-		MemoryMB: req.MemoryMB, CPUs: req.CPUs, Pids: req.Pids, Tools: req.Tools,
+		MemoryMB: req.MemoryMB, CPUs: req.CPUs, Pids: req.Pids, Tools: req.Tools, Root: req.Root,
 	})
-	s.Record(c, "ui:instance.create", req.Name, map[string]any{"distro": req.Distro, "memoryMB": req.MemoryMB, "cpus": req.CPUs}, err)
+	args := map[string]any{"distro": req.Distro, "memoryMB": req.MemoryMB, "cpus": req.CPUs}
+	if req.Root {
+		args["root"] = true
+	}
+	s.Record(c, "ui:instance.create", req.Name, args, err)
 	if err != nil {
 		instanceErr(w, err)
 		return
@@ -426,6 +436,34 @@ func (s *Server) lifecycle(w http.ResponseWriter, r *http.Request, action string
 		return
 	}
 	writeJSON(w, http.StatusOK, s.view(ctx, inst))
+}
+
+// setRoot active ou désactive l'accès root d'une instance (administrateurs).
+// L'activation peut recréer le conteneur : /work est conservé, pas le reste.
+func (s *Server) setRoot(w http.ResponseWriter, r *http.Request) {
+	inst, c, ok := s.Instance(w, r)
+	if !ok {
+		return
+	}
+	if !c.Admin {
+		writeErr(w, http.StatusForbidden, "l'accès root est réservé aux administrateurs")
+		return
+	}
+	var req struct {
+		Enabled bool `json:"enabled"`
+	}
+	if !decode(w, r, &req) {
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), 2*time.Minute)
+	defer cancel()
+	updated, recreated, err := s.Instances.SetRoot(ctx, inst.Name, req.Enabled)
+	s.Record(c, "ui:instance.root", inst.Name, map[string]any{"enabled": req.Enabled, "recreated": recreated}, err)
+	if err != nil {
+		instanceErr(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, s.view(ctx, updated))
 }
 
 func (s *Server) deleteInstance(w http.ResponseWriter, r *http.Request) {

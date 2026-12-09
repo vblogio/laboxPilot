@@ -43,6 +43,7 @@ Le dossier `./data` doit appartenir à l'utilisateur 65532 : `chown -R 65532:655
 |---|---|
 | `instance create <nom> [--distro debian\|ubuntu] [--memory Mo] [--cpus N] [--pids N] [--tools ...]` | crée et démarre une instance |
 | `instance list`, `start`, `stop <nom>` | état et cycle de vie |
+| `instance root <nom> [--off]` | autorise (ou retire) les commandes en root ; `--root` à la création fait de même |
 | `instance rm <nom> [--purge]` | supprime l'instance ; avec `--purge`, aussi son volume `/work` (irréversible) |
 | `token create --name <nom> --instance <a,b\|*> [--ttl 720h]` | crée un jeton limité aux instances données |
 | `token list`, `token revoke <id>` | gestion des jetons |
@@ -55,7 +56,7 @@ Les commandes se lancent dans le conteneur : `docker compose exec laboxpilot /la
 
 | Outil | Rôle |
 |---|---|
-| `exec` | commande `bash -lc` en tant que `agent` dans `/work`, délai 120 s par défaut (900 s au plus), sortie bornée |
+| `exec` | commande `bash -lc` en tant que `agent` dans `/work`, délai 120 s par défaut (900 s au plus), sortie bornée ; `as_root: true` si l'accès root est activé |
 | `read_file` | lit un fichier de `/work` (UTF-8 ou base64, 5 Mio au plus) |
 | `write_file` | écrit un fichier dans `/work` (droits, dossiers créés, `overwrite`) |
 | `list_dir` | liste un dossier de `/work` |
@@ -68,6 +69,17 @@ Les outils de fichiers sont confinés à `/work` ; `exec` ne l'est pas : c'est u
 - **Instances** : utilisateur non-root, toutes les capacités retirées, `no-new-privileges`, jamais `--privileged`, `init`, limites de mémoire, de CPU et de processus, journaux Docker bornés.
 - **Journal d'audit** (`data/audit/audit.jsonl`, 0600) : un appel d'outil par ligne, chaînée à la précédente par SHA-256. Le contenu des fichiers écrits n'y figure jamais, les commandes y sont tronquées à 500 caractères. `laboxpilot audit verify` détecte une modification, une suppression ou une insertion. Le serveur refuse de démarrer sur un journal altéré.
 - **Conteneur du serveur** : distroless, non-root, système de fichiers en lecture seule, `cap_drop: [ALL]`.
+
+### Accès root (option)
+
+Désactivé par défaut, autorisé par un **administrateur** (case « Accès root » de « Nouvelle instance », bouton « Autoriser root / Retirer root » sur la carte, ou `instance root <nom>`). Il sert à installer des paquets (`apt-get install ...`).
+
+- **Comment** : la commande est lancée en root par `docker exec -u root` (console « Console root », ou `exec` avec `as_root: true`). Pas de `sudo` dans les images : `no-new-privileges` l'empêcherait de toute façon et reste actif.
+- **Capacités** : le conteneur reçoit `CHOWN DAC_OVERRIDE FOWNER FSETID SETUID SETGID SETFCAP KILL AUDIT_WRITE` (le minimum pour apt/dpkg). L'utilisateur `agent` n'en hérite pas ; seules les commandes root les utilisent. Toujours pas de `--privileged`, ni `SYS_ADMIN`, ni `NET_ADMIN`.
+- **Recréation** : Docker ne modifie pas les capacités d'un conteneur existant. Autoriser root sur une instance créée sans le recrée : `/work` est conservé, le reste (paquets, `/home/agent`) repart de l'image. Retirer root ne recrée rien (les paquets restent, les commandes root sont refusées).
+- **Réseau** : apt sort vers les dépôts par le réseau de l'instance (bridge avec NAT, non `internal`). Si l'hôte filtre la sortie des instances, autoriser au moins les miroirs Debian/Ubuntu (HTTP 80/HTTPS 443) et le DNS.
+- **Paquets non persistants** : ce qui est installé hors de `/work` disparaît si le conteneur est recréé. Pour un outil durable, l'ajouter à l'image (`EXTRA_PACKAGES`).
+- **Audit** : `ui:instance.root` (activation, recréation), `ui:console.open` avec `user: root`, `exec` avec `as_root: true`.
 
 ### Limites connues du M1
 

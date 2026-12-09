@@ -102,6 +102,20 @@ var defs = []toolDef{
 	},
 }
 
+// execRootDef est la définition d'exec pour une instance où l'accès root est
+// activé : elle ajoute l'argument as_root.
+func execRootDef() toolDef {
+	d := defs[0]
+	props := map[string]any{"as_root": map[string]any{"type": "boolean",
+		"description": "Exécuter en root (défaut false), par exemple pour apt-get install. À n'utiliser que si nécessaire ; chaque appel est journalisé."}}
+	for k, v := range d.InputSchema["properties"].(map[string]any) {
+		props[k] = v
+	}
+	d.InputSchema = obj([]string{"command"}, props)
+	d.Description += " L'accès root est activé pour cette instance : as_root:true lance la commande en root."
+	return d
+}
+
 var handlers = map[string]handler{
 	"exec": execTool, "read_file": readFile, "write_file": writeFile, "list_dir": listDir,
 }
@@ -109,8 +123,16 @@ var handlers = map[string]handler{
 func instructions(i instances.Instance) string {
 	return fmt.Sprintf("Instance « %s » (%s, %d Mo de mémoire, %g CPU). Les commandes tournent en tant qu'utilisateur non-root « agent ». "+
 		"Le dossier /work est le répertoire de travail et le seul volume persistant si l'instance est recréée. "+
-		"Les outils de fichiers sont limités à /work, pas exec. Outils activés : %s.",
-		i.Name, i.Distro, i.MemoryMB, i.CPUs, strings.Join(i.EnabledTools(), ", "))
+		"Les outils de fichiers sont limités à /work, pas exec. Outils activés : %s.%s",
+		i.Name, i.Distro, i.MemoryMB, i.CPUs, strings.Join(i.EnabledTools(), ", "), rootNote(i))
+}
+
+func rootNote(i instances.Instance) string {
+	if !i.Root || !i.ToolEnabled("exec") {
+		return ""
+	}
+	return " L'accès root est activé : exec accepte as_root:true (apt-get install, etc.). Les paquets installés hors de /work " +
+		"sont perdus si le conteneur est recréé."
 }
 
 // resolve normalise un chemin et le confine à /work.
@@ -162,12 +184,18 @@ func execTool(c *toolCall, raw json.RawMessage) (any, *auditInfo, error) {
 		Command string `json:"command"`
 		Cwd     string `json:"cwd"`
 		Timeout int    `json:"timeout_seconds"`
+		AsRoot  bool   `json:"as_root"`
 	}
 	if err := decode(raw, &a); err != nil {
 		return nil, nil, err
 	}
 	rec := &auditInfo{args: map[string]any{"command": trunc(a.Command), "cwd": a.Cwd, "timeout_seconds": a.Timeout}}
+	if a.AsRoot {
+		rec.args["as_root"] = true
+	}
 	switch {
+	case a.AsRoot && !c.inst.Root:
+		return nil, rec, argf("accès root désactivé pour cette instance (un administrateur peut l'activer dans l'interface)")
 	case strings.TrimSpace(a.Command) == "":
 		return nil, rec, argf("command est obligatoire")
 	case len(a.Command) > maxCommand:
@@ -191,10 +219,14 @@ func execTool(c *toolCall, raw json.RawMessage) (any, *auditInfo, error) {
 	}
 	ctx, cancel := context.WithTimeout(c.ctx, time.Duration(a.Timeout+30)*time.Second)
 	defer cancel()
+	user := instances.User
+	if a.AsRoot {
+		user = instances.RootUser
+	}
 	start := time.Now()
 	res, err := c.s.Runner.Exec(ctx, instances.ContainerName(c.inst.Name), docker.ExecOpts{
 		Cmd:       []string{"timeout", "-k", "5", strconv.Itoa(a.Timeout), "bash", "-lc", a.Command},
-		User:      instances.User,
+		User:      user,
 		WorkDir:   cwd,
 		MaxOutput: c.s.maxOutput(),
 	})

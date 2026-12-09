@@ -171,6 +171,9 @@ func (s *Server) call(ctx context.Context, ses *session, req request) (any, *rpc
 		var list []toolDef
 		for _, d := range defs {
 			if ses.inst.ToolEnabled(d.Name) {
+				if d.Name == "exec" && ses.inst.Root {
+					d = execRootDef()
+				}
 				list = append(list, d)
 			}
 		}
