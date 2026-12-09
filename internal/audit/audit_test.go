@@ -1,5 +1,7 @@
 package audit
 
+// Les tests du suivi en direct (Follow) sont dans follow_test.go.
+
 import (
 	"os"
 	"path/filepath"

@@ -161,3 +161,128 @@ dialog .df { padding: 12px 20px 16px; display: flex; gap: 8px; justify-content: 
 .controls input[type=range] { flex: 1; padding: 0; }
 .controls select { width: auto; }
 .card h2 { margin-bottom: .5rem; }
+
+/* Journal d'activité : affichage repris de LogStream (vLab-BZH/logstream, web/style.css).
+   Une ligne par événement en chasse fixe, badges de source et de résultat, mots-clés colorés. */
+:root {
+  --log-size: 12.5px; --row-hover: #f5f6fa; --hit: rgba(99, 102, 241, .18); --code-bg: #858c97; --codes-w: 4.9rem;
+  --src-ui: #6965db; --src-mcp: #1f9aa3; --src-tint: 5%; --chip-l: 38%;
+  --tag-error: #fca5a5; --tag-error-text: #111827; --tag-warning: #fdba74; --tag-warning-text: #111827;
+}
+:root[data-theme="dark"] { --row-hover: #1a1f26; --hit: rgba(129, 140, 248, .28); --src-ui: #8f8cf0; --src-mcp: #3cc3cc; --src-tint: 8%; --chip-l: 70%; }
+.logbar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; margin: 4px 0 12px; }
+.logbar .q { width: min(360px, 100%); }
+.logbar .check { display: inline-flex; align-items: center; gap: 6px; margin: 0; font-size: 13px; white-space: nowrap; }
+.logbar .check input { width: auto; margin: 0; }
+.logbar .count { font-variant-numeric: tabular-nums; font-size: 12.5px; }
+.logbar .grp { display: inline-flex; align-items: center; gap: 8px; font-size: 12.5px; }
+.segsw { display: inline-flex; border: 1px solid var(--border); border-radius: var(--radius-sm); overflow: hidden; }
+.segsw button { border: 0; border-radius: 0; background: transparent; padding: 4px 10px; font-size: 12.5px; }
+.segsw button + button { border-left: 1px solid var(--border); }
+.segsw button[aria-checked="true"] { background: var(--accent-soft); color: var(--accent); font-weight: 600; }
+
+/* Bouton « En direct » et état de la connexion, comme LogStream. */
+.live .dot { width: 8px; height: 8px; }
+.live.on { color: var(--ok); border-color: color-mix(in srgb, var(--ok) 45%, var(--border)); }
+.live.on .dot { background: var(--ok); animation: lbp-pulse 1.6s infinite; }
+@keyframes lbp-pulse {
+  0% { box-shadow: 0 0 0 0 color-mix(in srgb, var(--ok) 60%, transparent); }
+  70% { box-shadow: 0 0 0 7px transparent; }
+  100% { box-shadow: 0 0 0 0 transparent; }
+}
+@media (prefers-reduced-motion: reduce) { .live.on .dot { animation: none; } .loglist .row.new { animation: none; } }
+.conn { font-size: 12.5px; color: var(--muted); }
+.conn::before { content: "●"; margin-right: 5px; }
+.conn.ok::before { color: var(--ok); }
+.conn.ko::before { color: var(--danger); }
+.newpill { position: sticky; top: 0; z-index: 5; display: flex; margin: 0 auto 8px; border-radius: 999px; background: var(--accent); border-color: var(--accent); color: var(--accent-fg); font-weight: 600; box-shadow: var(--shadow); }
+
+.logs { padding: 0; overflow: hidden; }
+.logs[data-size="s"] { --log-size: 11.5px; }
+.logs[data-size="m"] { --log-size: 12.5px; }
+.logs[data-size="l"] { --log-size: 14px; }
+.loglist { display: grid; grid-template-columns: max-content max-content max-content minmax(4rem, 9rem) minmax(4rem, 10rem) minmax(5rem, 13rem) var(--codes-w) minmax(0, 1fr); }
+.loglist .row {
+  display: grid; grid-template-columns: subgrid; grid-column: 1 / -1;
+  gap: 0 12px; align-items: baseline;
+  padding: 3px 14px 3px 11px;
+  border-left: 3px solid transparent; border-bottom: 1px solid var(--border);
+  font-family: var(--mono); font-size: var(--log-size); line-height: 1.35;
+  font-variant-ligatures: none; cursor: pointer;
+}
+.loglist .row:last-child { border-bottom: 0; }
+/* Densité compacte : environ 50 % de lignes en plus à l'écran. */
+.logs[data-density="compact"] .row { padding-top: 1px; padding-bottom: 1px; line-height: 1.2; }
+.logs[data-density="compact"] .row :is(.src-badge, .sev, .codes b) { line-height: 1.15; }
+.logs[data-density="compact"] .row .msg { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.logs[data-density="compact"] .row.open .msg { white-space: pre-wrap; }
+.loglist .row:hover { background: var(--row-hover); }
+.loglist .row:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.loglist .row.new { animation: lbp-flash 1.2s ease-out; }
+@keyframes lbp-flash { from { background: var(--accent-soft); } to { background: transparent; } }
+.loglist .row > * { min-width: 0; }
+.loglist .row time { color: var(--fg); white-space: nowrap; font-variant-numeric: tabular-nums; }
+.loglist .row time .ms { opacity: .55; }
+.loglist .row .inst, .loglist .row .who, .loglist .row .act { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.loglist .row .inst { font-weight: 600; }
+.loglist .row .inst.hue { color: hsl(var(--h) 55% var(--chip-l)); }
+.loglist .row .who { color: var(--muted); }
+.loglist .row .act { font-weight: 600; }
+.loglist .row .msg { white-space: pre-wrap; word-break: break-word; }
+.loglist .row .dur { color: var(--muted); opacity: .8; white-space: nowrap; }
+
+/* Badge de résultat : rôle du badge de sévérité de LogStream. */
+.loglist .sev {
+  justify-self: start; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  font-size: 10.5px; font-weight: 700; text-transform: uppercase; letter-spacing: .03em;
+  padding: 0 6px; border-radius: 5px; line-height: 1.3;
+  color: var(--sev); background: color-mix(in srgb, var(--sev) 14%, transparent);
+}
+.loglist .sev-ok { --sev: var(--ok); }
+.loglist .sev-err { --sev: var(--tag-error); --sev-text: var(--tag-error-text); }
+.loglist .sev-warning { --sev: var(--tag-warning); --sev-text: var(--tag-warning-text); }
+.loglist .row.sev-err .sev, .loglist .row.sev-warning .sev { background: var(--sev); color: var(--sev-text); }
+.loglist .row.sev-err, .loglist .row.sev-warning { border-left-color: var(--sev); }
+.loglist .row.sev-err { background: color-mix(in srgb, var(--sev) 9%, transparent); }
+
+/* Badge de source : UI (interface) ou MCP (assistant), une couleur chacun. */
+.loglist .row.src-ui { --src: var(--src-ui); }
+.loglist .row.src-mcp { --src: var(--src-mcp); }
+.loglist .row.src-mcp:not(.sev-err):not(.sev-warning) { background: color-mix(in srgb, var(--src) var(--src-tint), transparent); }
+.loglist .row.src-mcp:not(.sev-err):not(.sev-warning):hover { background: color-mix(in srgb, var(--src) 12%, var(--row-hover)); }
+.loglist .src-badge {
+  justify-self: start; box-sizing: content-box; width: 3ch; padding: 0 4px; border-radius: 4px; text-align: center;
+  font-size: 10px; font-weight: 700; letter-spacing: .02em; line-height: 1.3;
+  color: var(--src); background: color-mix(in srgb, var(--src) 16%, transparent);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--src) 40%, transparent);
+}
+
+/* Codes des mots-clés trouvés : badges gris de taille fixe. */
+.loglist .codes { white-space: nowrap; overflow: hidden; }
+.loglist .codes > span { display: inline-flex; gap: 3px; vertical-align: 1px; }
+.loglist .codes b {
+  min-width: 2.2ch; padding: 0 4px; border-radius: 5px; text-align: center;
+  font-size: 10.5px; font-weight: 700; letter-spacing: .03em; line-height: 1.3;
+  background: var(--code-bg); color: #0b0f17;
+}
+.loglist .codes b.more { background: none; box-shadow: inset 0 0 0 1px var(--code-bg); color: var(--muted); }
+
+.loglist mark.tag { padding: 0 4px; border-radius: 4px; font-weight: 650; box-decoration-break: clone; -webkit-box-decoration-break: clone; }
+.loglist mark.hit { background: var(--hit); color: inherit; border-radius: 3px; padding: 0 1px; }
+.loglist .row .raw {
+  margin-top: 4px; padding: 6px 8px; border-radius: var(--radius-sm); background: var(--panel-2);
+  font-size: .9em; line-height: 1.35; color: var(--muted); white-space: pre-wrap; word-break: break-all; cursor: text;
+}
+
+/* Écran étroit : badges, heure et résultat sur une ligne, le message dessous. */
+@media (max-width: 860px) {
+  .loglist { display: block; }
+  .loglist .row { display: grid; grid-template-columns: max-content max-content max-content minmax(0, max-content) minmax(0, 1fr); grid-template-areas: "src time sev inst act" "msg msg msg msg msg"; }
+  .loglist .row .src-badge { grid-area: src; }
+  .loglist .row time { grid-area: time; }
+  .loglist .row .sev { grid-area: sev; }
+  .loglist .row .inst { grid-area: inst; }
+  .loglist .row .act { grid-area: act; }
+  .loglist .row .who, .loglist .row .codes { display: none; }
+  .loglist .row .msg { grid-area: msg; }
+}

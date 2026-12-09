@@ -4,6 +4,9 @@
 // insertion après coup.
 //
 // Chaque ligne : {"event":{...},"prev":"<hash précédent>","hash":"<sha256(prev + event)>"}.
+//
+// Follow permet de suivre le journal en direct (équivalent de tail -f) : un
+// instantané cohérent du fichier puis chaque événement ajouté ensuite.
 package audit
 
 import (
@@ -53,7 +56,9 @@ func chain(prev string, event []byte) string {
 type Log struct {
 	mu   sync.Mutex
 	f    *os.File
+	path string
 	last string
+	subs map[chan Event]struct{}
 }
 
 // Open ouvre (ou crée) le journal et reprend la chaîne au dernier hachage.
@@ -71,7 +76,7 @@ func Open(file string) (*Log, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &Log{f: f, last: last}, nil
+	return &Log{f: f, path: file, last: last, subs: map[chan Event]struct{}{}}, nil
 }
 
 // Close ferme le journal.
@@ -100,7 +105,49 @@ func (l *Log) Append(ev Event) error {
 		return err
 	}
 	l.last = e.Hash
+	for ch := range l.subs {
+		select {
+		case ch <- ev:
+		default: // abonné trop lent : on le décroche, il se réabonnera (nouvel instantané)
+			delete(l.subs, ch)
+			close(ch)
+		}
+	}
 	return nil
+}
+
+// Follow renvoie tout le journal (du plus ancien au plus récent) et un canal qui
+// reçoit chaque événement ajouté ensuite, sans trou ni doublon : la lecture et
+// l'abonnement se font sous le verrou d'écriture. Le canal est fermé par stop,
+// par StopFollowers, ou si l'abonné prend plus de buf événements de retard.
+func (l *Log) Follow(buf int) (snapshot []Event, events <-chan Event, stop func(), err error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	snapshot, err = Read(l.path, 0)
+	if err != nil && !os.IsNotExist(err) {
+		return nil, nil, nil, err
+	}
+	ch := make(chan Event, buf)
+	l.subs[ch] = struct{}{}
+	stop = func() {
+		l.mu.Lock()
+		defer l.mu.Unlock()
+		if _, ok := l.subs[ch]; ok {
+			delete(l.subs, ch)
+			close(ch)
+		}
+	}
+	return snapshot, ch, stop, nil
+}
+
+// StopFollowers ferme tous les abonnements (arrêt du serveur).
+func (l *Log) StopFollowers() {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	for ch := range l.subs {
+		delete(l.subs, ch)
+		close(ch)
+	}
 }
 
 // Read renvoie les n derniers événements du journal (tous si n <= 0), du plus

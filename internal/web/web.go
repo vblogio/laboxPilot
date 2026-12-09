@@ -9,6 +9,7 @@
 //	POST   /api/tokens                      {name, instances[], ttlHours} : le secret n'est renvoyé qu'ici
 //	DELETE /api/tokens/{id}                 révocation
 //	GET    /api/audit?n=100                 journal d'audit (filtré selon les droits)
+//	GET    /api/audit/stream?n=500          suivi en direct (SSE) : instantané puis nouveaux événements
 //	POST   /api/account/password            changement du mot de passe (compte local)
 //	GET|POST /api/admin/users, PATCH|DELETE /api/admin/users/{id}   comptes (administrateur)
 //
@@ -85,6 +86,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /api/tokens", s.createToken)
 	mux.HandleFunc("DELETE /api/tokens/{id}", s.revokeToken)
 	mux.HandleFunc("GET /api/audit", s.readAudit)
+	mux.HandleFunc("GET /api/audit/stream", s.streamAudit)
 	if s.Accounts != nil {
 		mux.HandleFunc("POST /api/account/password", s.changePassword)
 		mux.HandleFunc("GET /api/admin/users", s.adminUsers)
@@ -600,29 +602,123 @@ func (s *Server) readAudit(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	n := 100
-	if v := r.URL.Query().Get("n"); v != "" {
-		if k, err := strconv.Atoi(v); err == nil && k >= 1 && k <= 1000 {
-			n = k
-		}
-	}
 	events, err := audit.Read(s.AuditFile, 0)
 	if err != nil {
 		writeJSON(w, http.StatusOK, []audit.Event{})
 		return
 	}
-	out := make([]audit.Event, 0, n)
-	for i := len(events) - 1; i >= 0 && len(out) < n; i-- { // du plus récent au plus ancien
-		ev := events[i]
-		if !c.Admin {
-			inst, found := s.Instances.Get(ev.Instance)
-			if ev.User != c.ID && !(found && c.CanSee(inst)) {
-				continue
+	writeJSON(w, http.StatusOK, s.lastVisible(c, events, auditCount(r, 100)))
+}
+
+// auditCount lit le paramètre n (1 à 1000).
+func auditCount(r *http.Request, def int) int {
+	if v := r.URL.Query().Get("n"); v != "" {
+		if k, err := strconv.Atoi(v); err == nil && k >= 1 && k <= 1000 {
+			return k
+		}
+	}
+	return def
+}
+
+// canSeeEvent : un administrateur voit tout ; un utilisateur ses propres actions
+// et ce qui touche ses instances.
+func (s *Server) canSeeEvent(c Caller, ev audit.Event) bool {
+	if c.Admin || ev.User == c.ID {
+		return true
+	}
+	inst, found := s.Instances.Get(ev.Instance)
+	return found && c.CanSee(inst)
+}
+
+// lastVisible renvoie les n derniers événements visibles, du plus récent au plus ancien.
+func (s *Server) lastVisible(c Caller, events []audit.Event, n int) []audit.Event {
+	out := make([]audit.Event, 0, min(n, len(events)))
+	for i := len(events) - 1; i >= 0 && len(out) < n; i-- {
+		if s.canSeeEvent(c, events[i]) {
+			out = append(out, events[i])
+		}
+	}
+	return out
+}
+
+// Durées du suivi en direct : commentaire de maintien (proxys, NAT) et durée de vie
+// d'une connexion. À l'échéance, le navigateur se reconnecte seul : la session est
+// alors revérifiée et un nouvel instantané envoyé.
+var (
+	streamPing   = 25 * time.Second
+	streamMaxAge = 10 * time.Minute
+)
+
+// streamAudit suit le journal en Server-Sent Events (tail -f) : un événement
+// « snapshot » (les n derniers visibles, du plus récent au plus ancien) puis un
+// message par nouvel événement visible.
+func (s *Server) streamAudit(w http.ResponseWriter, r *http.Request) {
+	c, ok := s.need(w, r)
+	if !ok {
+		return
+	}
+	if s.Audit == nil {
+		writeErr(w, http.StatusNotFound, "journal indisponible")
+		return
+	}
+	snap, events, stop, err := s.Audit.Follow(256)
+	if err != nil {
+		slog.Error("audit", "err", err)
+		writeErr(w, http.StatusInternalServerError, "erreur interne")
+		return
+	}
+	defer stop()
+	rc := http.NewResponseController(w)
+	h := w.Header()
+	h.Set("Content-Type", "text/event-stream")
+	h.Set("Cache-Control", "no-store")
+	h.Set("X-Accel-Buffering", "no") // pas de mise en tampon par un reverse proxy nginx
+	w.WriteHeader(http.StatusOK)
+
+	send := func(event string, v any) bool {
+		b, err := json.Marshal(v)
+		if err != nil {
+			return false
+		}
+		if event != "" {
+			if _, err := io.WriteString(w, "event: "+event+"\n"); err != nil {
+				return false
 			}
 		}
-		out = append(out, ev)
+		if _, err := io.WriteString(w, "data: "+string(b)+"\n\n"); err != nil {
+			return false
+		}
+		return rc.Flush() == nil
 	}
-	writeJSON(w, http.StatusOK, out)
+	if _, err := io.WriteString(w, "retry: 3000\n\n"); err != nil {
+		return
+	}
+	if !send("snapshot", s.lastVisible(c, snap, auditCount(r, 500))) {
+		return
+	}
+	ping := time.NewTicker(streamPing)
+	defer ping.Stop()
+	end := time.NewTimer(streamMaxAge)
+	defer end.Stop()
+	for {
+		select {
+		case <-r.Context().Done():
+			return
+		case <-end.C:
+			return
+		case <-ping.C:
+			if _, err := io.WriteString(w, ": ping\n\n"); err != nil || rc.Flush() != nil {
+				return
+			}
+		case ev, open := <-events:
+			if !open { // décroché (retard) ou arrêt du serveur : le client se reconnecte
+				return
+			}
+			if s.canSeeEvent(c, ev) && !send("", ev) {
+				return
+			}
+		}
+	}
 }
 
 // --- Compte et administration --------------------------------------------------------------------
