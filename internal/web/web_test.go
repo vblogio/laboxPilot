@@ -17,6 +17,7 @@ import (
 	"github.com/vLab-BZH/laboxpilot/internal/auth"
 	"github.com/vLab-BZH/laboxpilot/internal/docker"
 	"github.com/vLab-BZH/laboxpilot/internal/instances"
+	"github.com/vLab-BZH/laboxpilot/internal/recordings"
 	"github.com/vLab-BZH/laboxpilot/internal/tokens"
 )
 
@@ -149,8 +150,13 @@ func setup(t *testing.T) (*memServer, *Server) {
 	secret, _ := auth.LoadSecret("", dir)
 	a := auth.New(&auth.Auth{Accounts: accounts, Sessions: auth.NewSessions(secret, 0, false), Local: true,
 		Registration: func() string { return "closed" }})
+	recs, err := recordings.Open(filepath.Join(dir, "recordings"))
+	if err != nil {
+		t.Fatal(err)
+	}
 	s := &Server{Instances: mgr, Tokens: tk, Audit: al, AuditFile: af, Auth: a, Accounts: accounts,
-		Mode: "local", Version: "test", PublicURL: "http://x", Registration: "closed"}
+		Mode: "local", Version: "test", PublicURL: "http://x", Registration: "closed",
+		Recordings: recs, OpenTTY: func(context.Context, string, docker.TTYOpts) (Terminal, error) { return newFakeTerm(), nil }}
 	ts := &memServer{URL: "http://" + t.Name() + ".test", h: s.Handler()}
 	handlers[ts.URL] = ts.h
 	return ts, s

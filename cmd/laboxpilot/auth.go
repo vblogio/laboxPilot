@@ -122,3 +122,16 @@ func secretEnv(name string) string {
 func fields(s string) []string {
 	return strings.FieldsFunc(s, func(r rune) bool { return r == ' ' || r == ',' })
 }
+
+// envBool lit un booléen ; une valeur illisible est une erreur de configuration.
+func envBool(key string, def bool) bool {
+	v := os.Getenv(key)
+	if v == "" {
+		return def
+	}
+	b, err := strconv.ParseBool(v)
+	if err != nil {
+		fatal(fmt.Errorf("%s invalide (true ou false)", key))
+	}
+	return b
+}

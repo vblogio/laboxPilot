@@ -29,11 +29,13 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/vLab-BZH/laboxpilot/internal/audit"
 	"github.com/vLab-BZH/laboxpilot/internal/auth"
 	"github.com/vLab-BZH/laboxpilot/internal/instances"
+	"github.com/vLab-BZH/laboxpilot/internal/recordings"
 	"github.com/vLab-BZH/laboxpilot/internal/tokens"
 )
 
@@ -60,8 +62,13 @@ type Server struct {
 	// Registration : closed, approval ou open (comptes locaux).
 	Registration string
 
-	// Extra permet d'ajouter des routes (console, enregistrements) avant la session.
-	Extra func(mux *http.ServeMux, s *Server)
+	// Console : terminal web enregistré. Les trois champs vont ensemble.
+	Recordings  *recordings.Store
+	OpenTTY     OpenTTYFunc
+	RecordInput bool // enregistrer aussi la saisie (capte les mots de passe tapés)
+
+	liveMu sync.Mutex
+	live   map[string]*liveSession
 }
 
 // Handler renvoie le gestionnaire de l'interface : API, authentification et fichiers statiques.
@@ -87,8 +94,8 @@ func (s *Server) Handler() http.Handler {
 	if s.Auth != nil {
 		s.Auth.Register(mux)
 	}
-	if s.Extra != nil {
-		s.Extra(mux, s)
+	if s.Recordings != nil && s.OpenTTY != nil {
+		s.registerConsole(mux)
 	}
 	mux.HandleFunc("/api/", func(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusNotFound, "route inconnue")
@@ -123,14 +130,18 @@ func (s *Server) static() http.Handler {
 	})
 }
 
-// secure ajoute les en-têtes de sécurité (aucun script ni style en ligne).
+// secure ajoute les en-têtes de sécurité : aucun script en ligne ni externe. Les styles
+// en ligne sont tolérés (style-src) parce que xterm.js injecte lui-même des balises
+// <style> pour la taille des caractères et le thème, ce que la CSP ne permet pas
+// d'autoriser autrement (leur contenu change avec la police et le thème). Un style
+// injecté ne peut pas exécuter de code : le risque résiduel est l'apparence.
 func secure(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		h := w.Header()
 		h.Set("X-Content-Type-Options", "nosniff")
 		h.Set("X-Frame-Options", "DENY")
 		h.Set("Referrer-Policy", "no-referrer")
-		h.Set("Content-Security-Policy", "default-src 'self'; img-src 'self' data:; style-src 'self'; "+
+		h.Set("Content-Security-Policy", "default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; "+
 			"script-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'")
 		next.ServeHTTP(w, r)
 	})
@@ -188,6 +199,8 @@ type Caller struct {
 	ID    string
 	Name  string
 	Admin bool
+	// ReadOnly : jamais vrai pour l'instant (réservé au rôle « lecteur » de la spec).
+	ReadOnly bool
 }
 
 // Who renvoie l'utilisateur de la requête ; false si personne n'est connecté.
@@ -265,6 +278,8 @@ type meResponse struct {
 	Distros      []string `json:"distros"`
 	Tools        []string `json:"tools"`
 	DefaultTools []string `json:"defaultTools"`
+	Console      bool     `json:"console"`
+	RecordInput  bool     `json:"recordInput,omitempty"`
 
 	User        *meUser `json:"user,omitempty"`
 	Admin       bool    `json:"admin"`
@@ -287,6 +302,7 @@ func (s *Server) me(w http.ResponseWriter, r *http.Request) {
 		OIDC: s.Mode == "oidc" || s.Mode == "both", OIDCName: s.OIDCName, Registration: s.Registration,
 		PublicURL: s.PublicURL, Distros: s.Instances.Distros(),
 		Tools: instances.KnownTools, DefaultTools: instances.DefaultTools,
+		Console: s.Recordings != nil && s.OpenTTY != nil, RecordInput: s.RecordInput,
 	}
 	if m.Local && s.Accounts != nil {
 		m.Setup = s.Accounts.NeedsSetup()

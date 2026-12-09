@@ -2,7 +2,7 @@
 
 Environnements de travail isolés pour Claude, pilotés par **MCP** : un conteneur durci par instance (Debian ou Ubuntu), un volume `/work` persistant, des jetons limités à certaines instances et un journal d'audit chaîné.
 
-> **État : M1 (noyau) et M2a (interface web) codés.** M1 est validé sur un vrai Docker (78 vérifications, `scripts/smoke.sh`) et avec Claude Code 2.1.332 (`scripts/client-test.sh`). M2a ajoute l'interface web : connexion locale (premier compte = administrateur) ou OIDC, instances (créer, démarrer, arrêter, supprimer), jetons MCP avec commande `claude mcp add` prête à copier, journal d'audit, comptes. Testée avec des tests Go (parcours multi-utilisateurs) et dans un navigateur sur Docker Desktop ; OIDC est repris d'upandown mais pas encore essayé ici. Pas encore de console web ni d'enregistrement de sessions (M2b), ni de connecteur OAuth claude.ai : voir [SPEC.md](SPEC.md). Non testé : un hôte Linux, Traefik, claude.ai.
+> **État : M1 (noyau), M2a (interface web) et M2b (console enregistrée) codés.** M1 est validé sur un vrai Docker (78 vérifications, `scripts/smoke.sh`) et avec Claude Code 2.1.332 (`scripts/client-test.sh`). M2a ajoute l'interface web : connexion locale (premier compte = administrateur) ou OIDC, instances (créer, démarrer, arrêter, supprimer), jetons MCP avec commande `claude mcp add` prête à copier, journal d'audit, comptes. Testée avec des tests Go (parcours multi-utilisateurs) et dans un navigateur sur Docker Desktop ; OIDC est repris d'upandown mais pas encore essayé ici. M2b ajoute la console web (terminal xterm.js dans le navigateur, shell `agent` dans `/work`), l'enregistrement de chaque session (asciicast v2, empreinte SHA-256 vérifiable, sortie seule par défaut), le rejeu avec pause, vitesse et barre de position, la supervision en direct en lecture seule et la fermeture d'une session par un administrateur ; validé dans le navigateur et par `scripts/smoke.sh` (92 vérifications, console à travers docker-socket-proxy comprise) sur Docker Desktop, pas encore sur Linux. Pas encore de connecteur OAuth claude.ai : voir [SPEC.md](SPEC.md). La CSP autorise les styles en ligne (`style-src 'unsafe-inline'`) parce que xterm.js en injecte ; les scripts restent limités à `'self'`. Non testé : un hôte Linux, Traefik, claude.ai.
 
 ## Droits
 
@@ -109,6 +109,7 @@ Bibliothèque standard de Go uniquement, aucune dépendance. Le client Docker (`
 | `AUTH_MODE` | `local` | `local`, `oidc`, `both` ou `none` (le reverse proxy authentifie) |
 | `REGISTRATION` | `closed` | inscriptions locales : `closed`, `approval` ou `open` (le premier compte devient administrateur) |
 | `ADMIN_USER` / `ADMIN_PASSWORD` (ou `_FILE`) | vide | impose un administrateur initial |
+| `CONSOLE_RECORD_INPUT` | `false` | enregistre aussi la saisie clavier des consoles web (mots de passe tapés inclus : déconseillé) |
 | `SESSION_SECRET` / `SESSION_TTL` | généré dans `DATA_DIR` / `24h` | signature et durée des sessions |
 | `OIDC_ISSUER`, `OIDC_CLIENT_ID`, `OIDC_CLIENT_SECRET` (ou `_FILE`), `OIDC_REDIRECT_URL` | vide | fournisseur OIDC ; aussi `OIDC_SCOPES`, `OIDC_ALLOWED_GROUPS`, `OIDC_ADMIN_GROUPS`, `OIDC_ADMIN_EMAILS`, `OIDC_GROUPS_CLAIM`, `OIDC_NAME`, `OIDC_LOGOUT` |
 | `IMAGE_DEBIAN` / `IMAGE_UBUNTU` | `laboxpilot/debian:13` / `laboxpilot/ubuntu:24.04` | images des instances |

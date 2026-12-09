@@ -5,6 +5,7 @@
 const $app = document.getElementById("app");
 let me = null; // réponse de /api/me
 let timer = null; // rafraîchissement automatique de la vue courante
+let cleanup = null; // libère la vue courante (WebSocket, terminal)
 
 // --- Utilitaires ---------------------------------------------------------------------
 
@@ -116,6 +117,7 @@ function mcpCommand(name, secret) {
 
 const ROUTES = [
   { path: "/", label: "Instances", icon: "▣", view: viewInstances },
+  { path: "/recordings", label: "Sessions", icon: "◉", view: viewRecordings },
   { path: "/tokens", label: "Jetons", icon: "⚿", view: viewTokens },
   { path: "/audit", label: "Journal", icon: "☰", view: viewAudit },
   { path: "/users", label: "Utilisateurs", icon: "☺", view: viewUsers, admin: true },
@@ -128,7 +130,20 @@ function go(path) {
 }
 window.addEventListener("popstate", render);
 
+// Pages dynamiques : /console/<instance>, /recordings/<id>, /watch/<id>.
+const DYNAMIC = [
+  { prefix: "/console/", parent: "/", view: (m, a) => viewConsole(m, a) },
+  { prefix: "/recordings/", parent: "/recordings", view: (m, a) => viewPlayer(m, a) },
+  { prefix: "/watch/", parent: "/recordings", view: (m, a) => viewWatch(m, a) },
+];
+
 function currentRoute() {
+  const d = DYNAMIC.find((x) => location.pathname.startsWith(x.prefix) && location.pathname.length > x.prefix.length);
+  if (d) {
+    const arg = decodeURIComponent(location.pathname.slice(d.prefix.length));
+    const parent = ROUTES.find((x) => x.path === d.parent);
+    return { ...parent, view: (m) => d.view(m, arg) };
+  }
   const r = ROUTES.find((x) => x.path === location.pathname && (!x.admin || me.admin));
   return r || ROUTES[0];
 }
@@ -139,6 +154,7 @@ async function loadMe() {
 
 async function render() {
   clearInterval(timer);
+  if (cleanup) { cleanup(); cleanup = null; }
   if (!me) {
     try { await loadMe(); } catch (e) { $app.replaceChildren(h("div", { class: "login" }, h("div", { class: "banner bad" }, e.message))); return; }
   }
@@ -148,7 +164,7 @@ async function render() {
   const side = h("nav", { class: "sidebar" },
     h("div", { class: "brand" }, h("img", { src: "/favicon.svg", alt: "" }), "laBoxPilot"),
     ROUTES.filter((r) => !r.admin || me.admin).map((r) =>
-      h("a", { class: "nav" + (r === route ? " active" : ""), href: r.path, onclick: (e) => { e.preventDefault(); go(r.path); } },
+      h("a", { class: "nav" + (r.path === route.path ? " active" : ""), href: r.path, onclick: (e) => { e.preventDefault(); go(r.path); } },
         h("span", {}, r.icon), r.label,
         r.path === "/users" && me.pending ? h("span", { class: "badge warn" }, me.pending) : null)),
     h("div", { class: "spacer" }),
@@ -246,6 +262,7 @@ function instanceCard(i, reload) {
     h("div", { class: "meta" }, i.tools.map((t) => h("span", { class: "badge acc" }, t))),
     h("div", { class: "actions" },
       h("button", { class: "primary small", onclick: () => connectDialog(i) }, "Connecter Claude"),
+      me.console && running ? h("button", { class: "small", onclick: () => go(`/console/${i.name}`) }, "Console") : null,
       running ? h("button", { class: "small", onclick: act(() => api("POST", `/api/instances/${i.name}/stop`), "Instance arrêtée") }, "Arrêter")
         : h("button", { class: "small", onclick: act(() => api("POST", `/api/instances/${i.name}/start`), "Instance démarrée") }, "Démarrer"),
       h("button", { class: "small danger", onclick: async () => {
@@ -479,6 +496,225 @@ async function viewAccount(main) {
   } }, h("h2", {}, "Changer le mot de passe"), h("label", {}, "Mot de passe actuel"), cur,
     h("label", {}, "Nouveau mot de passe"), nw, h("div", { class: "hint" }, "10 caractères minimum."), err,
     h("div", {}, h("button", { class: "primary", type: "submit" }, "Modifier"))));
+}
+
+// --- Terminal : chargement d'xterm.js, console, sessions, lecteur, supervision ------------------
+
+let xtermReady = null;
+function loadXterm() {
+  if (xtermReady) return xtermReady;
+  const script = (src) => new Promise((ok, ko) => {
+    const s = document.createElement("script");
+    s.src = src; s.onload = ok; s.onerror = () => ko(new Error("chargement impossible : " + src));
+    document.head.append(s);
+  });
+  document.head.append(h("link", { rel: "stylesheet", href: "/vendor/xterm.css" }));
+  xtermReady = script("/vendor/xterm.js").then(() => script("/vendor/addon-fit.js"));
+  return xtermReady;
+}
+
+function newTerm(opts) {
+  const term = new Terminal({
+    fontFamily: 'ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace', fontSize: 14,
+    scrollback: 5000, allowProposedApi: false,
+    theme: { background: "#0f1218", foreground: "#e6e9f2", cursor: "#6e9bff", selectionBackground: "#33447a" },
+    ...opts,
+  });
+  const fit = new FitAddon.FitAddon();
+  term.loadAddon(fit);
+  return { term, fit };
+}
+
+function wsURL(path) { return `${location.protocol === "https:" ? "wss" : "ws"}://${location.host}${path}`; }
+const utf8 = new TextEncoder();
+
+function termPage(main, title, ...tools) {
+  main.classList.add("termpage");
+  const box = h("div", { class: "termbox" });
+  main.append(h("div", { class: "head" }, h("h1", {}, title), h("div", { class: "spacer" }), ...tools), box);
+  return box;
+}
+
+async function viewConsole(main, name) {
+  await loadXterm();
+  const status = h("span", { class: "badge warn" }, "connexion…");
+  const rec = h("a", { class: "btn small hidden", href: "/recordings" }, "Voir l'enregistrement");
+  const box = termPage(main, `Console : ${name}`, status, rec,
+    h("button", { class: "small", onclick: () => go("/") }, "Retour aux instances"));
+  const { term, fit } = newTerm({ cursorBlink: true });
+  term.open(box);
+  fit.fit();
+  const ws = new WebSocket(wsURL(`/api/instances/${encodeURIComponent(name)}/console?cols=${term.cols}&rows=${term.rows}`));
+  ws.binaryType = "arraybuffer";
+  let opened = false;
+  ws.onopen = () => { opened = true; status.className = "badge ok"; status.textContent = "connectée, enregistrée"; term.focus(); };
+  ws.onmessage = (e) => term.write(new Uint8Array(e.data));
+  ws.onclose = () => {
+    status.className = "badge bad";
+    status.textContent = opened ? "session terminée" : "connexion refusée";
+    rec.classList.toggle("hidden", !opened);
+    term.write(opened ? "\r\n\x1b[2m[session terminée, voir Sessions]\x1b[0m\r\n"
+      : "\r\n\x1b[31mConnexion impossible : l'instance est-elle démarrée, et avez-vous le droit d'y accéder ?\x1b[0m\r\n");
+  };
+  term.onData((d) => { if (ws.readyState === 1) ws.send(utf8.encode(d)); });
+  term.onResize(({ cols, rows }) => { if (ws.readyState === 1) ws.send(JSON.stringify({ type: "resize", cols, rows })); });
+  const ro = new ResizeObserver(() => fit.fit());
+  ro.observe(box);
+  cleanup = () => { ro.disconnect(); ws.onclose = null; ws.close(); term.dispose(); };
+}
+
+// Supervision en direct, en lecture seule.
+async function viewWatch(main, id) {
+  await loadXterm();
+  const status = h("span", { class: "badge warn" }, "connexion…");
+  const box = termPage(main, "Supervision en direct", status,
+    h("button", { class: "small danger", onclick: async () => {
+      if (await confirmBox("Terminer cette session ?", "Le shell de l'utilisateur sera fermé immédiatement.", "Terminer")) {
+        try { await api("DELETE", `/api/console/sessions/${id}`); toast("Session terminée"); } catch (e) { toast(e.message); }
+      }
+    } }, "Terminer la session"),
+    h("button", { class: "small", onclick: () => go("/recordings") }, "Retour"));
+  const { term, fit } = newTerm({ disableStdin: true, cursorBlink: false });
+  term.open(box);
+  fit.fit();
+  const ws = new WebSocket(wsURL(`/api/console/sessions/${encodeURIComponent(id)}/watch`));
+  ws.binaryType = "arraybuffer";
+  let opened = false;
+  ws.onopen = () => { opened = true; status.className = "badge ok"; status.textContent = "en direct (lecture seule)"; };
+  ws.onmessage = (e) => term.write(new Uint8Array(e.data));
+  ws.onclose = () => { status.className = "badge bad"; status.textContent = opened ? "session terminée" : "session introuvable"; };
+  const ro = new ResizeObserver(() => fit.fit());
+  ro.observe(box);
+  cleanup = () => { ro.disconnect(); ws.onclose = null; ws.close(); term.dispose(); };
+}
+
+function fmtDur(sec) {
+  sec = Math.round(sec);
+  const m = Math.floor(sec / 60), s = sec % 60;
+  return m >= 60 ? `${Math.floor(m / 60)} h ${m % 60} min` : m ? `${m} min ${s} s` : `${s} s`;
+}
+function fmtSize(n) { return n > 1 << 20 ? `${(n / (1 << 20)).toFixed(1)} Mo` : `${Math.max(1, Math.round(n / 1024))} Ko`; }
+
+async function viewRecordings(main) {
+  const live = h("div", { class: "card tablewrap hidden" });
+  const body = h("div", { class: "card tablewrap" });
+  main.append(h("div", { class: "head" }, h("h1", {}, "Sessions de console")),
+    h("p", { class: "muted" }, "Chaque console ouverte dans l'interface est enregistrée (sortie du terminal) et rejouable. Un enregistrement peut contenir des secrets affichés à l'écran : ne le partagez pas."),
+    live, body);
+
+  async function reload() {
+    const [sessions, recs] = await Promise.all([api("GET", "/api/console/sessions"), api("GET", "/api/recordings")]);
+    live.classList.toggle("hidden", !sessions.length);
+    if (sessions.length) {
+      live.replaceChildren(h("h2", {}, "En cours"), h("table", {},
+        h("thead", {}, h("tr", {}, ["Instance", "Utilisateur", "Depuis", "Superviseurs", ""].map((x) => h("th", {}, x)))),
+        h("tbody", {}, sessions.map((s) => h("tr", {},
+          h("td", {}, h("strong", {}, s.instance)), h("td", {}, s.userName || s.user), h("td", {}, ago(s.start)), h("td", {}, s.watchers),
+          h("td", {},
+            me.admin ? h("button", { class: "small primary", onclick: () => go(`/watch/${s.id}`) }, "Superviser") : null, " ",
+            h("button", { class: "small danger", onclick: async () => {
+              if (await confirmBox("Terminer cette session ?", `La console de « ${s.userName || s.user} » sur ${s.instance} sera fermée.`, "Terminer")) {
+                try { await api("DELETE", `/api/console/sessions/${s.id}`); } catch (e) { toast(e.message); }
+                reload();
+              }
+            } }, "Terminer")))))));
+    }
+    if (!recs.length) { body.replaceChildren(h("div", { class: "empty" }, "Aucune session enregistrée. Ouvrez la console d'une instance démarrée.")); return; }
+    body.replaceChildren(h("table", {},
+      h("thead", {}, h("tr", {}, ["Date", "Instance", "Utilisateur", "Durée", "État", "Taille", ""].map((x) => h("th", {}, x)))),
+      h("tbody", {}, recs.map((r) => {
+        const dur = r.end ? (new Date(r.end) - new Date(r.start)) / 1000 : null;
+        return h("tr", {},
+          h("td", {}, fmtDate(r.start)), h("td", {}, h("strong", {}, r.instance)), h("td", {}, r.user),
+          h("td", {}, dur == null ? "-" : fmtDur(dur)),
+          h("td", {}, h("span", { class: "badge " + (r.state === "done" ? "ok" : r.state === "running" ? "acc" : "warn") },
+            { done: "terminée", running: "en cours", interrupted: "interrompue" }[r.state] || r.state),
+            r.truncated ? h("span", { class: "badge warn" }, "tronquée") : null, r.inputRecorded ? h("span", { class: "badge bad" }, "saisie") : null),
+          h("td", {}, fmtSize(r.bytes)),
+          h("td", {},
+            h("button", { class: "small primary", onclick: () => go(`/recordings/${r.id}`) }, "Rejouer"), " ",
+            h("a", { class: "btn small", href: `/api/recordings/${r.id}/cast?download=1` }, "Télécharger"), " ",
+            me.admin && r.state !== "running" ? h("button", { class: "small danger", onclick: async () => {
+              if (await confirmBox("Supprimer cet enregistrement ?", "Irréversible.", "Supprimer")) {
+                try { await api("DELETE", `/api/recordings/${r.id}`); } catch (e) { toast(e.message); }
+                reload();
+              }
+            } }, "Supprimer") : null));
+      }))));
+  }
+  await reload();
+  timer = setInterval(() => reload().catch(() => {}), 5000);
+}
+
+// Lecteur : rejoue un .cast dans xterm.js, avec pause, vitesse et barre de position.
+async function viewPlayer(main, id) {
+  await loadXterm();
+  const [meta, text, check] = await Promise.all([
+    api("GET", `/api/recordings/${id}`),
+    fetch(`/api/recordings/${id}/cast`, { credentials: "same-origin" }).then((r) => { if (!r.ok) throw new Error("lecture impossible"); return r.text(); }),
+    api("GET", `/api/recordings/${id}/verify`).catch(() => ({ ok: false })),
+  ]);
+  const lines = text.split("\n").filter(Boolean);
+  const header = JSON.parse(lines[0]);
+  const events = lines.slice(1).map((l) => JSON.parse(l)).filter((e) => e[1] === "o" || e[1] === "r");
+  // Les silences de plus de 2 s sont raccourcis, comme dans asciinema.
+  const eff = [];
+  let prev = 0, acc = 0;
+  for (const e of events) { acc += Math.min(e[0] - prev, 2); prev = e[0]; eff.push(acc); }
+  const total = acc;
+
+  const slider = h("input", { type: "range", min: "0", max: String(Math.max(1, Math.round(total * 1000))), value: "0" });
+  const clock = h("span", { class: "mono" }, "0:00");
+  const playBtn = h("button", { class: "primary small" }, "Lecture");
+  const speed = h("select", { class: "small" }, [1, 2, 4, 8].map((v) => h("option", { value: v }, `×${v}`)));
+  const box = termPage(main, `${meta.instance} : ${fmtDate(meta.start)}`,
+    h("span", { class: "badge " + (check.ok ? "ok" : "bad") }, check.ok ? "intégrité vérifiée" : "intégrité NON vérifiée"),
+    h("span", { class: "badge" }, `${meta.userName || meta.user} · ${fmtSize(meta.bytes)}`),
+    h("button", { class: "small", onclick: () => go("/recordings") }, "Retour"));
+  box.classList.add("player");
+  main.append(h("div", { class: "controls card" }, playBtn, speed, slider, clock));
+
+  const { term } = newTerm({ cols: header.width || 100, rows: header.height || 30, disableStdin: true, cursorBlink: false });
+  term.open(box);
+
+  let pos = 0, cur = 0, playing = false, tm = null;
+  const fmtClock = (t) => `${Math.floor(t / 60)}:${String(Math.floor(t % 60)).padStart(2, "0")}`;
+  const apply = (e) => {
+    if (e[1] === "o") term.write(e[2]);
+    else { const m = /^(\d+)x(\d+)$/.exec(e[2]); if (m) term.resize(+m[1], +m[2]); }
+  };
+  const show = () => { slider.value = String(Math.round(cur * 1000)); clock.textContent = `${fmtClock(cur)} / ${fmtClock(total)}`; };
+  function pause() { playing = false; clearTimeout(tm); playBtn.textContent = pos >= events.length ? "Rejouer" : "Lecture"; }
+  function step() {
+    if (!playing) return;
+    if (pos >= events.length) { cur = total; show(); pause(); return; }
+    const wait = Math.max(0, (eff[pos] - cur) * 1000 / +speed.value);
+    tm = setTimeout(() => { apply(events[pos]); cur = eff[pos]; pos++; show(); step(); }, wait);
+  }
+  function seek(t) {
+    clearTimeout(tm);
+    term.reset();
+    term.resize(header.width || 100, header.height || 30);
+    pos = 0;
+    let out = "";
+    while (pos < events.length && eff[pos] <= t) {
+      if (events[pos][1] === "o") out += events[pos][2]; else { term.write(out); out = ""; apply(events[pos]); }
+      pos++;
+    }
+    term.write(out);
+    cur = t;
+    show();
+    if (playing) step();
+  }
+  playBtn.onclick = () => {
+    if (playing) { pause(); return; }
+    if (pos >= events.length) seek(0);
+    playing = true; playBtn.textContent = "Pause"; step();
+  };
+  slider.oninput = () => seek(+slider.value / 1000);
+  show();
+  playing = true; playBtn.textContent = "Pause"; step();
+  cleanup = () => { clearTimeout(tm); term.dispose(); };
 }
 
 applyTheme();

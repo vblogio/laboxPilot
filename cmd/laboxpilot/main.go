@@ -30,6 +30,7 @@ import (
 	"github.com/vLab-BZH/laboxpilot/internal/docker"
 	"github.com/vLab-BZH/laboxpilot/internal/instances"
 	"github.com/vLab-BZH/laboxpilot/internal/mcp"
+	"github.com/vLab-BZH/laboxpilot/internal/recordings"
 	"github.com/vLab-BZH/laboxpilot/internal/tokens"
 	"github.com/vLab-BZH/laboxpilot/internal/web"
 )
@@ -164,7 +165,19 @@ func serve() {
 	if err != nil {
 		fatal(err)
 	}
+	rec, err := recordings.Open(filepath.Join(cfg.DataDir, "recordings"))
+	if err != nil {
+		fatal(err)
+	}
 	ui := &web.Server{
+		Recordings: rec, RecordInput: envBool("CONSOLE_RECORD_INPUT", false),
+		OpenTTY: func(ctx context.Context, container string, o docker.TTYOpts) (web.Terminal, error) {
+			t, err := eng.ExecTTY(ctx, container, o)
+			if err != nil {
+				return nil, err
+			}
+			return t, nil
+		},
 		Instances: mgr, Tokens: tk, Audit: al, AuditFile: filepath.Join(cfg.DataDir, "audit", "audit.jsonl"),
 		Auth: a, Accounts: accounts, Mode: mode, OIDCName: env("OIDC_NAME", "SSO"),
 		Version: version, PublicURL: cfg.PublicURL, Registration: registration,

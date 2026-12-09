@@ -93,11 +93,15 @@ say "Copie du projet et configuration"
 mkdir -p "$WORK/data" && touch "$WORK/.laboxpilot-smoke"
 rsync -a --exclude data --exclude .git --exclude .laboxpilot-smoke "$SRC/" "$WORK/" || { ko "copie" "rsync" "échec"; exit 1; }
 chmod 777 "$WORK/data"
+ADMIN_PW="pw-$(openssl rand -hex 12)" # compte de test de l'interface, jamais affiché
 cat > "$WORK/.env" <<EOF
 PUBLIC_URL=$URL
 LABOXPILOT_PORT=$PORT
 COMPOSE_FILE=docker-compose.yml:docker-compose.local.yml
+ADMIN_USER=smokeadmin
+ADMIN_PASSWORD=$ADMIN_PW
 EOF
+chmod 600 "$WORK/.env"
 ok "projet copié dans $WORK"
 
 say "Construction des images (instances debian et ubuntu)"
@@ -226,6 +230,22 @@ expect "audit show : erreurs journalisées" "ERREUR" "$LOG"
 expect "audit show : traversée de chemin tracée" "hors de /work" "$LOG"
 case "$LOG" in *'echo salut'*) ko "contenu des fichiers absent du journal" "pas de contenu" "contenu trouvé" ;; *) ok "contenu des fichiers absent du journal" ;; esac
 case "$LOG" in *"$TOKEN"*) ko "secret du jeton absent du journal" "pas de secret" "secret trouvé" ;; *) ok "secret du jeton absent du journal" ;; esac
+
+say "Interface web et console (à travers docker-socket-proxy)"
+expect "API sans session : 401" "401" "$(curl -s -m 5 -o /dev/null -w '%{http_code}' "$URL/api/instances")"
+expect "page de l'interface servie" "laBoxPilot" "$(curl -s -m 5 "$URL/")"
+expect "CSP sans script externe" "script-src 'self'" "$(curl -sI -m 5 "$URL/")"
+(cd "$SRC" && go run ./scripts/wsprobe "$URL" smoke smokeadmin "$ADMIN_PW") > "$WORK/wsprobe.log" 2>&1
+while IFS= read -r line; do
+  case "$line" in
+    "ok "*) ok "${line#ok }" ;;
+    *) ko "console web" "ok ..." "$line" ;;
+  esac
+done < "$WORK/wsprobe.log"
+[ "$(grep -c '^ok ' "$WORK/wsprobe.log")" -ge 8 ] || ko "console web" "8 vérifications réussies" "$(tail -2 "$WORK/wsprobe.log")"
+AUD="$(lbp audit show 2>&1)"
+expect "audit : console ouverte" "console.open" "$AUD"
+expect "audit : console fermée" "console.close" "$AUD"
 
 say "Résultat"
 printf '  %s réussis, %s échecs\n' "$PASS" "$FAIL"

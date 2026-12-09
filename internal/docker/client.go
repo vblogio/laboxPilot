@@ -25,6 +25,7 @@ import (
 type Client struct {
 	base string
 	hc   *http.Client
+	dial func(ctx context.Context) (net.Conn, error) // connexion brute (exec interactif) ; nil : non pris en charge
 }
 
 // New crée un client pour host : unix:///var/run/docker.sock ou tcp://hôte:2375.
@@ -40,9 +41,15 @@ func New(host string) (*Client, error) {
 			var d net.Dialer
 			return d.DialContext(ctx, "unix", sock)
 		}}
-		return &Client{base: "http://docker", hc: &http.Client{Transport: tr}}, nil
+		return &Client{base: "http://docker", hc: &http.Client{Transport: tr}, dial: func(ctx context.Context) (net.Conn, error) {
+			var d net.Dialer
+			return d.DialContext(ctx, "unix", sock)
+		}}, nil
 	case "tcp", "http":
-		return &Client{base: "http://" + u.Host, hc: &http.Client{}}, nil
+		return &Client{base: "http://" + u.Host, hc: &http.Client{}, dial: func(ctx context.Context) (net.Conn, error) {
+			var d net.Dialer
+			return d.DialContext(ctx, "tcp", u.Host)
+		}}, nil
 	}
 	return nil, fmt.Errorf("DOCKER_HOST : schéma %q non pris en charge (unix ou tcp)", u.Scheme)
 }
