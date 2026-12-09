@@ -43,6 +43,7 @@ var (
 type Token struct {
 	ID       string    `json:"id"`
 	Name     string    `json:"name"`
+	Owner    string    `json:"owner,omitempty"` // compte qui a créé le jeton ; vide : créé par la CLI
 	Hash     string    `json:"hash"`
 	Scope    []string  `json:"scope"`
 	Created  time.Time `json:"created"`
@@ -59,6 +60,7 @@ func (t Token) Allows(instance string) bool {
 type Info struct {
 	ID       string    `json:"id"`
 	Name     string    `json:"name"`
+	Owner    string    `json:"owner,omitempty"`
 	Scope    []string  `json:"scope"`
 	Created  time.Time `json:"created"`
 	Expires  time.Time `json:"expires,omitzero"`
@@ -66,7 +68,7 @@ type Info struct {
 }
 
 func (t *Token) info() Info {
-	return Info{ID: t.ID, Name: t.Name, Scope: slices.Clone(t.Scope), Created: t.Created, Expires: t.Expires, LastUsed: t.LastUsed}
+	return Info{ID: t.ID, Name: t.Name, Owner: t.Owner, Scope: slices.Clone(t.Scope), Created: t.Created, Expires: t.Expires, LastUsed: t.LastUsed}
 }
 
 // Store conserve les jetons.
@@ -133,6 +135,11 @@ func hash(secret string) string {
 // Create crée un jeton valable pour les instances de scope ; ttl nul : sans
 // expiration. Le secret n'est renvoyé qu'ici.
 func (s *Store) Create(name string, scope []string, ttl time.Duration) (string, Info, error) {
+	return s.CreateFor("", name, scope, ttl)
+}
+
+// CreateFor est Create pour le compte owner (vide : créé par la CLI).
+func (s *Store) CreateFor(owner, name string, scope []string, ttl time.Duration) (string, Info, error) {
 	name = strings.Join(strings.Fields(name), " ")
 	if name == "" || utf8.RuneCountInString(name) > MaxNameLen || len(scope) == 0 {
 		return "", Info{}, ErrInvalid
@@ -152,7 +159,7 @@ func (s *Store) Create(name string, scope []string, ttl time.Duration) (string, 
 	}
 	secret := prefix + random(32)
 	now := s.now().UTC()
-	t := &Token{ID: random(9), Name: name, Hash: hash(secret), Scope: slices.Clone(scope), Created: now}
+	t := &Token{ID: random(9), Name: name, Owner: owner, Hash: hash(secret), Scope: slices.Clone(scope), Created: now}
 	if ttl > 0 {
 		t.Expires = now.Add(ttl)
 	}

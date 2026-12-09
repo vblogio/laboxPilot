@@ -1,0 +1,314 @@
+package web
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"io"
+	"net/http"
+	"net/http/cookiejar"
+	"net/http/httptest"
+	"path/filepath"
+	"strings"
+	"sync"
+	"testing"
+
+	"github.com/vLab-BZH/laboxpilot/internal/audit"
+	"github.com/vLab-BZH/laboxpilot/internal/auth"
+	"github.com/vLab-BZH/laboxpilot/internal/docker"
+	"github.com/vLab-BZH/laboxpilot/internal/instances"
+	"github.com/vLab-BZH/laboxpilot/internal/tokens"
+)
+
+// fakeEngine simule Docker : un conteneur existe, démarré ou non.
+type fakeEngine struct {
+	mu      sync.Mutex
+	running map[string]bool
+}
+
+func (f *fakeEngine) CreateNetwork(context.Context, string, map[string]string) error { return nil }
+func (f *fakeEngine) RemoveNetwork(context.Context, string) error                    { return nil }
+func (f *fakeEngine) RemoveVolume(context.Context, string) error                     { return nil }
+func (f *fakeEngine) CreateContainer(_ context.Context, name string, _ docker.Spec) (string, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.running[name] = false
+	return name, nil
+}
+func (f *fakeEngine) StartContainer(_ context.Context, name string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.running[name] = true
+	return nil
+}
+func (f *fakeEngine) StopContainer(_ context.Context, name string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.running[name] = false
+	return nil
+}
+func (f *fakeEngine) RemoveContainer(_ context.Context, name string, _ bool) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	delete(f.running, name)
+	return nil
+}
+func (f *fakeEngine) Inspect(_ context.Context, name string) (docker.Info, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	up, ok := f.running[name]
+	if !ok {
+		return docker.Info{}, &docker.Error{Status: 404, Message: "absent"}
+	}
+	if up {
+		return docker.Info{Running: true, Status: "running"}, nil
+	}
+	return docker.Info{Status: "exited"}, nil
+}
+
+// memServer évite d'ouvrir un port : les requêtes appellent le gestionnaire en mémoire.
+type memServer struct {
+	URL string
+	h   http.Handler
+}
+
+type memTransport struct{ h http.Handler }
+
+func (m memTransport) RoundTrip(r *http.Request) (*http.Response, error) {
+	rec := httptest.NewRecorder()
+	r.RemoteAddr = "192.0.2.1:1234"
+	m.h.ServeHTTP(rec, r)
+	return rec.Result(), nil
+}
+
+// client est un navigateur minimal : un cookie de session par utilisateur.
+type client struct {
+	t   *testing.T
+	url string
+	c   *http.Client
+}
+
+var handlers = map[string]http.Handler{}
+
+func newClient(t *testing.T, url string) *client {
+	jar, _ := cookiejar.New(nil)
+	return &client{t: t, url: url, c: &http.Client{Jar: jar, Transport: memTransport{handlers[url]}}}
+}
+
+func (c *client) do(method, path string, body any, hdr ...string) (int, []byte) {
+	c.t.Helper()
+	var rd io.Reader
+	if body != nil {
+		b, _ := json.Marshal(body)
+		rd = bytes.NewReader(b)
+	}
+	req, _ := http.NewRequest(method, c.url+path, rd)
+	for i := 0; i+1 < len(hdr); i += 2 {
+		req.Header.Set(hdr[i], hdr[i+1])
+	}
+	resp, err := c.c.Do(req)
+	if err != nil {
+		c.t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	out, _ := io.ReadAll(resp.Body)
+	return resp.StatusCode, out
+}
+
+func (c *client) want(code int, method, path string, body any) []byte {
+	c.t.Helper()
+	got, out := c.do(method, path, body)
+	if got != code {
+		c.t.Fatalf("%s %s : %d, attendu %d (%s)", method, path, got, code, out)
+	}
+	return out
+}
+
+func setup(t *testing.T) (*memServer, *Server) {
+	t.Helper()
+	dir := t.TempDir()
+	eng := &fakeEngine{running: map[string]bool{}}
+	mgr, err := instances.Open(dir, eng, map[string]string{"debian": "img:debian"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	tk, err := tokens.Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	accounts, err := auth.OpenAccounts(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	af := filepath.Join(dir, "audit", "audit.jsonl")
+	al, err := audit.Open(af)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { al.Close() })
+	secret, _ := auth.LoadSecret("", dir)
+	a := auth.New(&auth.Auth{Accounts: accounts, Sessions: auth.NewSessions(secret, 0, false), Local: true,
+		Registration: func() string { return "closed" }})
+	s := &Server{Instances: mgr, Tokens: tk, Audit: al, AuditFile: af, Auth: a, Accounts: accounts,
+		Mode: "local", Version: "test", PublicURL: "http://x", Registration: "closed"}
+	ts := &memServer{URL: "http://" + t.Name() + ".test", h: s.Handler()}
+	handlers[ts.URL] = ts.h
+	return ts, s
+}
+
+func login(t *testing.T, url, user, pw string) *client {
+	c := newClient(t, url)
+	c.want(200, "POST", "/auth/local/login", map[string]string{"username": user, "password": pw})
+	return c
+}
+
+func TestParcoursComplet(t *testing.T) {
+	ts, _ := setup(t)
+	anon := newClient(t, ts.URL)
+
+	var me meResponse
+	json.Unmarshal(anon.want(200, "GET", "/api/me", nil), &me)
+	if !me.Setup || me.User != nil || len(me.Distros) != 1 {
+		t.Fatalf("/api/me sans session : %+v", me)
+	}
+	anon.want(401, "GET", "/api/instances", nil)
+	anon.want(401, "GET", "/api/tokens", nil)
+	anon.want(401, "GET", "/api/audit", nil)
+
+	// Premier compte : administrateur, même inscriptions fermées.
+	admin := newClient(t, ts.URL)
+	admin.want(201, "POST", "/auth/local/register", map[string]string{"username": "alice", "name": "Alice", "password": "motdepasse-alice"})
+	me = meResponse{}
+	json.Unmarshal(admin.want(200, "GET", "/api/me", nil), &me)
+	if me.User == nil || !me.Admin || me.Setup {
+		t.Fatalf("/api/me admin : %+v", me)
+	}
+
+	admin.want(201, "POST", "/api/admin/users", map[string]string{"username": "bob", "name": "Bob", "password": "motdepasse-bob-1"})
+	bob := login(t, ts.URL, "bob", "motdepasse-bob-1")
+	bob.want(403, "GET", "/api/admin/users", nil)
+
+	// Instances : propriétaire et isolement.
+	admin.want(201, "POST", "/api/instances", map[string]any{"name": "alpha", "distro": "debian"})
+	admin.want(409, "POST", "/api/instances", map[string]any{"name": "alpha", "distro": "debian"})
+	admin.want(400, "POST", "/api/instances", map[string]any{"name": "Mauvais Nom", "distro": "debian"})
+	admin.want(400, "POST", "/api/instances", map[string]any{"name": "beta", "distro": "inconnue"})
+
+	var list []instanceView
+	json.Unmarshal(bob.want(200, "GET", "/api/instances", nil), &list)
+	if len(list) != 0 {
+		t.Fatalf("bob ne doit pas voir alpha : %+v", list)
+	}
+	bob.want(404, "POST", "/api/instances/alpha/stop", nil)
+	bob.want(404, "DELETE", "/api/instances/alpha", nil)
+
+	bob.want(201, "POST", "/api/instances", map[string]any{"name": "bobbox", "distro": "debian", "memoryMB": 512})
+	json.Unmarshal(admin.want(200, "GET", "/api/instances", nil), &list)
+	if len(list) != 2 {
+		t.Fatalf("l'admin voit tout : %+v", list)
+	}
+	var st instanceView
+	json.Unmarshal(bob.want(200, "POST", "/api/instances/bobbox/stop", nil), &st)
+	if st.Status != "exited" {
+		t.Fatalf("état après stop : %s", st.Status)
+	}
+	json.Unmarshal(bob.want(200, "POST", "/api/instances/bobbox/start", nil), &st)
+	if st.Status != "running" || st.MCP != "/mcp/bobbox" {
+		t.Fatalf("après start : %+v", st)
+	}
+
+	// Jetons : portée limitée aux instances visibles.
+	bob.want(400, "POST", "/api/tokens", map[string]any{"name": "x", "instances": []string{"alpha"}})
+	bob.want(403, "POST", "/api/tokens", map[string]any{"name": "x", "instances": []string{"*"}})
+	bob.want(400, "POST", "/api/tokens", map[string]any{"name": "x", "instances": []string{}})
+	var created struct {
+		Secret string    `json:"secret"`
+		Token  tokenView `json:"token"`
+	}
+	json.Unmarshal(bob.want(201, "POST", "/api/tokens", map[string]any{"name": "bob-claude", "instances": []string{"bobbox"}, "ttlHours": 2}), &created)
+	if !strings.HasPrefix(created.Secret, "lbp_") || created.Token.Owner != "bob" || created.Token.Expires.IsZero() {
+		t.Fatalf("jeton créé : %+v", created)
+	}
+	admin.want(201, "POST", "/api/tokens", map[string]any{"name": "alice-all", "instances": []string{"*"}})
+
+	var toks []tokenView
+	json.Unmarshal(bob.want(200, "GET", "/api/tokens", nil), &toks)
+	if len(toks) != 1 || toks[0].Name != "bob-claude" || strings.Contains(string(bob.want(200, "GET", "/api/tokens", nil)), created.Secret) {
+		t.Fatalf("bob voit seulement ses jetons, sans secret : %+v", toks)
+	}
+	json.Unmarshal(admin.want(200, "GET", "/api/tokens", nil), &toks)
+	if len(toks) != 2 {
+		t.Fatalf("l'admin voit tous les jetons : %+v", toks)
+	}
+	var aliceTok string
+	for _, tk := range toks {
+		if tk.Name == "alice-all" {
+			aliceTok = tk.ID
+		}
+	}
+	bob.want(404, "DELETE", "/api/tokens/"+aliceTok, nil)
+	bob.want(204, "DELETE", "/api/tokens/"+created.Token.ID, nil)
+
+	// Audit : bob ne voit que ce qui le concerne.
+	var evs []audit.Event
+	json.Unmarshal(bob.want(200, "GET", "/api/audit", nil), &evs)
+	if len(evs) == 0 {
+		t.Fatal("journal vide pour bob")
+	}
+	for _, e := range evs {
+		if e.User != "bob" && e.Instance != "bobbox" {
+			t.Fatalf("événement étranger visible : %+v", e)
+		}
+	}
+	if strings.Contains(string(admin.want(200, "GET", "/api/audit", nil)), created.Secret) {
+		t.Fatal("le secret d'un jeton ne doit jamais apparaître dans le journal")
+	}
+
+	// Suppression d'un compte : ses jetons disparaissent.
+	json.Unmarshal(bob.want(201, "POST", "/api/tokens", map[string]any{"name": "bob-2", "instances": []string{"bobbox"}}), &created)
+	admin.want(204, "DELETE", "/api/admin/users/bob", nil)
+	json.Unmarshal(admin.want(200, "GET", "/api/tokens", nil), &toks)
+	for _, tk := range toks {
+		if tk.Owner == "bob" {
+			t.Fatalf("jeton de bob resté après suppression : %+v", tk)
+		}
+	}
+	bob.want(401, "GET", "/api/instances", nil) // session invalidée avec le compte
+	admin.want(400, "DELETE", "/api/admin/users/alice", nil)
+
+	admin.want(204, "DELETE", "/api/instances/alpha?purge=1", nil)
+}
+
+func TestRefusInterSites(t *testing.T) {
+	ts, _ := setup(t)
+	admin := newClient(t, ts.URL)
+	admin.want(201, "POST", "/auth/local/register", map[string]string{"username": "alice", "name": "Alice", "password": "motdepasse-alice"})
+	body := map[string]any{"name": "x", "distro": "debian"}
+	if code, _ := admin.do("POST", "/api/instances", body, "Sec-Fetch-Site", "cross-site"); code != 403 {
+		t.Fatalf("cross-site : %d", code)
+	}
+	if code, _ := admin.do("POST", "/api/instances", body, "Origin", "https://evil.example"); code != 403 {
+		t.Fatalf("origine étrangère : %d", code)
+	}
+	if code, _ := admin.do("POST", "/api/instances", body, "Origin", ts.URL, "Sec-Fetch-Site", "same-origin"); code != 201 {
+		t.Fatalf("même origine : %d", code)
+	}
+}
+
+func TestPageEtEnTetes(t *testing.T) {
+	ts, _ := setup(t)
+	c := newClient(t, ts.URL)
+	req, _ := http.NewRequest("GET", ts.URL+"/instances/alpha", nil) // route de l'application : la page est rendue
+	resp, err := c.c.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != 200 || !strings.Contains(resp.Header.Get("Content-Security-Policy"), "script-src 'self'") ||
+		resp.Header.Get("X-Frame-Options") != "DENY" {
+		t.Fatalf("page : %d, en-têtes %v", resp.StatusCode, resp.Header)
+	}
+	if code, _ := newClient(t, ts.URL).do("GET", "/api/inconnue", nil); code != 401 && code != 404 {
+		t.Fatalf("route API inconnue : %d", code)
+	}
+}

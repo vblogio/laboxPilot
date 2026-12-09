@@ -22,6 +22,7 @@ import (
 // Event est un appel enregistré.
 type Event struct {
 	Time       time.Time      `json:"time"`
+	User       string         `json:"user,omitempty"` // compte connecté à l'interface web (vide : appel MCP)
 	TokenID    string         `json:"tokenId,omitempty"`
 	TokenName  string         `json:"tokenName,omitempty"`
 	Instance   string         `json:"instance"`

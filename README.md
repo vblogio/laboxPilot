@@ -2,7 +2,11 @@
 
 Environnements de travail isolés pour Claude, pilotés par **MCP** : un conteneur durci par instance (Debian ou Ubuntu), un volume `/work` persistant, des jetons limités à certaines instances et un journal d'audit chaîné.
 
-> **État : M1 (noyau), validé sur un vrai Docker et avec un vrai client MCP.** Docker Desktop : 78 vérifications de bout en bout (`scripts/smoke.sh`). Claude Code 2.1.332 (`scripts/client-test.sh`) a exécuté des commandes, écrit et relu un fichier, listé un dossier et vu sa traversée de chemin refusée, avec les seuls outils du serveur. Une CLI crée les instances et les jetons ; Claude les utilise par MCP. Pas encore d'interface web, de console, d'OIDC ni de connecteur OAuth claude.ai : voir [SPEC.md](SPEC.md) pour la suite (M2 à M6). Non testé : un hôte Linux, Traefik, claude.ai.
+> **État : M1 (noyau) et M2a (interface web) codés.** M1 est validé sur un vrai Docker (78 vérifications, `scripts/smoke.sh`) et avec Claude Code 2.1.332 (`scripts/client-test.sh`). M2a ajoute l'interface web : connexion locale (premier compte = administrateur) ou OIDC, instances (créer, démarrer, arrêter, supprimer), jetons MCP avec commande `claude mcp add` prête à copier, journal d'audit, comptes. Testée avec des tests Go (parcours multi-utilisateurs) et dans un navigateur sur Docker Desktop ; OIDC est repris d'upandown mais pas encore essayé ici. Pas encore de console web ni d'enregistrement de sessions (M2b), ni de connecteur OAuth claude.ai : voir [SPEC.md](SPEC.md). Non testé : un hôte Linux, Traefik, claude.ai.
+
+## Droits
+
+Un administrateur voit et gère tout. Un utilisateur gère les instances qu'il a créées et les jetons qu'il a émis, limités à ses instances (la portée « toutes » est réservée aux administrateurs). Une instance créée en CLI n'a pas de propriétaire : seuls les administrateurs la voient. Un jeton MCP ne peut ni gérer les jetons ni les comptes. Les actions de l'interface (préfixe `ui:`) sont dans le même journal d'audit chaîné que les appels MCP.
 
 ## Fonctionnement
 
@@ -88,6 +92,7 @@ KEEP=1 bash scripts/smoke.sh         # idem, sans nettoyer la pile à la fin
 bash scripts/client-test.sh          # Claude Code (claude -p) contre la pile gardée en place
 bash scripts/smoke.sh clean          # supprime la pile de test
 go run ./cmd/laboxpilot token list   # DATA_DIR=./.devdata pour un dossier local
+bash scripts/dev.sh                  # interface sur http://localhost:8092, depuis les sources, contre le Docker local
 ```
 
 `smoke.sh` travaille sur une copie dans `~/laboxpilot-smoke` (Docker Desktop refuse parfois les bind mounts sous `~/Documents`), n'utilise que ses propres noms (instances `smoke` et `ubu`, port 8091) et ne conserve que les images construites.
@@ -100,7 +105,12 @@ Bibliothèque standard de Go uniquement, aucune dépendance. Le client Docker (`
 |---|---|---|
 | `LISTEN_ADDR` / `DATA_DIR` | `:8080` / `/data` | écoute et volume |
 | `DOCKER_HOST` | `unix:///var/run/docker.sock` | API Docker (le compose utilise `tcp://docker-proxy:2375`) |
-| `PUBLIC_URL` | `http://localhost:8080` | URL affichée par `token create` |
+| `PUBLIC_URL` | `http://localhost:8080` | URL affichée par `token create` et dans l'interface |
+| `AUTH_MODE` | `local` | `local`, `oidc`, `both` ou `none` (le reverse proxy authentifie) |
+| `REGISTRATION` | `closed` | inscriptions locales : `closed`, `approval` ou `open` (le premier compte devient administrateur) |
+| `ADMIN_USER` / `ADMIN_PASSWORD` (ou `_FILE`) | vide | impose un administrateur initial |
+| `SESSION_SECRET` / `SESSION_TTL` | généré dans `DATA_DIR` / `24h` | signature et durée des sessions |
+| `OIDC_ISSUER`, `OIDC_CLIENT_ID`, `OIDC_CLIENT_SECRET` (ou `_FILE`), `OIDC_REDIRECT_URL` | vide | fournisseur OIDC ; aussi `OIDC_SCOPES`, `OIDC_ALLOWED_GROUPS`, `OIDC_ADMIN_GROUPS`, `OIDC_ADMIN_EMAILS`, `OIDC_GROUPS_CLAIM`, `OIDC_NAME`, `OIDC_LOGOUT` |
 | `IMAGE_DEBIAN` / `IMAGE_UBUNTU` | `laboxpilot/debian:13` / `laboxpilot/ubuntu:24.04` | images des instances |
 | `MAX_BODY_MB` / `MAX_OUTPUT_KB` | `8` / `256` | taille d'une requête, sortie conservée par commande |
 

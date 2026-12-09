@@ -52,6 +52,7 @@ func VolumeName(name string) string    { return "laboxpilot-" + name + "-work" }
 type Instance struct {
 	Name        string    `json:"name"`
 	Description string    `json:"description,omitempty"`
+	Owner       string    `json:"owner,omitempty"` // identifiant du compte propriétaire ; vide : administrateurs seulement
 	Distro      string    `json:"distro"`
 	Image       string    `json:"image"`
 	MemoryMB    int       `json:"memoryMB"`
@@ -92,6 +93,7 @@ type Engine interface {
 // Options de création ; les valeurs nulles prennent les défauts.
 type Options struct {
 	Description string
+	Owner       string
 	MemoryMB    int
 	CPUs        float64
 	Pids        int64
@@ -265,7 +267,7 @@ func (m *Manager) Create(ctx context.Context, name, distro string, o Options) (I
 		return Instance{}, err
 	}
 	inst := &Instance{
-		Name: name, Description: o.Description, Distro: distro, Image: image,
+		Name: name, Description: o.Description, Owner: o.Owner, Distro: distro, Image: image,
 		MemoryMB: o.MemoryMB, CPUs: o.CPUs, Pids: o.Pids, Tools: slices.Clone(o.Tools), Created: m.now().UTC(),
 	}
 	m.list = append(m.list, inst)

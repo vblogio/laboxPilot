@@ -12,6 +12,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"flag"
 	"fmt"
 	"log/slog"
@@ -30,6 +31,7 @@ import (
 	"github.com/vLab-BZH/laboxpilot/internal/instances"
 	"github.com/vLab-BZH/laboxpilot/internal/mcp"
 	"github.com/vLab-BZH/laboxpilot/internal/tokens"
+	"github.com/vLab-BZH/laboxpilot/internal/web"
 )
 
 var version = "dev"
@@ -153,9 +155,24 @@ func serve() {
 		Instances: mgr, Runner: eng, Tokens: tk, Audit: al, Version: version,
 		MaxBody: int64(cfg.MaxBodyMB) << 20, MaxOutput: cfg.MaxOutputKB << 10,
 	}
+	mode := strings.ToLower(env("AUTH_MODE", "local"))
+	registration := strings.ToLower(env("REGISTRATION", "closed"))
+	if registration != "closed" && registration != "approval" && registration != "open" {
+		fatal(errors.New("REGISTRATION invalide (closed, approval ou open)"))
+	}
+	a, accounts, err := authentication(ctx, mode, cfg.DataDir, registration)
+	if err != nil {
+		fatal(err)
+	}
+	ui := &web.Server{
+		Instances: mgr, Tokens: tk, Audit: al, AuditFile: filepath.Join(cfg.DataDir, "audit", "audit.jsonl"),
+		Auth: a, Accounts: accounts, Mode: mode, OIDCName: env("OIDC_NAME", "SSO"),
+		Version: version, PublicURL: cfg.PublicURL, Registration: registration,
+	}
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) { fmt.Fprintln(w, "ok") })
-	mux.Handle("/mcp/{instance}", srv)
+	mux.Handle("/mcp/{instance}", srv) // jeton d'API, hors session
+	mux.Handle("/", ui.Handler())
 	hs := &http.Server{
 		Addr: cfg.Listen, ReadHeaderTimeout: 10 * time.Second,
 		Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

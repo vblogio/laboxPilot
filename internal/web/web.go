@@ -1,0 +1,682 @@
+// Package web sert l'interface d'administration et son API REST/JSON.
+//
+//	GET    /api/me                          session, modes d'authentification, catalogue (sans session)
+//	GET    /api/instances                   instances visibles, avec leur état
+//	POST   /api/instances                   création {name, distro, description, memoryMB, cpus, pids, tools}
+//	POST   /api/instances/{nom}/start|stop  cycle de vie
+//	DELETE /api/instances/{nom}[?purge=1]   suppression (purge : volume /work aussi)
+//	GET    /api/tokens                      jetons (les siens ; tous pour un administrateur)
+//	POST   /api/tokens                      {name, instances[], ttlHours} : le secret n'est renvoyé qu'ici
+//	DELETE /api/tokens/{id}                 révocation
+//	GET    /api/audit?n=100                 journal d'audit (filtré selon les droits)
+//	POST   /api/account/password            changement du mot de passe (compte local)
+//	GET|POST /api/admin/users, PATCH|DELETE /api/admin/users/{id}   comptes (administrateur)
+//
+// Droits : un administrateur voit et gère tout ; un utilisateur gère les instances
+// qu'il a créées (champ Owner) et les jetons qu'il a émis. Une instance créée par
+// la CLI n'a pas de propriétaire : elle n'est visible que des administrateurs.
+package web
+
+import (
+	"context"
+	"embed"
+	"encoding/json"
+	"errors"
+	"io"
+	"io/fs"
+	"log/slog"
+	"net/http"
+	"slices"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/vLab-BZH/laboxpilot/internal/audit"
+	"github.com/vLab-BZH/laboxpilot/internal/auth"
+	"github.com/vLab-BZH/laboxpilot/internal/instances"
+	"github.com/vLab-BZH/laboxpilot/internal/tokens"
+)
+
+//go:embed static
+var staticFS embed.FS
+
+// NoAuthUser est l'identité implicite en mode « none » (le reverse proxy authentifie).
+const NoAuthUser = "local"
+
+// Server regroupe ce dont l'API a besoin.
+type Server struct {
+	Instances *instances.Manager
+	Tokens    *tokens.Store
+	Audit     *audit.Log
+	AuditFile string
+
+	Auth     *auth.Auth     // nil en mode none
+	Accounts *auth.Accounts // nil en mode none
+	Mode     string         // none, local, oidc ou both
+	OIDCName string
+
+	Version   string
+	PublicURL string
+	// Registration : closed, approval ou open (comptes locaux).
+	Registration string
+
+	// Extra permet d'ajouter des routes (console, enregistrements) avant la session.
+	Extra func(mux *http.ServeMux, s *Server)
+}
+
+// Handler renvoie le gestionnaire de l'interface : API, authentification et fichiers statiques.
+func (s *Server) Handler() http.Handler {
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /api/me", s.me)
+	mux.HandleFunc("GET /api/instances", s.listInstances)
+	mux.HandleFunc("POST /api/instances", s.createInstance)
+	mux.HandleFunc("POST /api/instances/{name}/start", s.startInstance)
+	mux.HandleFunc("POST /api/instances/{name}/stop", s.stopInstance)
+	mux.HandleFunc("DELETE /api/instances/{name}", s.deleteInstance)
+	mux.HandleFunc("GET /api/tokens", s.listTokens)
+	mux.HandleFunc("POST /api/tokens", s.createToken)
+	mux.HandleFunc("DELETE /api/tokens/{id}", s.revokeToken)
+	mux.HandleFunc("GET /api/audit", s.readAudit)
+	if s.Accounts != nil {
+		mux.HandleFunc("POST /api/account/password", s.changePassword)
+		mux.HandleFunc("GET /api/admin/users", s.adminUsers)
+		mux.HandleFunc("POST /api/admin/users", s.adminCreateUser)
+		mux.HandleFunc("PATCH /api/admin/users/{id}", s.adminPatchUser)
+		mux.HandleFunc("DELETE /api/admin/users/{id}", s.adminDeleteUser)
+	}
+	if s.Auth != nil {
+		s.Auth.Register(mux)
+	}
+	if s.Extra != nil {
+		s.Extra(mux, s)
+	}
+	mux.HandleFunc("/api/", func(w http.ResponseWriter, r *http.Request) {
+		writeErr(w, http.StatusNotFound, "route inconnue")
+	})
+	mux.Handle("/", s.static())
+
+	var h http.Handler = mux
+	if s.Auth != nil {
+		h = s.Auth.Middleware(h, func(p string) bool { return p == "/api/me" })
+	}
+	return secure(sameOrigin(h))
+}
+
+// static sert l'application (une page, JS et CSS embarqués, sans compilation).
+func (s *Server) static() http.Handler {
+	sub, _ := fs.Sub(staticFS, "static")
+	files := http.FileServerFS(sub)
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Cache-Control", "no-cache")
+		if r.URL.Path == "/" || r.URL.Path == "" {
+			files.ServeHTTP(w, r)
+			return
+		}
+		name := strings.TrimPrefix(r.URL.Path, "/")
+		if f, err := sub.Open(name); err == nil {
+			_ = f.Close()
+			files.ServeHTTP(w, r)
+			return
+		}
+		r.URL.Path = "/" // route de l'application : on rend la page, le JS lit l'URL
+		files.ServeHTTP(w, r)
+	})
+}
+
+// secure ajoute les en-têtes de sécurité (aucun script ni style en ligne).
+func secure(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		h := w.Header()
+		h.Set("X-Content-Type-Options", "nosniff")
+		h.Set("X-Frame-Options", "DENY")
+		h.Set("Referrer-Policy", "no-referrer")
+		h.Set("Content-Security-Policy", "default-src 'self'; img-src 'self' data:; style-src 'self'; "+
+			"script-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'")
+		next.ServeHTTP(w, r)
+	})
+}
+
+// sameOrigin refuse les requêtes qui modifient l'état et viennent d'un autre site
+// (défense en profondeur en plus de SameSite=Lax) : le navigateur signale l'origine
+// par Sec-Fetch-Site et Origin ; sans ces en-têtes (curl, tests), il n'y a pas de
+// cookie ambiant à protéger.
+func sameOrigin(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.Method {
+		case http.MethodGet, http.MethodHead, http.MethodOptions:
+		default:
+			if sf := r.Header.Get("Sec-Fetch-Site"); sf != "" && sf != "same-origin" && sf != "none" {
+				writeErr(w, http.StatusForbidden, "requête inter-sites refusée")
+				return
+			}
+			if o := r.Header.Get("Origin"); o != "" && !strings.HasSuffix(o, "://"+r.Host) {
+				writeErr(w, http.StatusForbidden, "origine refusée")
+				return
+			}
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
+func writeJSON(w http.ResponseWriter, status int, v any) {
+	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set("Cache-Control", "no-store")
+	w.WriteHeader(status)
+	_ = json.NewEncoder(w).Encode(v)
+}
+
+func writeErr(w http.ResponseWriter, status int, msg string) {
+	writeJSON(w, status, map[string]string{"error": msg})
+}
+
+func decode(w http.ResponseWriter, r *http.Request, v any) bool {
+	b, err := io.ReadAll(http.MaxBytesReader(w, r.Body, 1<<20))
+	if err == nil {
+		err = json.Unmarshal(b, v)
+	}
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, "requête JSON invalide")
+		return false
+	}
+	return true
+}
+
+// --- Identité et droits -----------------------------------------------------------------
+
+// Caller est l'utilisateur d'une requête.
+type Caller struct {
+	ID    string
+	Name  string
+	Admin bool
+}
+
+// Who renvoie l'utilisateur de la requête ; false si personne n'est connecté.
+func (s *Server) Who(r *http.Request) (Caller, bool) {
+	if s.Mode == "none" {
+		return Caller{ID: NoAuthUser, Name: "Utilisateur", Admin: true}, true
+	}
+	u := auth.UserFrom(r.Context())
+	if u == nil {
+		return Caller{}, false
+	}
+	return Caller{ID: u.ID, Name: u.Name, Admin: u.Role == auth.RoleAdmin}, true
+}
+
+// need exige une session ; elle répond 401 sinon.
+func (s *Server) need(w http.ResponseWriter, r *http.Request) (Caller, bool) {
+	c, ok := s.Who(r)
+	if !ok {
+		writeErr(w, http.StatusUnauthorized, "connexion nécessaire")
+	}
+	return c, ok
+}
+
+func (s *Server) needAdmin(w http.ResponseWriter, r *http.Request) (Caller, bool) {
+	c, ok := s.need(w, r)
+	if ok && !c.Admin {
+		writeErr(w, http.StatusForbidden, "réservé aux administrateurs")
+		return c, false
+	}
+	return c, ok
+}
+
+// CanSee : un administrateur voit tout, un utilisateur ses instances.
+func (c Caller) CanSee(i instances.Instance) bool {
+	return c.Admin || (i.Owner != "" && i.Owner == c.ID)
+}
+
+// Instance renvoie l'instance du chemin si l'appelant y a droit (404 sinon, pour
+// ne pas révéler l'existence des instances des autres).
+func (s *Server) Instance(w http.ResponseWriter, r *http.Request) (instances.Instance, Caller, bool) {
+	c, ok := s.need(w, r)
+	if !ok {
+		return instances.Instance{}, c, false
+	}
+	inst, found := s.Instances.Get(r.PathValue("name"))
+	if !found || !c.CanSee(inst) {
+		writeErr(w, http.StatusNotFound, instances.ErrNotFound.Error())
+		return instances.Instance{}, c, false
+	}
+	return inst, c, true
+}
+
+// Record journalise une action de l'interface.
+func (s *Server) Record(c Caller, tool, instance string, args map[string]any, err error) {
+	ev := audit.Event{Time: time.Now().UTC(), User: c.ID, Instance: instance, Tool: tool, Args: args, OK: err == nil}
+	if err != nil {
+		ev.Error = err.Error()
+	}
+	if aerr := s.Audit.Append(ev); aerr != nil {
+		slog.Error("audit", "err", aerr)
+	}
+}
+
+// --- Session et catalogue -----------------------------------------------------------------
+
+type meResponse struct {
+	Version      string   `json:"version"`
+	Mode         string   `json:"mode"`
+	Local        bool     `json:"local"`
+	OIDC         bool     `json:"oidc"`
+	OIDCName     string   `json:"oidcName,omitempty"`
+	Registration string   `json:"registration"`
+	Setup        bool     `json:"setup,omitempty"`
+	PublicURL    string   `json:"publicUrl"`
+	Distros      []string `json:"distros"`
+	Tools        []string `json:"tools"`
+	DefaultTools []string `json:"defaultTools"`
+
+	User        *meUser `json:"user,omitempty"`
+	Admin       bool    `json:"admin"`
+	Logout      string  `json:"logout,omitempty"`
+	CanChangePW bool    `json:"canChangePassword,omitempty"`
+	Pending     int     `json:"pending,omitempty"`
+}
+
+type meUser struct {
+	ID       string `json:"id"`
+	Name     string `json:"name"`
+	Email    string `json:"email,omitempty"`
+	Role     string `json:"role"`
+	Provider string `json:"provider,omitempty"`
+}
+
+func (s *Server) me(w http.ResponseWriter, r *http.Request) {
+	m := meResponse{
+		Version: s.Version, Mode: s.Mode, Local: s.Mode == "local" || s.Mode == "both",
+		OIDC: s.Mode == "oidc" || s.Mode == "both", OIDCName: s.OIDCName, Registration: s.Registration,
+		PublicURL: s.PublicURL, Distros: s.Instances.Distros(),
+		Tools: instances.KnownTools, DefaultTools: instances.DefaultTools,
+	}
+	if m.Local && s.Accounts != nil {
+		m.Setup = s.Accounts.NeedsSetup()
+	}
+	if s.Mode == "none" {
+		m.User = &meUser{ID: NoAuthUser, Name: "Utilisateur", Role: auth.RoleAdmin}
+		m.Admin = true
+	} else if u := auth.UserFrom(r.Context()); u != nil {
+		m.User = &meUser{ID: u.ID, Name: u.Name, Email: u.Email, Role: u.Role, Provider: u.Provider}
+		m.Admin = u.Role == auth.RoleAdmin
+		m.Logout = "/auth/logout"
+		m.CanChangePW = u.Provider == auth.ProviderLocal
+		if m.Admin && s.Accounts != nil {
+			m.Pending = s.Accounts.PendingCount()
+		}
+	}
+	writeJSON(w, http.StatusOK, m)
+}
+
+// --- Instances ---------------------------------------------------------------------------------
+
+type instanceView struct {
+	instances.Instance
+	Status string   `json:"status"`
+	Tools  []string `json:"tools"` // outils effectivement activés
+	MCP    string   `json:"mcp"`   // chemin du point d'entrée MCP
+}
+
+func (s *Server) view(ctx context.Context, i instances.Instance) instanceView {
+	st, err := s.Instances.Status(ctx, i.Name)
+	if err != nil {
+		st = "inconnu"
+	}
+	return instanceView{Instance: i, Status: st, Tools: i.EnabledTools(), MCP: "/mcp/" + i.Name}
+}
+
+func (s *Server) listInstances(w http.ResponseWriter, r *http.Request) {
+	c, ok := s.need(w, r)
+	if !ok {
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), 15*time.Second)
+	defer cancel()
+	out := []instanceView{}
+	for _, i := range s.Instances.List() {
+		if c.CanSee(i) {
+			out = append(out, s.view(ctx, i))
+		}
+	}
+	writeJSON(w, http.StatusOK, out)
+}
+
+func instanceErr(w http.ResponseWriter, err error) {
+	switch {
+	case errors.Is(err, instances.ErrNotFound):
+		writeErr(w, http.StatusNotFound, err.Error())
+	case errors.Is(err, instances.ErrExists):
+		writeErr(w, http.StatusConflict, err.Error())
+	case errors.Is(err, instances.ErrInvalid):
+		writeErr(w, http.StatusBadRequest, err.Error())
+	default:
+		slog.Error("instance", "err", err)
+		writeErr(w, http.StatusBadGateway, "Docker a refusé l'opération : "+err.Error())
+	}
+}
+
+func (s *Server) createInstance(w http.ResponseWriter, r *http.Request) {
+	c, ok := s.need(w, r)
+	if !ok {
+		return
+	}
+	var req struct {
+		Name        string   `json:"name"`
+		Distro      string   `json:"distro"`
+		Description string   `json:"description"`
+		MemoryMB    int      `json:"memoryMB"`
+		CPUs        float64  `json:"cpus"`
+		Pids        int64    `json:"pids"`
+		Tools       []string `json:"tools"`
+	}
+	if !decode(w, r, &req) {
+		return
+	}
+	owner := c.ID
+	ctx, cancel := context.WithTimeout(r.Context(), 3*time.Minute)
+	defer cancel()
+	inst, err := s.Instances.Create(ctx, req.Name, req.Distro, instances.Options{
+		Description: strings.TrimSpace(req.Description), Owner: owner,
+		MemoryMB: req.MemoryMB, CPUs: req.CPUs, Pids: req.Pids, Tools: req.Tools,
+	})
+	s.Record(c, "ui:instance.create", req.Name, map[string]any{"distro": req.Distro, "memoryMB": req.MemoryMB, "cpus": req.CPUs}, err)
+	if err != nil {
+		instanceErr(w, err)
+		return
+	}
+	writeJSON(w, http.StatusCreated, s.view(ctx, inst))
+}
+
+func (s *Server) startInstance(w http.ResponseWriter, r *http.Request) { s.lifecycle(w, r, "start") }
+func (s *Server) stopInstance(w http.ResponseWriter, r *http.Request)  { s.lifecycle(w, r, "stop") }
+
+func (s *Server) lifecycle(w http.ResponseWriter, r *http.Request, action string) {
+	inst, c, ok := s.Instance(w, r)
+	if !ok {
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), time.Minute)
+	defer cancel()
+	var err error
+	if action == "start" {
+		err = s.Instances.Start(ctx, inst.Name)
+	} else {
+		err = s.Instances.Stop(ctx, inst.Name)
+	}
+	s.Record(c, "ui:instance."+action, inst.Name, nil, err)
+	if err != nil {
+		instanceErr(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, s.view(ctx, inst))
+}
+
+func (s *Server) deleteInstance(w http.ResponseWriter, r *http.Request) {
+	inst, c, ok := s.Instance(w, r)
+	if !ok {
+		return
+	}
+	purge := r.URL.Query().Get("purge") == "1"
+	ctx, cancel := context.WithTimeout(r.Context(), time.Minute)
+	defer cancel()
+	err := s.Instances.Remove(ctx, inst.Name, purge)
+	s.Record(c, "ui:instance.remove", inst.Name, map[string]any{"purge": purge}, err)
+	if err != nil {
+		instanceErr(w, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+// --- Jetons -----------------------------------------------------------------------------------------
+
+type tokenView struct {
+	tokens.Info
+	OwnerName string `json:"ownerName,omitempty"`
+	Mine      bool   `json:"mine"`
+}
+
+func (s *Server) ownerName(id string) string {
+	switch {
+	case id == "":
+		return "CLI"
+	case s.Accounts == nil:
+		return id
+	}
+	if a, ok := s.Accounts.Get(id); ok {
+		return a.Name
+	}
+	return id
+}
+
+func (s *Server) listTokens(w http.ResponseWriter, r *http.Request) {
+	c, ok := s.need(w, r)
+	if !ok {
+		return
+	}
+	out := []tokenView{}
+	for _, t := range s.Tokens.List() {
+		if c.Admin || (t.Owner != "" && t.Owner == c.ID) {
+			out = append(out, tokenView{Info: t, OwnerName: s.ownerName(t.Owner), Mine: t.Owner == c.ID})
+		}
+	}
+	writeJSON(w, http.StatusOK, out)
+}
+
+func (s *Server) createToken(w http.ResponseWriter, r *http.Request) {
+	c, ok := s.need(w, r)
+	if !ok {
+		return
+	}
+	var req struct {
+		Name      string   `json:"name"`
+		Instances []string `json:"instances"`
+		TTLHours  int      `json:"ttlHours"`
+	}
+	if !decode(w, r, &req) {
+		return
+	}
+	if len(req.Instances) == 0 || req.TTLHours < 0 || req.TTLHours > 24*365 {
+		writeErr(w, http.StatusBadRequest, "nom, instances et durée (0 à 8760 h) obligatoires")
+		return
+	}
+	for _, n := range req.Instances {
+		if n == tokens.Any {
+			if !c.Admin {
+				writeErr(w, http.StatusForbidden, "la portée « toutes les instances » est réservée aux administrateurs")
+				return
+			}
+			continue
+		}
+		inst, found := s.Instances.Get(n)
+		if !found || !c.CanSee(inst) {
+			writeErr(w, http.StatusBadRequest, "instance inconnue : "+n)
+			return
+		}
+	}
+	secret, info, err := s.Tokens.CreateFor(c.ID, req.Name, slices.Compact(slices.Sorted(slices.Values(req.Instances))),
+		time.Duration(req.TTLHours)*time.Hour)
+	s.Record(c, "ui:token.create", "", map[string]any{"name": req.Name, "scope": req.Instances, "ttlHours": req.TTLHours}, err)
+	switch {
+	case errors.Is(err, tokens.ErrInvalid), errors.Is(err, tokens.ErrTooMany):
+		writeErr(w, http.StatusBadRequest, err.Error())
+		return
+	case err != nil:
+		slog.Error("jeton", "err", err)
+		writeErr(w, http.StatusInternalServerError, "erreur interne")
+		return
+	}
+	writeJSON(w, http.StatusCreated, map[string]any{"secret": secret, "token": tokenView{Info: info, OwnerName: c.Name, Mine: true}})
+}
+
+func (s *Server) revokeToken(w http.ResponseWriter, r *http.Request) {
+	c, ok := s.need(w, r)
+	if !ok {
+		return
+	}
+	id := r.PathValue("id")
+	allowed := c.Admin
+	for _, t := range s.Tokens.List() {
+		if t.ID == id && t.Owner != "" && t.Owner == c.ID {
+			allowed = true
+		}
+	}
+	if !allowed {
+		writeErr(w, http.StatusNotFound, tokens.ErrNotFound.Error())
+		return
+	}
+	err := s.Tokens.Revoke(id)
+	s.Record(c, "ui:token.revoke", "", map[string]any{"id": id}, err)
+	if errors.Is(err, tokens.ErrNotFound) {
+		writeErr(w, http.StatusNotFound, err.Error())
+		return
+	}
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, "erreur interne")
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+// --- Journal d'audit ---------------------------------------------------------------------------------
+
+func (s *Server) readAudit(w http.ResponseWriter, r *http.Request) {
+	c, ok := s.need(w, r)
+	if !ok {
+		return
+	}
+	n := 100
+	if v := r.URL.Query().Get("n"); v != "" {
+		if k, err := strconv.Atoi(v); err == nil && k >= 1 && k <= 1000 {
+			n = k
+		}
+	}
+	events, err := audit.Read(s.AuditFile, 0)
+	if err != nil {
+		writeJSON(w, http.StatusOK, []audit.Event{})
+		return
+	}
+	out := make([]audit.Event, 0, n)
+	for i := len(events) - 1; i >= 0 && len(out) < n; i-- { // du plus récent au plus ancien
+		ev := events[i]
+		if !c.Admin {
+			inst, found := s.Instances.Get(ev.Instance)
+			if ev.User != c.ID && !(found && c.CanSee(inst)) {
+				continue
+			}
+		}
+		out = append(out, ev)
+	}
+	writeJSON(w, http.StatusOK, out)
+}
+
+// --- Compte et administration --------------------------------------------------------------------
+
+func accountErr(w http.ResponseWriter, err error) {
+	switch {
+	case errors.Is(err, auth.ErrNoAccount):
+		writeErr(w, http.StatusNotFound, err.Error())
+	case errors.Is(err, auth.ErrBadCredentials):
+		writeErr(w, http.StatusForbidden, "mot de passe actuel incorrect")
+	case errors.Is(err, auth.ErrInvalidAccount), errors.Is(err, auth.ErrLastAdmin), errors.Is(err, auth.ErrAccountExists):
+		writeErr(w, http.StatusBadRequest, err.Error())
+	default:
+		slog.Error("compte", "err", err)
+		writeErr(w, http.StatusInternalServerError, "erreur interne")
+	}
+}
+
+func (s *Server) changePassword(w http.ResponseWriter, r *http.Request) {
+	c, ok := s.need(w, r)
+	if !ok {
+		return
+	}
+	var req struct {
+		Current string `json:"current"`
+		New     string `json:"new"`
+	}
+	if !decode(w, r, &req) {
+		return
+	}
+	if err := s.Accounts.ChangePassword(c.ID, req.Current, req.New); err != nil {
+		accountErr(w, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+func (s *Server) adminUsers(w http.ResponseWriter, r *http.Request) {
+	if _, ok := s.needAdmin(w, r); !ok {
+		return
+	}
+	writeJSON(w, http.StatusOK, s.Accounts.List())
+}
+
+func (s *Server) adminCreateUser(w http.ResponseWriter, r *http.Request) {
+	c, ok := s.needAdmin(w, r)
+	if !ok {
+		return
+	}
+	var req struct {
+		Username, Name, Email, Password, Role string
+	}
+	if !decode(w, r, &req) {
+		return
+	}
+	acc, err := s.Accounts.CreateLocal(auth.NewAccount{Username: req.Username, Name: req.Name, Email: req.Email,
+		Password: req.Password, Role: req.Role, Status: auth.StatusActive})
+	s.Record(c, "ui:user.create", "", map[string]any{"user": req.Username, "role": req.Role}, err)
+	if err != nil {
+		accountErr(w, err)
+		return
+	}
+	writeJSON(w, http.StatusCreated, acc.Info())
+}
+
+func (s *Server) adminPatchUser(w http.ResponseWriter, r *http.Request) {
+	c, ok := s.needAdmin(w, r)
+	if !ok {
+		return
+	}
+	var req struct {
+		Name     *string `json:"name"`
+		Email    *string `json:"email"`
+		Role     *string `json:"role"`
+		Status   *string `json:"status"`
+		Password *string `json:"password"`
+	}
+	if !decode(w, r, &req) {
+		return
+	}
+	id := r.PathValue("id")
+	acc, err := s.Accounts.Update(id, auth.Patch{Name: req.Name, Email: req.Email, Role: req.Role, Status: req.Status, Password: req.Password})
+	s.Record(c, "ui:user.update", "", map[string]any{"user": id, "role": req.Role, "status": req.Status, "password": req.Password != nil}, err)
+	if err != nil {
+		accountErr(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, acc.Info())
+}
+
+func (s *Server) adminDeleteUser(w http.ResponseWriter, r *http.Request) {
+	c, ok := s.needAdmin(w, r)
+	if !ok {
+		return
+	}
+	id := r.PathValue("id")
+	if id == c.ID {
+		writeErr(w, http.StatusBadRequest, "vous ne pouvez pas supprimer votre propre compte")
+		return
+	}
+	err := s.Accounts.Delete(id)
+	s.Record(c, "ui:user.delete", "", map[string]any{"user": id}, err)
+	if err != nil {
+		accountErr(w, err)
+		return
+	}
+	// Ses jetons ne doivent pas lui survivre.
+	for _, t := range s.Tokens.List() {
+		if t.Owner == id {
+			_ = s.Tokens.Revoke(t.ID)
+		}
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
