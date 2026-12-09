@@ -223,8 +223,35 @@ func TestConsoleEnregistreeEtSupervisee(t *testing.T) {
 	watcher.until("PWD")
 	w.until("PWD")
 
+	// Fermer l'onglet ne ferme pas la session : elle reste listée, détachée, et on s'y rattache.
+	sid := srvLiveID(srv)
 	w.closeAndWait()
 	watcher.conn.Close()
+	waitLive(t, alice, func(v []liveView) bool {
+		return len(v) == 1 && v[0].Attached == 0 && v[0].Watchers == 0 && v[0].Detached != nil
+	})
+	if _, c := dialWS(t, bob, "/api/console/sessions/"+sid+"/attach"); c != 404 {
+		t.Fatalf("rattachement à la session d'un autre : %d", c)
+	}
+	a1, code := dialWS(t, alice, "/api/console/sessions/"+sid+"/attach")
+	if code != 101 {
+		t.Fatalf("rattachement : %d", code)
+	}
+	a1.until("PWD") // sortie récente rejouée
+	a1.send(0x2, []byte("echo\r"))
+	a1.until("ECHO")
+	// Un second onglet prend la main : le premier passe en lecture seule mais voit tout.
+	a2, _ := dialWS(t, alice, "/api/console/sessions/"+sid+"/attach")
+	a2.until("ECHO")
+	a1.send(0x2, []byte("ignored\r"))
+	a2.send(0x2, []byte("after\r"))
+	a2.until("AFTER")
+	a1.until("AFTER")
+	waitLive(t, alice, func(v []liveView) bool { return len(v) == 1 && v[0].Attached == 2 && v[0].Detached == nil })
+	a1.closeAndWait()
+	a2.closeAndWait()
+	alice.want(204, "DELETE", "/api/console/sessions/"+sid, nil)
+	waitLive(t, alice, func(v []liveView) bool { return len(v) == 0 })
 
 	// Enregistrement : rejouable, empreinte vérifiée, droits.
 	var list []map[string]any
@@ -236,6 +263,9 @@ func TestConsoleEnregistreeEtSupervisee(t *testing.T) {
 	cast := string(alice.want(200, "GET", "/api/recordings/"+id+"/cast", nil))
 	if !strings.Contains(cast, `"version":2`) || !strings.Contains(cast, "LS -LA") || !strings.Contains(cast, "90x33") {
 		t.Fatalf("cast : %s", cast)
+	}
+	if !strings.Contains(cast, "AFTER") || strings.Contains(cast, "IGNORED") {
+		t.Fatalf("seul l'onglet qui a la main saisit : %s", cast)
 	}
 	if strings.Contains(cast, `"i"`) {
 		t.Fatal("la saisie ne doit pas être enregistrée par défaut")
@@ -253,7 +283,7 @@ func TestConsoleEnregistreeEtSupervisee(t *testing.T) {
 
 	// Audit : ouverture, supervision, lecture et fermeture avec l'empreinte.
 	audit := string(alice.want(200, "GET", "/api/audit?n=100", nil))
-	for _, want := range []string{"ui:console.open", "ui:console.close", "ui:console.watch", "ui:recording.view", list0(t, alice, "sha256")} {
+	for _, want := range []string{"ui:console.open", "ui:console.close", "ui:console.watch", "ui:console.attach", "ui:console.detach", "ui:console.kill", "ui:recording.view", list0(t, alice, "sha256")} {
 		if !strings.Contains(audit, want) {
 			t.Fatalf("audit sans %q : %s", want, audit)
 		}
@@ -274,6 +304,62 @@ func TestConsoleEnregistreeEtSupervisee(t *testing.T) {
 	}
 	alice.want(204, "DELETE", "/api/recordings/"+id, nil)
 	alice.want(404, "GET", "/api/recordings/"+id, nil)
+}
+
+// waitLive attend que la liste des sessions en cours vérifie ok.
+func waitLive(t *testing.T, c *client, ok func([]liveView) bool) {
+	t.Helper()
+	var v []liveView
+	for range 150 {
+		v = nil
+		json.Unmarshal(c.want(200, "GET", "/api/console/sessions", nil), &v)
+		if ok(v) {
+			return
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	t.Fatalf("sessions en cours : %+v", v)
+}
+
+func TestConsoleFermetureAutomatique(t *testing.T) {
+	ts, srv := setup(t)
+	srv.ConsoleDetached = 150 * time.Millisecond
+	alice := newClient(t, ts.URL)
+	alice.want(201, "POST", "/auth/local/register", map[string]string{"username": "alice", "name": "Alice", "password": "motdepasse-alice"})
+	alice.want(201, "POST", "/api/instances", map[string]any{"name": "demo", "distro": "debian"})
+
+	// Détachée : fermée après le délai.
+	w, _ := dialWS(t, alice, "/api/instances/demo/console")
+	w.until("$ ")
+	var v []liveView
+	json.Unmarshal(alice.want(200, "GET", "/api/console/sessions", nil), &v)
+	if len(v) != 1 || v[0].ClosesAt != nil {
+		t.Fatalf("attachée, sans fermeture prévue : %+v", v)
+	}
+	w.closeAndWait()
+	waitLive(t, alice, func(v []liveView) bool { return len(v) == 0 })
+
+	// Attachée mais sans saisie : fermée après le délai d'inactivité, l'onglet en est averti.
+	srv.ConsoleDetached, srv.ConsoleIdle = 0, 150*time.Millisecond
+	w, _ = dialWS(t, alice, "/api/instances/demo/console")
+	w.drain()
+	select {
+	case <-w.done:
+	case <-time.After(3 * time.Second):
+		t.Fatal("session inactive non fermée")
+	}
+	waitLive(t, alice, func(v []liveView) bool { return len(v) == 0 })
+	audit := string(alice.want(200, "GET", "/api/audit?n=100", nil))
+	for _, want := range []string{"détachée depuis", "inactivité"} {
+		if !strings.Contains(audit, want) {
+			t.Fatalf("audit sans %q : %s", want, audit)
+		}
+	}
+	var list []map[string]any
+	json.Unmarshal(alice.want(200, "GET", "/api/recordings", nil), &list)
+	if len(list) != 2 || list[0]["state"] != "done" || list[1]["state"] != "done" {
+		t.Fatalf("enregistrements : %+v", list)
+	}
 }
 
 // srvLiveID renvoie l'identifiant de l'unique session en cours.
