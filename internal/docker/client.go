@@ -188,6 +188,21 @@ type PortBinding struct {
 	Proto     string // tcp ou udp
 }
 
+// Durcissement appliqué à tout conteneur d'instance (repris tel quel par le
+// docker-compose équivalent affiché dans l'interface).
+var (
+	CapDrop     = []string{"ALL"}
+	SecurityOpt = []string{"no-new-privileges:true"}
+)
+
+const (
+	RestartPolicy = "unless-stopped"
+	LogDriver     = "json-file"
+	LogMaxSize    = "10m"
+	LogMaxFile    = "3"
+	WorkingDir    = "/work"
+)
+
 // CreateContainer crée (sans démarrer) un conteneur durci : toutes les
 // capacités retirées sauf CapAdd, no-new-privileges, init, limites de
 // ressources, journaux bornés, redémarrage avec l'hôte.
@@ -197,13 +212,13 @@ func (c *Client) CreateContainer(ctx context.Context, name string, s Spec) (stri
 		"Memory":        s.MemoryBytes,
 		"NanoCpus":      s.NanoCPUs,
 		"PidsLimit":     s.PidsLimit,
-		"CapDrop":       []string{"ALL"},
+		"CapDrop":       CapDrop,
 		"CapAdd":        s.CapAdd,
-		"SecurityOpt":   []string{"no-new-privileges:true"},
+		"SecurityOpt":   SecurityOpt,
 		"NetworkMode":   s.Network,
 		"Init":          true,
-		"RestartPolicy": map[string]any{"Name": "unless-stopped"},
-		"LogConfig":     map[string]any{"Type": "json-file", "Config": map[string]string{"max-size": "10m", "max-file": "3"}},
+		"RestartPolicy": map[string]any{"Name": RestartPolicy},
+		"LogConfig":     map[string]any{"Type": LogDriver, "Config": map[string]string{"max-size": LogMaxSize, "max-file": LogMaxFile}},
 	}
 	var exposed map[string]struct{}
 	if len(s.Ports) > 0 {
@@ -217,7 +232,7 @@ func (c *Client) CreateContainer(ctx context.Context, name string, s Spec) (stri
 		host["PortBindings"] = bindings
 	}
 	body := map[string]any{
-		"Image": s.Image, "Hostname": s.Hostname, "User": s.User, "WorkingDir": "/work",
+		"Image": s.Image, "Hostname": s.Hostname, "User": s.User, "WorkingDir": WorkingDir,
 		"Cmd": s.Cmd, "Env": s.Env, "Labels": s.Labels, "HostConfig": host,
 	}
 	if exposed != nil {

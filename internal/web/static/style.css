@@ -314,3 +314,30 @@ table.ports-edit td { padding: 3px 4px; vertical-align: middle; }
 table.ports-edit td.arrow { color: var(--muted); text-align: center; }
 table.ports-edit td.port-warn { font-size: 11.5px; color: var(--warn); line-height: 1.2; }
 .warn-box { background: var(--warn-soft); color: var(--fg); border-left: 3px solid var(--warn); padding: 8px 10px; border-radius: var(--radius-sm); font-size: 13px; }
+
+/* docker-compose équivalent : panneau latéral de la vue Instances */
+.inst-layout { display: grid; grid-template-columns: minmax(0, 1fr) 380px; gap: 14px; align-items: start; }
+.inst-layout.compose-closed { grid-template-columns: minmax(0, 1fr) 34px; }
+.compose-panel { position: sticky; top: 12px; max-height: calc(100vh - 90px); display: flex; flex-direction: column;
+  background: var(--panel); border: 1px solid var(--border); border-radius: var(--radius); box-shadow: var(--shadow); overflow: hidden; }
+.compose-head { display: flex; align-items: center; gap: 8px; padding: 6px 8px; border-bottom: 1px solid var(--border); }
+.compose-title { font-size: 12px; font-weight: 600; color: var(--muted); font-family: var(--mono); white-space: nowrap; }
+.compose-toggle { padding: 2px 8px; }
+.compose-body { overflow: auto; padding: 4px 8px 8px; scrollbar-width: thin; position: relative; }
+.compose-closed .compose-panel { max-height: none; }
+.compose-closed .compose-body, .compose-closed .compose-title { display: none; }
+.compose-closed .compose-head { border: 0; padding: 6px 2px; justify-content: center; }
+.compose-sec { border-bottom: 1px dashed var(--border); padding: 4px 0; border-radius: var(--radius-sm); }
+.compose-sec:last-child { border-bottom: 0; }
+.compose-sec summary { display: flex; align-items: center; gap: 8px; cursor: pointer; font-weight: 600; font-size: 12.5px; padding: 2px 0; }
+.compose-sec summary .name { flex: 1; }
+.compose-sec summary button { padding: 0 8px; font-size: 11px; }
+.compose-sec.hl { animation: compose-hl 1.2s ease-out; }
+@keyframes compose-hl { from { background: var(--accent-soft); } to { background: transparent; } }
+pre.compose { margin: 4px 0 6px; font-size: 10.5px; line-height: 1.35; color: var(--fg); background: var(--panel-2);
+  border: 1px solid var(--border); border-radius: var(--radius-sm); padding: 6px 8px; overflow-x: auto; white-space: pre; tab-size: 2; }
+@media (max-width: 1100px) {
+  .inst-layout, .inst-layout.compose-closed { grid-template-columns: minmax(0, 1fr); }
+  .compose-panel { position: static; max-height: 60vh; }
+}
+@media (prefers-reduced-motion: reduce) { .compose-sec.hl { animation: none; } }
