@@ -60,6 +60,7 @@ Le dossier `./data` doit appartenir à l'utilisateur 65532 : `chown -R 65532:655
 | `instance create <nom> [--distro debian\|ubuntu] [--memory Mo] [--cpus N] [--pids N] [--tools ...]` | crée et démarre une instance |
 | `instance list`, `start`, `stop <nom>` | état et cycle de vie |
 | `instance root <nom> [--off]` | autorise (ou retire) les commandes en root ; `--root` à la création fait de même |
+| `instance ports <nom> [IP:]HÔTE:CONT[/udp] ...` | publie ces ports sur l'hôte (remplace la liste, recrée le conteneur) ; sans port : tout retirer |
 | `instance rm <nom> [--purge]` | supprime l'instance ; avec `--purge`, aussi son volume `/work` (irréversible) |
 | `token create --name <nom> --instance <a,b\|*> [--ttl 720h]` | crée un jeton limité aux instances données |
 | `token list`, `token revoke <id>` | gestion des jetons |
@@ -98,6 +99,16 @@ Désactivé par défaut, autorisé par un **administrateur** (case « Accès roo
 - **Réseau** : apt sort vers les dépôts par le réseau de l'instance (bridge avec NAT, non `internal`). Si l'hôte filtre la sortie des instances, autoriser au moins les miroirs Debian/Ubuntu (HTTP 80/HTTPS 443) et le DNS.
 - **Paquets non persistants** : ce qui est installé hors de `/work` disparaît si le conteneur est recréé. Pour un outil durable, l'ajouter à l'image (`EXTRA_PACKAGES`).
 - **Audit** : `ui:instance.root` (activation, recréation), `ui:console.open` avec `user: root`, `exec` avec `as_root: true`.
+
+### Ports publiés sur l'hôte (option)
+
+Réservé aux **administrateurs** (bouton « Ports » sur la carte, `PUT /api/instances/<nom>/ports`, ou `instance ports <nom> ...`). Chaque port est l'équivalent de `docker run -p IP:HÔTE:CONTENEUR/proto`.
+
+- **Adresse par défaut `127.0.0.1`** : le port n'est joignable que depuis l'hôte (tunnel SSH, reverse proxy local). `0.0.0.0` (ou `::`) l'ouvre sur toutes les interfaces, sans passer par le reverse proxy ni l'authentification de laBoxPilot ; la carte le signale en ambre.
+- **Recréation** : Docker ne modifie pas les publications d'un conteneur existant. Changer la liste recrée le conteneur : `/work` est conservé, le reste (paquets, `/home/agent`) repart de l'image, les consoles ouvertes sont coupées. Une instance arrêtée reste arrêtée.
+- **Conflits** : un port hôte déjà publié par une autre instance (même protocole, même adresse, ou l'une des deux en `0.0.0.0`) est refusé avant toute recréation. Un port pris hors laBoxPilot fait échouer le démarrage : l'ancien conteneur est alors remis, la liste n'est pas modifiée.
+- **Limites** : 32 ports par instance, tcp ou udp, 1 à 65535.
+- **Audit** : `ui:instance.ports` (liste appliquée au format `IP:HÔTE:CONTENEUR/proto`, recréation).
 
 ### Limites connues du M1
 

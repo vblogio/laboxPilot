@@ -82,6 +82,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /api/instances/{name}/stop", s.stopInstance)
 	mux.HandleFunc("DELETE /api/instances/{name}", s.deleteInstance)
 	mux.HandleFunc("POST /api/instances/{name}/root", s.setRoot)
+	mux.HandleFunc("PUT /api/instances/{name}/ports", s.setPorts)
 	mux.HandleFunc("GET /api/tokens", s.listTokens)
 	mux.HandleFunc("POST /api/tokens", s.createToken)
 	mux.HandleFunc("DELETE /api/tokens/{id}", s.revokeToken)
@@ -461,6 +462,42 @@ func (s *Server) setRoot(w http.ResponseWriter, r *http.Request) {
 	defer cancel()
 	updated, recreated, err := s.Instances.SetRoot(ctx, inst.Name, req.Enabled)
 	s.Record(c, "ui:instance.root", inst.Name, map[string]any{"enabled": req.Enabled, "recreated": recreated}, err)
+	if err != nil {
+		instanceErr(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, s.view(ctx, updated))
+}
+
+// setPorts remplace les ports publiés sur l'hôte (administrateurs). Le
+// conteneur est recréé : /work est conservé, pas le reste.
+func (s *Server) setPorts(w http.ResponseWriter, r *http.Request) {
+	inst, c, ok := s.Instance(w, r)
+	if !ok {
+		return
+	}
+	if !c.Admin {
+		writeErr(w, http.StatusForbidden, "la publication de ports est réservée aux administrateurs")
+		return
+	}
+	var req struct {
+		Ports []instances.Port `json:"ports"`
+	}
+	if !decode(w, r, &req) {
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), 2*time.Minute)
+	defer cancel()
+	updated, recreated, err := s.Instances.SetPorts(ctx, inst.Name, req.Ports)
+	list := make([]string, 0, len(updated.Ports))
+	for _, p := range updated.Ports {
+		list = append(list, p.String())
+	}
+	args := map[string]any{"recreated": recreated, "ports": list}
+	if err != nil {
+		args["requested"] = req.Ports
+	}
+	s.Record(c, "ui:instance.ports", inst.Name, args, err)
 	if err != nil {
 		instanceErr(w, err)
 		return

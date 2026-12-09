@@ -3,7 +3,7 @@
 //
 //	laboxpilot [serve]                         démarre le serveur
 //	laboxpilot healthcheck                     sonde (pour Docker)
-//	laboxpilot instance create|list|start|stop|rm|root ...
+//	laboxpilot instance create|list|start|stop|rm|root|ports ...
 //	laboxpilot token create|list|revoke ...
 //	laboxpilot audit verify
 package main
@@ -89,6 +89,8 @@ const usage = `usage : laboxpilot <commande>
                         [--tools exec,read_file,...] [--description texte] [--root]
   instance list | start <nom> | stop <nom> | rm <nom> [--purge]
   instance root <nom> [--off]                   autorise (ou retire) les commandes en root
+  instance ports <nom> [IP:]HÔTE:CONT[/udp]...  publie ces ports sur l'hôte (remplace la liste, recrée
+                                                le conteneur ; IP par défaut 127.0.0.1 ; aucun : tout retirer)
   token create --name <nom> --instance <nom,...|*> [--ttl 720h]
   token list | revoke <id>
   audit verify | show [-n 20]
@@ -306,6 +308,34 @@ func instanceCmd(args []string) {
 		default:
 			fmt.Printf("accès root autorisé sur %q\n", inst.Name)
 		}
+	case "ports":
+		if len(pos) < 1 {
+			fatal(fmt.Errorf("un nom d'instance est attendu"))
+		}
+		var ports []instances.Port
+		for _, a := range pos[1:] {
+			p, err := instances.ParsePort(a)
+			if err != nil {
+				fatal(err)
+			}
+			ports = append(ports, p)
+		}
+		inst, recreated, err := m.SetPorts(ctx, pos[0], ports)
+		if err != nil {
+			fatal(err)
+		}
+		if !recreated {
+			fmt.Printf("ports inchangés sur %q\n", inst.Name)
+			return
+		}
+		fmt.Printf("conteneur %q recréé (/work conservé), ports publiés :", inst.Name)
+		if len(inst.Ports) == 0 {
+			fmt.Print(" aucun")
+		}
+		for _, p := range inst.Ports {
+			fmt.Print(" ", p)
+		}
+		fmt.Println()
 	case "list":
 		w := tabwriter.NewWriter(os.Stdout, 0, 4, 2, ' ', 0)
 		fmt.Fprintln(w, "NOM\tÉTAT\tDISTRIBUTION\tMÉMOIRE\tCPU\tROOT\tOUTILS")

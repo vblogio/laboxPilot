@@ -477,11 +477,16 @@ function instanceCard(i, reload) {
       h("span", {}, `${i.pids} proc.`), i.owner ? null : h("span", {}, "créée en CLI")),
     h("div", { class: "meta" }, i.tools.map((t) => h("span", { class: "badge acc" }, t)),
       i.root ? h("span", { class: "badge bad", title: "Commandes en root autorisées (console root, exec avec as_root)" }, "accès root") : null),
+    i.ports && i.ports.length ? h("div", { class: "meta ports" }, i.ports.map((p) => h("span", {
+      class: "badge port" + (isWildcard(p.ip) ? " open" : ""),
+      title: `Publié sur l'hôte : ${p.ip}:${p.host} → conteneur ${p.container}/${p.proto}` + (isWildcard(p.ip) ? " (toutes les interfaces)" : ""),
+    }, `${hostAddr(p)} → ${p.container}/${p.proto}`))) : null,
     h("div", { class: "actions" },
       h("button", { class: "primary small", onclick: () => connectDialog(i) }, "Connecter un assistant"),
       me.console && running ? h("button", { class: "small", onclick: () => go(`/console/${i.name}`) }, "Console") : null,
       me.console && running && i.root ? h("button", { class: "small", onclick: () => go(`/console/${i.name}?root=1`) }, "Console root") : null,
       me.admin ? h("button", { class: "small", onclick: () => toggleRoot(i, reload) }, i.root ? "Retirer root" : "Autoriser root") : null,
+      me.admin ? h("button", { class: "small", onclick: () => portsDialog(i, reload) }, "Ports") : null,
       running ? h("button", { class: "small", onclick: act(() => api("POST", `/api/instances/${i.name}/stop`), "Instance arrêtée") }, "Arrêter")
         : h("button", { class: "small", onclick: act(() => api("POST", `/api/instances/${i.name}/start`), "Instance démarrée") }, "Démarrer"),
       h("button", { class: "small danger", onclick: async () => {
@@ -507,6 +512,59 @@ async function toggleRoot(i, reload) {
     toast(enable ? "Accès root autorisé" : "Accès root retiré");
   } catch (e) { toast(e.message); }
   reload();
+}
+
+// --- Ports publiés sur l'hôte (administrateurs) ---------------------------------------------
+
+const PORT_DEFAULT_IP = "127.0.0.1";
+function isWildcard(ip) { return ip === "0.0.0.0" || ip === "::"; }
+function hostAddr(p) { return (p.ip.includes(":") ? `[${p.ip}]` : p.ip) + ":" + p.host; }
+
+// Édite la liste des ports publiés ; l'enregistrement recrée le conteneur.
+function portsDialog(i, reload) {
+  const rows = h("tbody", {});
+  const err = h("div", { class: "err" });
+  const addRow = (p = {}) => {
+    const ip = h("input", { value: p.ip || PORT_DEFAULT_IP, "aria-label": "Adresse d'écoute sur l'hôte", list: "port-ips" });
+    const host = h("input", { type: "number", min: "1", max: "65535", value: p.host || "", placeholder: "8080", "aria-label": "Port hôte" });
+    const cont = h("input", { type: "number", min: "1", max: "65535", value: p.container || "", placeholder: "80", "aria-label": "Port conteneur" });
+    const proto = h("select", { "aria-label": "Protocole" }, ["tcp", "udp"].map((v) => h("option", { value: v, selected: (p.proto || "tcp") === v }, v)));
+    const warn = h("td", { class: "port-warn" });
+    const paintWarn = () => { warn.textContent = isWildcard(ip.value.trim()) ? "toutes interfaces" : ""; };
+    ip.addEventListener("input", paintWarn);
+    paintWarn();
+    const tr = h("tr", {}, h("td", {}, ip), h("td", {}, host), h("td", { class: "arrow" }, "→"), h("td", {}, cont), h("td", {}, proto), warn,
+      h("td", {}, h("button", { class: "small", "aria-label": "Retirer ce port", onclick: () => tr.remove() }, "✕")));
+    tr._read = () => ({ ip: ip.value.trim(), host: +host.value, container: +cont.value, proto: proto.value });
+    rows.append(tr);
+    if (!p.host) host.focus();
+  };
+  (i.ports || []).forEach(addRow);
+  const body = h("div", {},
+    h("p", {}, "Ports du conteneur publiés sur l'hôte Docker (équivalent de docker run -p IP:HÔTE:CONTENEUR/proto)."),
+    h("datalist", { id: "port-ips" }, ["127.0.0.1", "0.0.0.0", "::1", "::"].map((v) => h("option", { value: v }))),
+    h("table", { class: "ports-edit" },
+      h("thead", {}, h("tr", {}, h("th", {}, "Adresse hôte"), h("th", {}, "Port hôte"), h("th", {}), h("th", {}, "Port conteneur"), h("th", {}, "Proto"), h("th", {}), h("th", {}))),
+      rows),
+    h("button", { class: "small", onclick: () => addRow() }, "+ Ajouter un port"),
+    h("div", { class: "hint" }, `Adresse par défaut ${PORT_DEFAULT_IP} : le port n'est joignable que depuis l'hôte (tunnel SSH, reverse proxy local). `
+      + "0.0.0.0 l'ouvre sur toutes les interfaces de l'hôte, sans passer par le reverse proxy ni l'authentification de laBoxPilot."),
+    h("p", { class: "warn-box" }, "Enregistrer recrée le conteneur : /work est conservé, le reste (paquets installés, /home/agent) repart de l'image, "
+      + "et les consoles ouvertes sont coupées. Une instance arrêtée reste arrêtée."),
+    err);
+  modal(`Ports de « ${i.name} »`, body, (d) => {
+    const save = h("button", { class: "primary", onclick: async () => {
+      err.textContent = "";
+      const ports = [...rows.children].map((tr) => tr._read());
+      if (ports.some((p) => !p.host || !p.container)) { err.textContent = "Port hôte et port conteneur obligatoires."; return; }
+      save.disabled = true; save.textContent = "Recréation…";
+      try {
+        await api("PUT", `/api/instances/${i.name}/ports`, { ports });
+        d.close(); toast("Ports appliqués, conteneur recréé"); reload();
+      } catch (e) { err.textContent = e.message; save.disabled = false; save.textContent = "Appliquer"; }
+    } }, "Appliquer");
+    return [h("button", { onclick: () => d.close() }, "Annuler"), save];
+  });
 }
 
 function createInstanceDialog(done) {
@@ -725,6 +783,7 @@ async function createTokenDialog(done) {
 const TOOL_LABEL = {
   "ui:instance.create": "création d'instance", "ui:instance.start": "démarrage", "ui:instance.stop": "arrêt",
   "ui:instance.remove": "suppression d'instance", "ui:instance.root": "accès root",
+  "ui:instance.ports": "ports publiés",
   "ui:token.create": "création de jeton", "ui:token.revoke": "révocation de jeton",
   "ui:user.create": "création de compte", "ui:user.update": "modification de compte", "ui:user.delete": "suppression de compte",
   "ui:console.open": "console ouverte", "ui:console.close": "console fermée", "ui:console.watch": "console observée",

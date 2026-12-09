@@ -9,11 +9,13 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net"
 	"os"
 	"path/filepath"
 	"regexp"
 	"slices"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -78,8 +80,119 @@ type Instance struct {
 	// RootCaps : le conteneur a été créé avec RootCaps. Il le reste quand Root
 	// est désactivé (pour ne pas perdre les paquets installés) ; sans commande
 	// root, ces capacités ne sont atteignables par personne.
-	RootCaps bool      `json:"rootCaps,omitempty"`
-	Created  time.Time `json:"created"`
+	RootCaps bool `json:"rootCaps,omitempty"`
+	// Ports publiés vers l'hôte ; modifiés par un administrateur (recréation du conteneur).
+	Ports   []Port    `json:"ports,omitempty"`
+	Created time.Time `json:"created"`
+}
+
+// Port est un port du conteneur publié sur l'hôte (docker run -p IP:hôte:conteneur/proto).
+type Port struct {
+	IP        string `json:"ip"`        // adresse d'écoute sur l'hôte ; 127.0.0.1 par défaut
+	Host      int    `json:"host"`      // port sur l'hôte
+	Container int    `json:"container"` // port dans le conteneur
+	Proto     string `json:"proto"`     // tcp ou udp
+}
+
+// DefaultPortIP est l'adresse d'écoute par défaut : l'hôte seulement (tunnel SSH,
+// reverse proxy local). 0.0.0.0 expose le port sur toutes les interfaces.
+const DefaultPortIP = "127.0.0.1"
+
+// MaxPorts borne le nombre de ports publiés par instance.
+const MaxPorts = 32
+
+// String rend le port au format de docker run -p.
+func (p Port) String() string {
+	ip := p.IP
+	if strings.Contains(ip, ":") {
+		ip = "[" + ip + "]"
+	}
+	return fmt.Sprintf("%s:%d:%d/%s", ip, p.Host, p.Container, p.Proto)
+}
+
+// ParsePort lit un port au format de docker run -p : [IP:]HÔTE:CONTENEUR[/tcp|udp]
+// (IPv6 entre crochets). Les valeurs sont validées par SetPorts.
+func ParsePort(s string) (Port, error) {
+	var p Port
+	rest := s
+	if k := strings.LastIndex(rest, "/"); k >= 0 {
+		p.Proto, rest = rest[k+1:], rest[:k]
+	}
+	k := strings.LastIndex(rest, ":")
+	if k < 0 {
+		return p, invalid("port %q (format [IP:]HÔTE:CONTENEUR[/udp])", s)
+	}
+	cont := rest[k+1:]
+	rest = rest[:k]
+	host := rest
+	if k := strings.LastIndex(rest, ":"); k >= 0 {
+		p.IP, host = strings.Trim(rest[:k], "[]"), rest[k+1:]
+	}
+	var err1, err2 error
+	p.Host, err1 = strconv.Atoi(host)
+	p.Container, err2 = strconv.Atoi(cont)
+	if err1 != nil || err2 != nil {
+		return p, invalid("port %q (format [IP:]HÔTE:CONTENEUR[/udp])", s)
+	}
+	return p, nil
+}
+
+// wildcard indique une écoute sur toutes les adresses (de la famille).
+func wildcard(ip string) bool { return ip == "0.0.0.0" || ip == "::" }
+
+// clash indique si deux publications se disputent le même port de l'hôte.
+func (p Port) clash(q Port) bool {
+	if p.Host != q.Host || p.Proto != q.Proto {
+		return false
+	}
+	return p.IP == q.IP || wildcard(p.IP) || wildcard(q.IP)
+}
+
+// normPorts valide et normalise une liste de ports (adresse par défaut, protocole
+// en minuscules, adresse IP canonique) et refuse les doublons internes.
+func normPorts(in []Port) ([]Port, error) {
+	if len(in) > MaxPorts {
+		return nil, invalid("%d ports au plus", MaxPorts)
+	}
+	out := make([]Port, 0, len(in))
+	for _, p := range in {
+		p.Proto = strings.ToLower(strings.TrimSpace(p.Proto))
+		if p.Proto == "" {
+			p.Proto = "tcp"
+		}
+		p.IP = strings.TrimSpace(p.IP)
+		if p.IP == "" {
+			p.IP = DefaultPortIP
+		}
+		ip := net.ParseIP(p.IP)
+		switch {
+		case p.Proto != "tcp" && p.Proto != "udp":
+			return nil, invalid("protocole %q (tcp ou udp)", p.Proto)
+		case p.Host < 1 || p.Host > 65535:
+			return nil, invalid("port hôte %d (1 à 65535)", p.Host)
+		case p.Container < 1 || p.Container > 65535:
+			return nil, invalid("port conteneur %d (1 à 65535)", p.Container)
+		case ip == nil:
+			return nil, invalid("adresse d'écoute %q", p.IP)
+		}
+		p.IP = ip.String()
+		for _, q := range out {
+			if p.clash(q) {
+				return nil, invalid("port hôte %d/%s publié deux fois", p.Host, p.Proto)
+			}
+			if p.Container == q.Container && p.Proto == q.Proto && p.IP == q.IP {
+				return nil, invalid("port conteneur %d/%s publié deux fois sur %s", p.Container, p.Proto, p.IP)
+			}
+		}
+		out = append(out, p)
+	}
+	sort.Slice(out, func(a, b int) bool {
+		if out[a].Host != out[b].Host {
+			return out[a].Host < out[b].Host
+		}
+		return out[a].Proto < out[b].Proto
+	})
+	return out, nil
 }
 
 // ToolEnabled indique si l'outil MCP est activé pour l'instance.
@@ -318,7 +431,86 @@ func spec(i *Instance) docker.Spec {
 	if i.RootCaps {
 		s.CapAdd = slices.Clone(RootCaps)
 	}
+	for _, p := range i.Ports {
+		s.Ports = append(s.Ports, docker.PortBinding{IP: p.IP, Host: p.Host, Container: p.Container, Proto: p.Proto})
+	}
 	return s
+}
+
+// recreate remplace le conteneur de l'instance par un conteneur décrit par
+// next, en remettant le conteneur d'origine (prev) si la création ou le
+// démarrage échoue. start : démarrer le nouveau conteneur. À appeler verrou tenu.
+func (m *Manager) recreate(ctx context.Context, prev, next *Instance, start bool) error {
+	cn := ContainerName(prev.Name)
+	if err := m.eng.RemoveContainer(ctx, cn, true); err != nil {
+		return err
+	}
+	restore := func() {
+		bg := context.WithoutCancel(ctx)
+		_ = m.eng.RemoveContainer(bg, cn, true)
+		if _, rerr := m.eng.CreateContainer(bg, cn, spec(prev)); rerr == nil && start {
+			_ = m.eng.StartContainer(bg, cn)
+		}
+	}
+	if _, err := m.eng.CreateContainer(ctx, cn, spec(next)); err != nil {
+		restore()
+		return err
+	}
+	if start {
+		if err := m.eng.StartContainer(ctx, cn); err != nil {
+			restore()
+			return err
+		}
+	}
+	return nil
+}
+
+// SetPorts remplace les ports publiés de l'instance. Docker ne modifie pas les
+// publications d'un conteneur existant : le conteneur est recréé (/work
+// conservé, le reste du système de fichiers repart de l'image) et redémarré
+// s'il tournait. Un port hôte déjà publié par une autre instance est refusé ;
+// un port pris hors laBoxPilot fait échouer le démarrage, et l'ancien
+// conteneur est alors remis. recreated indique si le conteneur a été recréé.
+func (m *Manager) SetPorts(ctx context.Context, name string, ports []Port) (inst Instance, recreated bool, err error) {
+	ports, err = normPorts(ports)
+	if err != nil {
+		return Instance{}, false, err
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if err := m.must(name); err != nil {
+		return Instance{}, false, err
+	}
+	i := m.find(name)
+	if slices.Equal(i.Ports, ports) {
+		return *i, false, nil
+	}
+	for _, o := range m.list {
+		if o.Name == name {
+			continue
+		}
+		for _, q := range o.Ports {
+			for _, p := range ports {
+				if p.clash(q) {
+					return *i, false, invalid("port hôte %d/%s déjà publié par l'instance %q (%s)", p.Host, p.Proto, o.Name, q)
+				}
+			}
+		}
+	}
+	running := true
+	if info, ierr := m.eng.Inspect(ctx, ContainerName(name)); ierr == nil {
+		running = info.Running
+	}
+	prev, next := *i, *i
+	next.Ports = ports
+	if err := m.recreate(ctx, &prev, &next, running); err != nil {
+		return prev, false, err
+	}
+	*i = next
+	if err := m.save(); err != nil {
+		return *i, true, err
+	}
+	return *i, true, nil
 }
 
 // SetRoot active ou désactive l'accès root. L'activation sur un conteneur créé
