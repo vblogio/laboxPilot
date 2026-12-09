@@ -177,6 +177,15 @@ type Spec struct {
 	NanoCPUs    int64
 	PidsLimit   int64
 	CapAdd      []string
+	Ports       []PortBinding // ports publiés sur l'hôte
+}
+
+// PortBinding publie un port du conteneur sur l'hôte.
+type PortBinding struct {
+	IP        string
+	Host      int
+	Container int
+	Proto     string // tcp ou udp
 }
 
 // CreateContainer crée (sans démarrer) un conteneur durci : toutes les
@@ -196,9 +205,23 @@ func (c *Client) CreateContainer(ctx context.Context, name string, s Spec) (stri
 		"RestartPolicy": map[string]any{"Name": "unless-stopped"},
 		"LogConfig":     map[string]any{"Type": "json-file", "Config": map[string]string{"max-size": "10m", "max-file": "3"}},
 	}
+	var exposed map[string]struct{}
+	if len(s.Ports) > 0 {
+		exposed = map[string]struct{}{}
+		bindings := map[string][]map[string]string{}
+		for _, p := range s.Ports {
+			k := fmt.Sprintf("%d/%s", p.Container, p.Proto)
+			exposed[k] = struct{}{}
+			bindings[k] = append(bindings[k], map[string]string{"HostIp": p.IP, "HostPort": fmt.Sprint(p.Host)})
+		}
+		host["PortBindings"] = bindings
+	}
 	body := map[string]any{
 		"Image": s.Image, "Hostname": s.Hostname, "User": s.User, "WorkingDir": "/work",
 		"Cmd": s.Cmd, "Env": s.Env, "Labels": s.Labels, "HostConfig": host,
+	}
+	if exposed != nil {
+		body["ExposedPorts"] = exposed
 	}
 	var out struct {
 		ID string `json:"Id"`

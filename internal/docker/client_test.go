@@ -172,3 +172,31 @@ func TestGetFile(t *testing.T) {
 		t.Fatalf("err = %v", err)
 	}
 }
+
+func TestCreateContainerPublishesPorts(t *testing.T) {
+	var body map[string]any
+	c := NewWithTransport(rtFunc(func(r *http.Request) (*http.Response, error) {
+		_ = json.NewDecoder(r.Body).Decode(&body)
+		return reply(201, `{"Id":"abc"}`), nil
+	}))
+	_, err := c.CreateContainer(context.Background(), "laboxpilot-dev", Spec{Image: "img", Ports: []PortBinding{
+		{IP: "127.0.0.1", Host: 8080, Container: 80, Proto: "tcp"}, {IP: "0.0.0.0", Host: 5353, Container: 53, Proto: "udp"}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	exp := body["ExposedPorts"].(map[string]any)
+	if _, ok := exp["80/tcp"]; !ok || len(exp) != 2 {
+		t.Fatalf("ExposedPorts = %v", exp)
+	}
+	b := body["HostConfig"].(map[string]any)["PortBindings"].(map[string]any)
+	pb := b["53/udp"].([]any)[0].(map[string]any)
+	if pb["HostIp"] != "0.0.0.0" || pb["HostPort"] != "5353" {
+		t.Fatalf("PortBindings = %v", b)
+	}
+	// Sans port : pas de publication.
+	body = nil
+	_, _ = c.CreateContainer(context.Background(), "x", Spec{Image: "img"})
+	if body["ExposedPorts"] != nil || body["HostConfig"].(map[string]any)["PortBindings"] != nil {
+		t.Fatalf("publication inattendue : %v", body)
+	}
+}

@@ -262,3 +262,114 @@ func TestSetRootRestoresOnCreateFailure(t *testing.T) {
 		t.Fatalf("état modifié malgré l'échec : %+v", got)
 	}
 }
+
+func TestSetPorts(t *testing.T) {
+	ctx := context.Background()
+	eng := &fakeEngine{}
+	m, _ := Open(t.TempDir(), eng, images)
+	for _, n := range []string{"web", "db"} {
+		if _, err := m.Create(ctx, n, "debian", Options{}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	eng.calls = nil
+	inst, recreated, err := m.SetPorts(ctx, "web", []Port{{Host: 8080, Container: 80}, {IP: "0.0.0.0", Host: 5353, Container: 53, Proto: "UDP"}})
+	if err != nil || !recreated {
+		t.Fatalf("SetPorts = %+v %v %v", inst, recreated, err)
+	}
+	want := []Port{{IP: "0.0.0.0", Host: 5353, Container: 53, Proto: "udp"}, {IP: "127.0.0.1", Host: 8080, Container: 80, Proto: "tcp"}}
+	if !slices.Equal(inst.Ports, want) {
+		t.Fatalf("ports = %+v", inst.Ports)
+	}
+	if !slices.Equal(eng.calls, []string{"ctr-laboxpilot-web", "ctr+laboxpilot-web", "start laboxpilot-web"}) {
+		t.Fatalf("appels = %v", eng.calls)
+	}
+	if got := eng.specs["laboxpilot-web"].Ports; len(got) != 2 || got[1].Host != 8080 || got[1].IP != "127.0.0.1" {
+		t.Fatalf("spec ports = %+v", got)
+	}
+	if got, _ := m.Get("web"); !slices.Equal(got.Ports, want) {
+		t.Fatalf("non persisté : %+v", got)
+	}
+	// Même liste : rien n'est recréé.
+	eng.calls = nil
+	if _, recreated, err := m.SetPorts(ctx, "web", want); err != nil || recreated || len(eng.calls) != 0 {
+		t.Fatalf("idempotence : %v %v %v", recreated, err, eng.calls)
+	}
+	// Conflits avec une autre instance : même adresse, ou 0.0.0.0 contre une adresse précise.
+	for _, p := range []Port{{Host: 8080, Container: 80}, {IP: "0.0.0.0", Host: 8080, Container: 81}, {IP: "10.0.0.1", Host: 5353, Container: 53, Proto: "udp"}} {
+		if _, _, err := m.SetPorts(ctx, "db", []Port{p}); !errors.Is(err, ErrInvalid) || !strings.Contains(err.Error(), "web") {
+			t.Fatalf("%v : err = %v", p, err)
+		}
+	}
+	// Pas de conflit : autre protocole, ou autre adresse précise.
+	if _, _, err := m.SetPorts(ctx, "db", []Port{{Host: 8080, Container: 80, Proto: "udp"}, {IP: "10.0.0.1", Host: 8081, Container: 80}}); err != nil {
+		t.Fatal(err)
+	}
+	// Retrait de tous les ports.
+	if inst, recreated, err := m.SetPorts(ctx, "web", nil); err != nil || !recreated || len(inst.Ports) != 0 || len(eng.specs["laboxpilot-web"].Ports) != 0 {
+		t.Fatalf("retrait : %+v %v %v", inst, recreated, err)
+	}
+}
+
+func TestSetPortsValidation(t *testing.T) {
+	ctx := context.Background()
+	m, _ := Open(t.TempDir(), &fakeEngine{}, images)
+	if _, err := m.Create(ctx, "dev", "debian", Options{}); err != nil {
+		t.Fatal(err)
+	}
+	bad := [][]Port{
+		{{Host: 0, Container: 80}},
+		{{Host: 80, Container: 70000}},
+		{{Host: 80, Container: 80, Proto: "sctp"}},
+		{{IP: "localhost", Host: 80, Container: 80}},
+		{{Host: 80, Container: 80}, {Host: 80, Container: 81}},
+		{{IP: "0.0.0.0", Host: 80, Container: 80}, {Host: 80, Container: 81}},
+	}
+	for _, ports := range bad {
+		if _, _, err := m.SetPorts(ctx, "dev", ports); !errors.Is(err, ErrInvalid) {
+			t.Fatalf("%v : err = %v", ports, err)
+		}
+	}
+	if _, _, err := m.SetPorts(ctx, "absente", nil); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("err = %v", err)
+	}
+	if s := (Port{IP: "::1", Host: 8080, Container: 80, Proto: "tcp"}).String(); s != "[::1]:8080:80/tcp" {
+		t.Fatalf("String = %q", s)
+	}
+}
+
+func TestSetPortsRestoresOnStartFailure(t *testing.T) {
+	ctx := context.Background()
+	eng := &fakeEngine{}
+	m, _ := Open(t.TempDir(), eng, images)
+	if _, err := m.Create(ctx, "dev", "debian", Options{}); err != nil {
+		t.Fatal(err)
+	}
+	eng.failStart = true // port déjà pris sur l'hôte : Docker refuse au démarrage
+	if _, _, err := m.SetPorts(ctx, "dev", []Port{{Host: 22, Container: 22}}); err == nil {
+		t.Fatal("erreur attendue")
+	}
+	if got, _ := m.Get("dev"); len(got.Ports) != 0 {
+		t.Fatalf("état modifié malgré l'échec : %+v", got)
+	}
+	if len(eng.specs["laboxpilot-dev"].Ports) != 0 {
+		t.Fatalf("conteneur d'origine non remis : %+v", eng.specs["laboxpilot-dev"])
+	}
+}
+
+func TestParsePort(t *testing.T) {
+	for in, want := range map[string]Port{
+		"8080:80":             {Host: 8080, Container: 80},
+		"0.0.0.0:5353:53/udp": {IP: "0.0.0.0", Host: 5353, Container: 53, Proto: "udp"},
+		"[::1]:8443:443/tcp":  {IP: "::1", Host: 8443, Container: 443, Proto: "tcp"},
+	} {
+		if got, err := ParsePort(in); err != nil || got != want {
+			t.Fatalf("%s : %+v %v", in, got, err)
+		}
+	}
+	for _, in := range []string{"80", "a:80", "1.2.3.4:x:80"} {
+		if _, err := ParsePort(in); err == nil {
+			t.Fatalf("%s : erreur attendue", in)
+		}
+	}
+}

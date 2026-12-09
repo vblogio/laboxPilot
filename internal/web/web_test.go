@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/cookiejar"
@@ -316,5 +317,50 @@ func TestPageEtEnTetes(t *testing.T) {
 	}
 	if code, _ := newClient(t, ts.URL).do("GET", "/api/inconnue", nil); code != 401 && code != 404 {
 		t.Fatalf("route API inconnue : %d", code)
+	}
+}
+
+func TestPortsAdminSeulement(t *testing.T) {
+	ts, _ := setup(t)
+	admin := newClient(t, ts.URL)
+	admin.want(201, "POST", "/auth/local/register", map[string]string{"username": "alice", "name": "Alice", "password": "motdepasse-alice"})
+	admin.want(201, "POST", "/api/admin/users", map[string]string{"username": "bob", "name": "Bob", "password": "motdepasse-bob-1"})
+	bob := login(t, ts.URL, "bob", "motdepasse-bob-1")
+	bob.want(201, "POST", "/api/instances", map[string]any{"name": "bobbox", "distro": "debian"})
+	admin.want(201, "POST", "/api/instances", map[string]any{"name": "web", "distro": "debian"})
+
+	ports := map[string]any{"ports": []map[string]any{{"host": 8080, "container": 80}}}
+	bob.want(403, "PUT", "/api/instances/bobbox/ports", ports)
+	bob.want(404, "PUT", "/api/instances/web/ports", ports)
+
+	var v instanceView
+	json.Unmarshal(admin.want(200, "PUT", "/api/instances/bobbox/ports", ports), &v)
+	if len(v.Ports) != 1 || v.Ports[0].IP != "127.0.0.1" || v.Ports[0].Proto != "tcp" || v.Status != "running" {
+		t.Fatalf("après publication : %+v", v)
+	}
+	// Conflit avec bobbox, et valeur invalide.
+	admin.want(400, "PUT", "/api/instances/web/ports", map[string]any{"ports": []map[string]any{{"ip": "0.0.0.0", "host": 8080, "container": 80}}})
+	admin.want(400, "PUT", "/api/instances/web/ports", map[string]any{"ports": []map[string]any{{"host": 70000, "container": 80}}})
+	// Le propriétaire voit les ports publiés.
+	var list []instanceView
+	json.Unmarshal(bob.want(200, "GET", "/api/instances", nil), &list)
+	if len(list) != 1 || len(list[0].Ports) != 1 {
+		t.Fatalf("bob : %+v", list)
+	}
+	var evs []audit.Event
+	json.Unmarshal(admin.want(200, "GET", "/api/audit", nil), &evs)
+	found := false
+	for _, e := range evs {
+		if e.Tool == "ui:instance.ports" && e.OK && e.Instance == "bobbox" {
+			found = strings.Contains(fmt.Sprint(e.Args["ports"]), "127.0.0.1:8080:80/tcp")
+		}
+	}
+	if !found {
+		t.Fatalf("audit ui:instance.ports absent : %+v", evs)
+	}
+	v = instanceView{}
+	json.Unmarshal(admin.want(200, "PUT", "/api/instances/bobbox/ports", map[string]any{"ports": []any{}}), &v)
+	if len(v.Ports) != 0 {
+		t.Fatalf("après retrait : %+v", v)
 	}
 }
