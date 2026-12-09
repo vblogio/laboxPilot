@@ -113,6 +113,8 @@ td.args { max-width: 420px; word-break: break-all; color: var(--muted); font-fam
 .empty { text-align: center; color: var(--muted); padding: 40px 10px; }
 .cmd { background: var(--panel-2); border: 1px solid var(--border); border-radius: var(--radius-sm); padding: 10px 76px 10px 10px; font-family: var(--mono); font-size: 12.5px; word-break: break-all; white-space: pre-wrap; position: relative; margin: 6px 0; }
 .cmd button { position: absolute; top: 6px; right: 6px; font-family: var(--font); }
+.client-guide { margin-top: 4px; }
+.client-guide p { margin: 10px 0 2px; }
 .banner { padding: 10px 14px; border-radius: var(--radius-sm); margin: 8px 0 14px; }
 .banner.warn { background: var(--warn-soft); color: var(--warn); }
 .banner.bad { background: var(--danger-soft); color: var(--danger); }

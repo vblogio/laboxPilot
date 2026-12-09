@@ -34,6 +34,22 @@ claude mcp add --transport http vm-dev https://laboxpilot.example.org/mcp/dev \
   --header "Authorization: Bearer lbp_..."
 ```
 
+### Clients MCP
+
+Bouton « Connecter un assistant » d'une instance : création d'un jeton limité à l'instance et instructions prêtes à copier pour chaque client. État vérifié en décembre 2026 sur la documentation des éditeurs :
+
+| Client | Jeton Bearer | Mise en place |
+|---|---|---|
+| Claude Code | oui | `claude mcp add --transport http ... --header "Authorization: Bearer ..."` |
+| claude.ai, Claude Desktop, mobile | oui (en-tête de requête sur connecteur personnalisé) | Paramètres › Connecteurs ; URL joignable depuis Internet |
+| ChatGPT (application) | **non** : OAuth ou aucune authentification | non pris en charge |
+| Codex (CLI, IDE) | oui | `codex mcp add ... --bearer-token-env-var` |
+| API Responses d'OpenAI | oui | outil `mcp` avec `headers` |
+| Mistral Le Chat / Vibe (connecteur) | oui (détection Bearer, non essayée) | connecteur MCP personnalisé, administrateur |
+| Mistral Vibe CLI | oui | `[[mcp_servers]]` avec `headers` |
+| Gemini CLI | oui | `gemini mcp add --transport http --header ...` |
+| VS Code, Cursor et autres | oui | `mcp.json` avec `headers` |
+
 Sur un poste sans Traefik : `COMPOSE_FILE=docker-compose.yml:docker-compose.local.yml` dans `.env` (port 8091).
 Le dossier `./data` doit appartenir à l'utilisateur 65532 : `chown -R 65532:65532 ./data`.
 
@@ -86,7 +102,7 @@ Désactivé par défaut, autorisé par un **administrateur** (case « Accès roo
 - **Le proxy Docker filtre par route, pas par contenu.** `docker-socket-proxy` autorise ou refuse « créer un conteneur », mais ne regarde pas ce qu'on lui demande de créer. Un serveur laBoxPilot compromis pourrait donc demander un conteneur privilégié et en sortir. Le code n'en crée jamais, mais ce n'est pas une barrière technique.
 - **Les instances voient le réseau local.** Chaque instance a son réseau Docker et sort sur Internet, mais rien n'empêche encore d'atteindre le LAN ou d'autres machines. À filtrer côté hôte (voir ci-dessous).
 - **L'audit est écrit après l'appel.** Si le serveur s'arrête pendant une commande, celle-ci peut manquer au journal.
-- **Pas de connecteur claude.ai (OAuth) ni d'OIDC** : l'accès se fait avec un jeton en en-tête, par exemple depuis Claude Code.
+- **Pas d'OAuth côté MCP** : l'accès se fait avec un jeton Bearer en en-tête. Les clients qui n'acceptent qu'OAuth (ChatGPT, application web) ne peuvent pas se connecter ; voir « Clients MCP » plus haut.
 
 ### Durcissement recommandé
 
