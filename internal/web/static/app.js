@@ -19,7 +19,7 @@ function h(tag, attrs, ...kids) {
     else if (v === true) el.setAttribute(k, "");
     else el.setAttribute(k, v);
   }
-  for (const kid of kids.flat()) {
+  for (const kid of kids.flat(Infinity)) {
     if (kid == null || kid === false) continue;
     el.append(kid.nodeType ? kid : document.createTextNode(String(kid)));
   }
@@ -98,14 +98,124 @@ function confirmBox(title, text, label, extra) {
   });
 }
 
+// Icônes de la barre du haut, reprises d'upandown (frontend/src/icons.tsx) : tracés Papicons 0.2.3
+// (MIT, Association Papillon) pour menu, paramètres, lune et déconnexion ; soleil dessiné dans le
+// même esprit. Couleur héritée (currentColor).
+const ICONS = {
+  menu: {"k": "fill", "els": [["path", {"d": "M12 17c2.472 0 3.263.043 4.429.085 1.114.04 2.571.3 2.571 1.415s-1.457 1.375-2.571 1.415C15.263 19.957 14.472 20 12 20s-3.263-.043-4.429-.085C6.457 19.875 5 19.615 5 18.5s1.457-1.375 2.571-1.415C8.737 17.043 9.528 17 12 17M12 11c2.472 0 2.263.043 3.429.085 1.114.04 2.571.3 2.571 1.415s-1.457 1.375-2.571 1.415c-1.166.042-.957.085-3.429.085s-2.263-.043-3.429-.085C7.457 13.875 6 13.615 6 12.5s1.457-1.375 2.571-1.415C9.737 11.043 9.528 11 12 11M12 5c2.472 0 4.263.043 5.429.085 1.114.04 2.571.3 2.571 1.415s-1.457 1.375-2.571 1.415A152 152 0 0 1 12 8c-2.472 0-4.263-.043-5.429-.085C5.457 7.875 4 7.615 4 6.5s1.457-1.375 2.571-1.415C7.737 5.043 9.528 5 12 5"}]]},
+  settings: {"k": "fill", "els": [["path", {"d": "M12 3c.593 0 1.309.202 1.892.412.66.238.99.948.822 1.63l-.183.746c-.098.4.114.809.47 1.016.357.207.814.184 1.112-.102l.555-.531c.508-.486 1.287-.557 1.824-.104.473.4 1.006.92 1.302 1.433.297.514.48 1.235.59 1.845.124.69-.328 1.33-1.002 1.527l-.739.215c-.396.115-.643.5-.643.913 0 .412.246.797.642.913l.741.216c.674.197 1.125.835 1 1.526-.11.61-.292 1.331-.589 1.845-.296.514-.829 1.032-1.302 1.433-.537.453-1.316.383-1.824-.103l-.555-.532c-.298-.286-.754-.31-1.112-.103-.356.207-.569.616-.47 1.016l.183.747c.167.682-.161 1.393-.822 1.63-.583.21-1.3.412-1.892.412-.594 0-1.309-.201-1.892-.411-.66-.238-.99-.949-.822-1.631l.182-.748c.098-.4-.114-.809-.47-1.015-.358-.206-.814-.183-1.112.103l-.554.532c-.508.486-1.288.556-1.824.103-.473-.4-1.006-.92-1.302-1.433-.297-.514-.48-1.235-.59-1.845-.125-.69.327-1.33 1-1.526l.74-.216c.396-.115.644-.5.644-.913 0-.412-.248-.798-.644-.913l-.74-.215c-.673-.196-1.124-.836-1-1.527.11-.61.293-1.331.59-1.845.296-.514.829-1.032 1.302-1.433.537-.453 1.316-.382 1.824.104l.554.531c.298.285.754.309 1.112.102.356-.207.568-.615.47-1.016l-.182-.746c-.167-.682.161-1.392.822-1.63.583-.21 1.298-.412 1.891-.412m0 6a3 3 0 1 0 0 6 3 3 0 0 0 0-6", "fill-rule": "evenodd", "clip-rule": "evenodd"}]]},
+  moon: {"k": "fill", "els": [["path", {"d": "M11 3.857c.79 0 1 1.185.464 1.764a5.5 5.5 0 0 0 7.77 7.772c.58-.536 1.766-.325 1.766.464.003 4.97-4.03 8-9 8a9 9 0 0 1-9-9c0-4.97 3.03-9 8-9"}]]},
+  logout: {"k": "fill", "els": [["path", {"d": "M7.5 3c1.272 0 2.281.143 3.045.321 1.234.288 2.004 1.367 2.15 2.626q.069.582.131 1.346c.065.811-.634 1.47-1.443 1.38L11 8.634c-.884-.098-1.732.167-2.357.794-.626.623-.976 1.557-.976 2.539s.35 1.916.976 2.539c.625.626 1.473.891 2.357.794l.382-.041c.81-.089 1.512.568 1.448 1.382a38 38 0 0 1-.136 1.413c-.146 1.259-.916 2.338-2.15 2.626C9.78 20.857 8.772 21 7.5 21s-2.282-.143-3.045-.321c-1.234-.288-2.004-1.367-2.15-2.626C2.152 16.74 2 14.743 2 12s.152-4.74.305-6.053c.146-1.259.916-2.338 2.15-2.626C5.218 3.143 6.228 3 7.5 3m8.396 4.384a1 1 0 0 1 1.414 0l3.773 3.773a1 1 0 0 1 0 1.414l-3.773 3.773a1 1 0 0 1-1.414-1.414L17.824 13l-6.442.281L11 13.3a1.25 1.25 0 0 1-.943-.361c-.25-.25-.39-.603-.39-.972 0-.37.14-.722.39-.972s.59-.377.943-.361l.382.016 6.655.29-2.141-2.141a1 1 0 0 1 0-1.414"}]]},
+  sun: {"k": "fill", "els": [["circle", {"cx": "12", "cy": "12", "r": "4.5"}], ["path", {"d": "M12 2.5v1.5M12 20v1.5M2.5 12H4M20 12h1.5M5.3 5.3l1.05 1.05M17.65 17.65l1.05 1.05M5.3 18.7l1.05-1.05M17.65 6.35l1.05-1.05", "stroke": "currentColor", "stroke-width": "2.5", "stroke-linecap": "round"}]]},
+};
+
+const SVGNS = "http://www.w3.org/2000/svg";
+function icon(name, size = 16) {
+  const def = ICONS[name];
+  const svg = document.createElementNS(SVGNS, "svg");
+  const base = def.k === "line"
+    ? { fill: "none", stroke: "currentColor", "stroke-width": "2.5", "stroke-linecap": "round", "stroke-linejoin": "round" }
+    : { fill: "currentColor" };
+  for (const [k, v] of Object.entries({ width: size, height: size, viewBox: "0 0 24 24", "aria-hidden": "true", ...base })) svg.setAttribute(k, v);
+  for (const [tag, attrs] of def.els) {
+    const el = document.createElementNS(SVGNS, tag);
+    for (const [k, v] of Object.entries(attrs)) el.setAttribute(k, v);
+    svg.append(el);
+  }
+  return svg;
+}
+
+// Thème : appliqué avant le premier rendu par /theme.js (pas de script en ligne), même clé ici.
 const THEME_KEY = "laboxpilot-theme";
 function applyTheme() {
-  const t = localStorage.getItem(THEME_KEY) || (matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light");
+  let t = null;
+  try { t = localStorage.getItem(THEME_KEY); } catch { /* stockage indisponible */ }
+  if (t !== "dark" && t !== "light") t = matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";
   document.documentElement.dataset.theme = t;
 }
 function toggleTheme() {
-  localStorage.setItem(THEME_KEY, document.documentElement.dataset.theme === "dark" ? "light" : "dark");
+  try { localStorage.setItem(THEME_KEY, document.documentElement.dataset.theme === "dark" ? "light" : "dark"); } catch { /* idem */ }
   applyTheme();
+}
+
+// Barre latérale repliée (écran large), mémorisée dans le navigateur comme dans upandown ;
+// sous 860 px elle devient un tiroir ouvert par le même bouton.
+const SIDEBAR_KEY = "laboxpilot-sidebar-hidden";
+function sidebarHidden() {
+  try { return localStorage.getItem(SIDEBAR_KEY) === "1"; } catch { return false; }
+}
+
+// Barre du haut, reprise d'upandown/Excalicloud : bouton de la barre latérale, marque, chemin de
+// la page, puis thème clair/sombre, Paramètres, mode de connexion, utilisateur et déconnexion.
+function topbar(route, app, side, scrim) {
+  const mobile = () => matchMedia("(max-width: 860px)").matches;
+  const hidden = sidebarHidden();
+  const menuBtn = h("button", { class: "icon-btn menu-btn" + (hidden ? "" : " on"), "aria-expanded": String(!hidden),
+    "aria-label": hidden ? "Afficher la barre latérale" : "Masquer la barre latérale",
+    title: hidden ? "Afficher la barre latérale" : "Masquer la barre latérale" }, icon("menu"));
+  const setDrawer = (open) => {
+    side.classList.toggle("open", open);
+    scrim.classList.toggle("hidden", !open);
+    menuBtn.classList.toggle("open", open);
+  };
+  menuBtn.addEventListener("click", () => {
+    if (mobile()) { setDrawer(!side.classList.contains("open")); return; }
+    const v = !app.classList.contains("sidebar-hidden");
+    app.classList.toggle("sidebar-hidden", v);
+    menuBtn.classList.toggle("on", !v);
+    menuBtn.setAttribute("aria-expanded", String(!v));
+    const label = v ? "Afficher la barre latérale" : "Masquer la barre latérale";
+    menuBtn.setAttribute("aria-label", label);
+    menuBtn.title = label;
+    try { localStorage.setItem(SIDEBAR_KEY, v ? "1" : "0"); } catch { /* stockage indisponible */ }
+  });
+  scrim.addEventListener("click", () => setDrawer(false));
+
+  // Chemin : la rubrique, puis la page dynamique (console, enregistrement) s'il y en a une.
+  const path = h("nav", { class: "path", "aria-label": "Chemin" });
+  const segs = [{ label: route.label, path: route.path }];
+  if (route.sub) segs.push({ label: route.sub });
+  segs.forEach((s, k) => {
+    const last = k === segs.length - 1;
+    path.append(h("span", { class: "seg" },
+      k ? h("span", { class: "sep" }, "›") : null,
+      last ? h("span", { class: "current" }, s.label)
+        : h("button", { onclick: () => go(s.path) }, s.label)));
+  });
+
+  // Bascule clair/sombre sur place (sans recharger la vue : la console reste connectée).
+  const themeBtn = h("button", { class: "icon-btn" });
+  const syncTheme = () => {
+    const dark = document.documentElement.dataset.theme === "dark";
+    const label = dark ? "Thème clair" : "Thème sombre";
+    themeBtn.replaceChildren(icon(dark ? "sun" : "moon"));
+    themeBtn.setAttribute("aria-label", label);
+    themeBtn.title = label;
+  };
+  themeBtn.addEventListener("click", () => { toggleTheme(); syncTheme(); });
+  syncTheme();
+
+  // Utilisateur connecté, comme Excalicloud : cartouche du mode (oidc ou local) puis
+  // l'identifiant (e-mail en OIDC, nom en local), et le bouton de déconnexion.
+  const u = me.user;
+  const oidc = u.provider === "oidc";
+  const id = oidc ? (u.email || u.id) : u.name;
+  const who = u.email && u.email !== u.name ? `${u.name} (${u.email})` : u.name;
+  const whoami = me.mode === "none" ? null : h("span", { class: "whoami", title: `Connecté : ${who}${me.admin ? " · administrateur" : ""}` },
+    h("span", { class: "auth-tag " + (oidc ? "oidc" : "local") }, oidc ? "oidc" : "local"),
+    h("span", { class: "user-id" }, id));
+  const logout = me.logout ? h("a", { class: "icon-btn", href: me.logout, "aria-label": `Se déconnecter (${who})`,
+    title: `Connecté : ${who}\nCliquer pour se déconnecter` }, icon("logout")) : null;
+
+  return h("header", { class: "topbar" },
+    menuBtn,
+    h("a", { class: "brand", href: "/", title: "laBoxPilot", onclick: (e) => { e.preventDefault(); go("/"); } },
+      h("img", { src: "/favicon.svg", alt: "" }), h("span", {}, "laBoxPilot")),
+    path,
+    h("div", { class: "topbar-tools" },
+      themeBtn,
+      h("button", { class: "icon-btn", onclick: () => go("/account"), "aria-label": "Paramètres", title: "Paramètres" }, icon("settings")),
+      whoami, logout));
 }
 
 function mcpURL(name) { return `${(me.publicUrl || location.origin).replace(/\/$/, "")}/mcp/${name}`; }
@@ -132,9 +242,9 @@ window.addEventListener("popstate", render);
 
 // Pages dynamiques : /console/<instance>, /recordings/<id>, /watch/<id>.
 const DYNAMIC = [
-  { prefix: "/console/", parent: "/", view: (m, a) => viewConsole(m, a) },
-  { prefix: "/recordings/", parent: "/recordings", view: (m, a) => viewPlayer(m, a) },
-  { prefix: "/watch/", parent: "/recordings", view: (m, a) => viewWatch(m, a) },
+  { prefix: "/console/", parent: "/", sub: (a) => `Console ${a}`, view: (m, a) => viewConsole(m, a) },
+  { prefix: "/recordings/", parent: "/recordings", sub: (a) => `Lecture ${a}`, view: (m, a) => viewPlayer(m, a) },
+  { prefix: "/watch/", parent: "/recordings", sub: (a) => `Supervision ${a}`, view: (m, a) => viewWatch(m, a) },
 ];
 
 function currentRoute() {
@@ -142,7 +252,7 @@ function currentRoute() {
   if (d) {
     const arg = decodeURIComponent(location.pathname.slice(d.prefix.length));
     const parent = ROUTES.find((x) => x.path === d.parent);
-    return { ...parent, view: (m) => d.view(m, arg) };
+    return { ...parent, sub: d.sub(arg), view: (m) => d.view(m, arg) };
   }
   const r = ROUTES.find((x) => x.path === location.pathname && (!x.admin || me.admin));
   return r || ROUTES[0];
@@ -161,21 +271,17 @@ async function render() {
   if (!me.user) { viewLogin(); return; }
   const route = currentRoute();
   const main = h("div", { class: "main" });
-  const side = h("nav", { class: "sidebar" },
-    h("div", { class: "brand" }, h("img", { src: "/favicon.svg", alt: "" }), "laBoxPilot"),
-    ROUTES.filter((r) => !r.admin || me.admin).map((r) =>
+  const side = h("aside", { class: "sidebar" },
+    h("nav", {}, ROUTES.filter((r) => !r.admin || me.admin).map((r) =>
       h("a", { class: "nav" + (r.path === route.path ? " active" : ""), href: r.path, onclick: (e) => { e.preventDefault(); go(r.path); } },
         h("span", {}, r.icon), r.label,
-        r.path === "/users" && me.pending ? h("span", { class: "badge warn" }, me.pending) : null)),
+        r.path === "/users" && me.pending ? h("span", { class: "badge warn" }, me.pending) : null))),
     h("div", { class: "spacer" }),
-    h("div", { class: "me" },
-      h("div", { class: "name" }, me.user.name),
-      h("div", { class: "muted" }, me.admin ? "administrateur" : "utilisateur"),
-      h("div", { class: "row" },
-        h("button", { class: "small", onclick: toggleTheme }, "Thème"),
-        me.logout ? h("button", { class: "small", onclick: () => { location.href = me.logout; } }, "Déconnexion") : null),
-      h("div", { class: "muted hint" }, "v" + me.version)));
-  $app.replaceChildren(h("div", { class: "layout" }, side, main));
+    me.version && me.version !== "dev" ? h("div", { class: "sidebar-foot muted hint" }, "v" + me.version) : null);
+  const scrim = h("div", { class: "scrim hidden" });
+  const app = h("div", { class: "app" + (sidebarHidden() ? " sidebar-hidden" : "") });
+  app.append(topbar(route, app, side, scrim), h("div", { class: "layout" }, scrim, side, main));
+  $app.replaceChildren(app);
   try { await route.view(main); } catch (e) { main.replaceChildren(h("div", { class: "banner bad" }, e.message)); }
 }
 
