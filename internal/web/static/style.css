@@ -100,27 +100,18 @@ label.inline { display: inline-flex; gap: 6px; align-items: center; font-weight:
 .dot { width: 9px; height: 9px; border-radius: 50%; background: var(--muted); display: inline-block; flex: none; }
 .dot.running { background: var(--ok); }
 .dot.exited, .dot.missing { background: var(--warn); }
-/* Heartbeat d'activité : pastille qui bat à chaque appel (couleur selon le résultat), puis repos. */
+/* Heartbeat d'activité : pastille éteinte au repos, allumée ~100 ms à chaque appel MCP (couleur selon le résultat). */
 :root { --beat-root: #ae3ec9; }
 :root[data-theme="dark"] { --beat-root: #e599f7; }
 .beat { margin-left: auto; display: inline-flex; align-items: center; gap: 6px; font-size: 12px; font-weight: 400; color: var(--muted); cursor: default; font-variant-numeric: tabular-nums; }
-.beat-dot { --c: var(--muted); width: 10px; height: 10px; border-radius: 50%; flex: none; background: var(--c); opacity: .35; transition: background-color .6s, opacity .6s; }
-.beat[data-state="ok"] .beat-dot { --c: var(--ok); opacity: 1; }
-.beat[data-state="warn"] .beat-dot { --c: var(--warn); opacity: 1; }
-.beat[data-state="err"] .beat-dot { --c: var(--danger); opacity: 1; }
-.beat[data-state="root"] .beat-dot { --c: var(--beat-root); opacity: 1; }
-.beat-dot.pulse { animation: lbp-beat .9s ease-out; }
-@keyframes lbp-beat {
-  0% { transform: scale(1); box-shadow: 0 0 0 0 color-mix(in srgb, var(--c) 70%, transparent); }
-  15% { transform: scale(1.45); }
-  30% { transform: scale(1); }
-  45% { transform: scale(1.25); }
-  100% { transform: scale(1); box-shadow: 0 0 0 9px transparent; }
-}
-@media (prefers-reduced-motion: reduce) {
-  .beat-dot { transition: none; }
-  .beat-dot.pulse { animation: none; }
-}
+.beat-dot { --c: var(--ok); width: 10px; height: 10px; border-radius: 50%; flex: none; display: inline-block; background: color-mix(in srgb, var(--muted) 35%, transparent); }
+.beat-dot[data-kind="warn"] { --c: var(--warn); }
+.beat-dot[data-kind="err"] { --c: var(--danger); }
+.beat-dot[data-kind="root"] { --c: var(--beat-root); }
+.beat-dot.lit { background: var(--c); box-shadow: 0 0 0 3px color-mix(in srgb, var(--c) 30%, transparent), 0 0 8px var(--c); }
+.beat-legend { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 16px; font-size: 12.5px; margin: -8px 0 14px; }
+.beat-key { display: inline-flex; align-items: center; gap: 6px; }
+.beat-legend .beat-dot.lit { box-shadow: none; }
 .badge { display: inline-block; font-size: 11.5px; padding: 1px 8px; border-radius: 999px; background: var(--panel-2); color: var(--muted); font-weight: 600; }
 .badge.ok { background: var(--ok-soft); color: var(--ok); }
 .badge.warn { background: var(--warn-soft); color: var(--warn); }
