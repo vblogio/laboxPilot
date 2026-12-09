@@ -3,7 +3,7 @@
 //
 //	laboxpilot [serve]                         démarre le serveur
 //	laboxpilot healthcheck                     sonde (pour Docker)
-//	laboxpilot instance create|list|start|stop|rm ...
+//	laboxpilot instance create|list|start|stop|rm|root ...
 //	laboxpilot token create|list|revoke ...
 //	laboxpilot audit verify
 package main
@@ -86,8 +86,9 @@ const usage = `usage : laboxpilot <commande>
   serve                                         démarre le serveur (défaut)
   healthcheck                                   sonde de santé
   instance create <nom> [--distro debian|ubuntu] [--memory Mo] [--cpus N] [--pids N]
-                        [--tools exec,read_file,...] [--description texte]
+                        [--tools exec,read_file,...] [--description texte] [--root]
   instance list | start <nom> | stop <nom> | rm <nom> [--purge]
+  instance root <nom> [--off]                   autorise (ou retire) les commandes en root
   token create --name <nom> --instance <nom,...|*> [--ttl 720h]
   token list | revoke <id>
   audit verify | show [-n 20]
@@ -271,6 +272,8 @@ func instanceCmd(args []string) {
 	tools := fs.String("tools", "", "outils MCP activés, séparés par des virgules (défaut : tous)")
 	desc := fs.String("description", "", "description")
 	purge := fs.Bool("purge", false, "supprimer aussi le volume /work (irréversible)")
+	root := fs.Bool("root", false, "create : autoriser les commandes en root (apt install...)")
+	off := fs.Bool("off", false, "root : retirer l'accès root")
 	pos := parse(fs, args)
 	m, _ := manager()
 	ctx := context.Background()
@@ -283,21 +286,38 @@ func instanceCmd(args []string) {
 	switch sub {
 	case "create":
 		inst, err := m.Create(ctx, need(), *distro, instances.Options{
-			Description: *desc, MemoryMB: *memory, CPUs: *cpus, Pids: *pids, Tools: split(*tools),
+			Description: *desc, MemoryMB: *memory, CPUs: *cpus, Pids: *pids, Tools: split(*tools), Root: *root,
 		})
 		if err != nil {
 			fatal(err)
 		}
 		fmt.Printf("instance %q créée et démarrée (%s, %d Mo, %g CPU)\n", inst.Name, inst.Image, inst.MemoryMB, inst.CPUs)
+	case "root":
+		inst, recreated, err := m.SetRoot(ctx, need(), !*off)
+		if err != nil {
+			fatal(err)
+		}
+		switch {
+		case !inst.Root:
+			fmt.Printf("accès root retiré sur %q (conteneur conservé)\n", inst.Name)
+		case recreated:
+			fmt.Printf("accès root autorisé sur %q : conteneur recréé avec les capacités d'apt (/work conservé)\n", inst.Name)
+		default:
+			fmt.Printf("accès root autorisé sur %q\n", inst.Name)
+		}
 	case "list":
 		w := tabwriter.NewWriter(os.Stdout, 0, 4, 2, ' ', 0)
-		fmt.Fprintln(w, "NOM\tÉTAT\tDISTRIBUTION\tMÉMOIRE\tCPU\tOUTILS")
+		fmt.Fprintln(w, "NOM\tÉTAT\tDISTRIBUTION\tMÉMOIRE\tCPU\tROOT\tOUTILS")
 		for _, i := range m.List() {
 			st, err := m.Status(ctx, i.Name)
 			if err != nil {
 				st = "?"
 			}
-			fmt.Fprintf(w, "%s\t%s\t%s\t%d Mo\t%g\t%s\n", i.Name, st, i.Distro, i.MemoryMB, i.CPUs, strings.Join(i.EnabledTools(), ","))
+			r := "non"
+			if i.Root {
+				r = "oui"
+			}
+			fmt.Fprintf(w, "%s\t%s\t%s\t%d Mo\t%g\t%s\t%s\n", i.Name, st, i.Distro, i.MemoryMB, i.CPUs, r, strings.Join(i.EnabledTools(), ","))
 		}
 		w.Flush()
 	case "start":

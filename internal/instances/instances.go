@@ -42,7 +42,18 @@ const (
 	User = "agent"
 	UID  = 1000
 	GID  = 1000
+
+	// RootUser est l'utilisateur des commandes lancées en root (option « accès root »).
+	RootUser = "root"
 )
+
+// RootCaps sont les capacités rendues au conteneur quand l'accès root est
+// activé : le minimum pour apt/dpkg (propriétaires et droits des fichiers,
+// bascule vers l'utilisateur _apt, setcap des paquets comme iputils-ping).
+// Elles ne servent qu'aux commandes lancées en root : l'utilisateur « agent »
+// n'en hérite pas, et no-new-privileges reste en place (sudo et les binaires
+// setuid n'élèvent pas les droits).
+var RootCaps = []string{"CHOWN", "DAC_OVERRIDE", "FOWNER", "FSETID", "SETUID", "SETGID", "SETFCAP", "KILL", "AUDIT_WRITE"}
 
 var nameRe = regexp.MustCompile(`^[a-z]([a-z0-9-]{0,29}[a-z0-9])?$`)
 
@@ -53,16 +64,22 @@ func VolumeName(name string) string    { return "laboxpilot-" + name + "-work" }
 
 // Instance est la configuration d'une instance.
 type Instance struct {
-	Name        string    `json:"name"`
-	Description string    `json:"description,omitempty"`
-	Owner       string    `json:"owner,omitempty"` // identifiant du compte propriétaire ; vide : administrateurs seulement
-	Distro      string    `json:"distro"`
-	Image       string    `json:"image"`
-	MemoryMB    int       `json:"memoryMB"`
-	CPUs        float64   `json:"cpus"`
-	Pids        int64     `json:"pids"`
-	Tools       []string  `json:"tools,omitempty"` // vide : outils par défaut
-	Created     time.Time `json:"created"`
+	Name        string   `json:"name"`
+	Description string   `json:"description,omitempty"`
+	Owner       string   `json:"owner,omitempty"` // identifiant du compte propriétaire ; vide : administrateurs seulement
+	Distro      string   `json:"distro"`
+	Image       string   `json:"image"`
+	MemoryMB    int      `json:"memoryMB"`
+	CPUs        float64  `json:"cpus"`
+	Pids        int64    `json:"pids"`
+	Tools       []string `json:"tools,omitempty"` // vide : outils par défaut
+	// Root autorise les commandes en root (console et outil exec) ; activé par un administrateur.
+	Root bool `json:"root,omitempty"`
+	// RootCaps : le conteneur a été créé avec RootCaps. Il le reste quand Root
+	// est désactivé (pour ne pas perdre les paquets installés) ; sans commande
+	// root, ces capacités ne sont atteignables par personne.
+	RootCaps bool      `json:"rootCaps,omitempty"`
+	Created  time.Time `json:"created"`
 }
 
 // ToolEnabled indique si l'outil MCP est activé pour l'instance.
@@ -101,6 +118,7 @@ type Options struct {
 	CPUs        float64
 	Pids        int64
 	Tools       []string
+	Root        bool // accès root (apt install...) ; à réserver aux administrateurs côté interface
 }
 
 // Manager gère la liste des instances.
@@ -249,13 +267,12 @@ func (m *Manager) Create(ctx context.Context, name, distro string, o Options) (I
 	if m.find(name) != nil {
 		return Instance{}, ErrExists
 	}
-	labels := map[string]string{"laboxpilot.managed": "true", "laboxpilot.instance": name}
-	spec := docker.Spec{
-		Image: image, Hostname: name, User: User,
-		Cmd: []string{"sleep", "infinity"}, Env: []string{"LANG=C.UTF-8"},
-		Binds: []string{VolumeName(name) + ":/work"}, Labels: labels, Network: NetworkName(name),
-		MemoryBytes: int64(o.MemoryMB) << 20, NanoCPUs: int64(o.CPUs * 1e9), PidsLimit: o.Pids,
+	inst := &Instance{
+		Name: name, Description: o.Description, Owner: o.Owner, Distro: distro, Image: image,
+		MemoryMB: o.MemoryMB, CPUs: o.CPUs, Pids: o.Pids, Tools: slices.Clone(o.Tools),
+		Root: o.Root, RootCaps: o.Root,
 	}
+	labels := map[string]string{"laboxpilot.managed": "true", "laboxpilot.instance": name}
 	if err := m.eng.CreateNetwork(ctx, NetworkName(name), labels); err != nil {
 		return Instance{}, err
 	}
@@ -267,7 +284,7 @@ func (m *Manager) Create(ctx context.Context, name, distro string, o Options) (I
 		_ = m.eng.RemoveNetwork(bg, NetworkName(name))
 		_ = m.eng.RemoveVolume(bg, VolumeName(name))
 	}
-	if _, err := m.eng.CreateContainer(ctx, ContainerName(name), spec); err != nil {
+	if _, err := m.eng.CreateContainer(ctx, ContainerName(name), spec(inst)); err != nil {
 		rollback(false)
 		if isNoSuchImage(err) {
 			return Instance{}, fmt.Errorf("%w : %s n'existe pas sur l'hôte Docker. Les images se construisent "+
@@ -279,10 +296,7 @@ func (m *Manager) Create(ctx context.Context, name, distro string, o Options) (I
 		rollback(true)
 		return Instance{}, err
 	}
-	inst := &Instance{
-		Name: name, Description: o.Description, Owner: o.Owner, Distro: distro, Image: image,
-		MemoryMB: o.MemoryMB, CPUs: o.CPUs, Pids: o.Pids, Tools: slices.Clone(o.Tools), Created: m.now().UTC(),
-	}
+	inst.Created = m.now().UTC()
 	m.list = append(m.list, inst)
 	if err := m.save(); err != nil {
 		m.list = m.list[:len(m.list)-1]
@@ -290,6 +304,67 @@ func (m *Manager) Create(ctx context.Context, name, distro string, o Options) (I
 		return Instance{}, err
 	}
 	return *inst, nil
+}
+
+// spec décrit le conteneur d'une instance.
+func spec(i *Instance) docker.Spec {
+	s := docker.Spec{
+		Image: i.Image, Hostname: i.Name, User: User,
+		Cmd: []string{"sleep", "infinity"}, Env: []string{"LANG=C.UTF-8"},
+		Binds:   []string{VolumeName(i.Name) + ":/work"},
+		Labels:  map[string]string{"laboxpilot.managed": "true", "laboxpilot.instance": i.Name},
+		Network: NetworkName(i.Name), MemoryBytes: int64(i.MemoryMB) << 20, NanoCPUs: int64(i.CPUs * 1e9), PidsLimit: i.Pids,
+	}
+	if i.RootCaps {
+		s.CapAdd = slices.Clone(RootCaps)
+	}
+	return s
+}
+
+// SetRoot active ou désactive l'accès root. L'activation sur un conteneur créé
+// sans RootCaps le recrée (Docker ne modifie pas les capacités d'un conteneur
+// existant) : /work est conservé, le reste du système de fichiers (paquets,
+// /home/agent) repart de l'image. La désactivation ne recrée rien. recreated
+// indique si le conteneur a été recréé.
+func (m *Manager) SetRoot(ctx context.Context, name string, enabled bool) (inst Instance, recreated bool, err error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if err := m.must(name); err != nil {
+		return Instance{}, false, err
+	}
+	i := m.find(name)
+	if i.Root == enabled {
+		return *i, false, nil
+	}
+	prev := *i
+	if enabled && !i.RootCaps {
+		next := *i
+		next.Root, next.RootCaps = true, true
+		cn := ContainerName(name)
+		if err := m.eng.RemoveContainer(ctx, cn, true); err != nil {
+			return prev, false, err
+		}
+		if _, err := m.eng.CreateContainer(ctx, cn, spec(&next)); err != nil {
+			// Remettre le conteneur d'origine pour ne pas laisser l'instance sans conteneur.
+			bg := context.WithoutCancel(ctx)
+			if _, rerr := m.eng.CreateContainer(bg, cn, spec(&prev)); rerr == nil {
+				_ = m.eng.StartContainer(bg, cn)
+			}
+			return prev, false, err
+		}
+		// Le conteneur porte désormais RootCaps : l'enregistrer même si le démarrage échoue.
+		*i, recreated = next, true
+		err = m.eng.StartContainer(ctx, cn)
+	} else {
+		i.Root = enabled
+	}
+	if serr := m.save(); serr != nil {
+		if !recreated {
+			*i = prev
+		}
+		return *i, recreated, serr
+	}
+	return *i, recreated, err
 }
 
 func (m *Manager) must(name string) error {

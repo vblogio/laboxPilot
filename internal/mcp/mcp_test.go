@@ -89,9 +89,10 @@ func setup(t *testing.T, scope ...string) *env {
 	return &env{
 		srv: &Server{
 			Instances: fakeInstances{
-				"dev":  {Name: "dev", Distro: "debian", MemoryMB: 2048, CPUs: 2},
-				"ro":   {Name: "ro", Distro: "ubuntu", MemoryMB: 512, CPUs: 1, Tools: []string{"read_file"}},
-				"zero": {Name: "zero"},
+				"dev":    {Name: "dev", Distro: "debian", MemoryMB: 2048, CPUs: 2},
+				"ro":     {Name: "ro", Distro: "ubuntu", MemoryMB: 512, CPUs: 1, Tools: []string{"read_file"}},
+				"zero":   {Name: "zero"},
+				"rootok": {Name: "rootok", Distro: "debian", MemoryMB: 2048, CPUs: 2, Root: true, RootCaps: true},
 			},
 			Runner: run, Tokens: tk, Audit: al, Version: "test",
 		},
@@ -391,5 +392,45 @@ func TestBadJSONRPC(t *testing.T) {
 	}
 	if _, out := e.rpc(t, "dev", e.secret, "nimporte/quoi", nil); out["error"] == nil {
 		t.Fatal("méthode inconnue acceptée")
+	}
+}
+
+func TestExecAsRoot(t *testing.T) {
+	e := setup(t, tokens.Any)
+	// Instance sans accès root : refusé, rien n'est lancé, pas d'as_root dans le schéma.
+	res := e.tool(t, "dev", "exec", map[string]any{"command": "apt-get install -y jq", "as_root": true})
+	if !isErr(res) || !strings.Contains(errText(res), "root") || len(e.run.execs) != 0 {
+		t.Fatalf("as_root accepté sans accès root : %v", res)
+	}
+	schema := func(inst string) map[string]any {
+		_, out := e.rpc(t, inst, e.secret, "tools/list", nil)
+		for _, d := range out["result"].(map[string]any)["tools"].([]any) {
+			if d.(map[string]any)["name"] == "exec" {
+				return d.(map[string]any)["inputSchema"].(map[string]any)["properties"].(map[string]any)
+			}
+		}
+		t.Fatal("exec absent")
+		return nil
+	}
+	if _, ok := schema("dev")["as_root"]; ok {
+		t.Fatal("as_root proposé sur une instance sans accès root")
+	}
+	if _, ok := schema("rootok")["as_root"]; !ok {
+		t.Fatal("as_root absent du schéma")
+	}
+	_, out := e.rpc(t, "rootok", e.secret, "initialize", nil)
+	if !strings.Contains(out["result"].(map[string]any)["instructions"].(string), "as_root") {
+		t.Fatal("instructions sans mention de l'accès root")
+	}
+	// Instance avec accès root : root si demandé, agent sinon.
+	if res := e.tool(t, "rootok", "exec", map[string]any{"command": "apt-get update", "as_root": true}); isErr(res) {
+		t.Fatal(errText(res))
+	}
+	e.tool(t, "rootok", "exec", map[string]any{"command": "id"})
+	if e.run.execs[0].User != "root" || e.run.execs[1].User != "agent" {
+		t.Fatalf("utilisateurs = %q, %q", e.run.execs[0].User, e.run.execs[1].User)
+	}
+	if b := readFile2(t, e.audit); !strings.Contains(b, `"as_root":true`) {
+		t.Fatal("as_root absent du journal")
 	}
 }
