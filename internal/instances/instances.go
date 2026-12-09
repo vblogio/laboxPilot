@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"net"
 	"os"
+	"path"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -92,8 +93,36 @@ type Instance struct {
 	// root, ces capacités ne sont atteignables par personne.
 	RootCaps bool `json:"rootCaps,omitempty"`
 	// Ports publiés vers l'hôte ; modifiés par un administrateur (recréation du conteneur).
-	Ports   []Port    `json:"ports,omitempty"`
-	Created time.Time `json:"created"`
+	Ports []Port `json:"ports,omitempty"`
+	// Work : ce qui est monté sur /work ; vide : volume nommé VolumeName(Name).
+	Work    *WorkMount `json:"work,omitempty"`
+	Created time.Time  `json:"created"`
+}
+
+// WorkMount décrit le volume de travail monté sur /work (seul chemin accessible
+// aux outils MCP). Type "volume" : volume Docker nommé ; "bind" : dossier de
+// l'hôte, toujours sous WORK_ROOT.
+type WorkMount struct {
+	Type   string `json:"type"`             // volume ou bind
+	Source string `json:"source"`           // nom du volume, ou chemin absolu sur l'hôte
+	Reused bool   `json:"reused,omitempty"` // volume existant repris à la création
+}
+
+// WorkPath est le point de montage du volume de travail dans les instances.
+const WorkPath = "/work"
+
+// workVolumeRe : volumes de travail laBoxPilot (seuls volumes qu'on peut reprendre).
+var workVolumeRe = regexp.MustCompile(`^laboxpilot-[a-z0-9-]+-work$`)
+
+// subdirRe : sous-dossier relatif de WORK_ROOT (segments simples, sans « .. »).
+var subdirRe = regexp.MustCompile(`^[A-Za-z0-9_][A-Za-z0-9._-]*(/[A-Za-z0-9_][A-Za-z0-9._-]*)*$`)
+
+// WorkMount renvoie le montage de /work (défaut : volume nommé de l'instance).
+func (i Instance) WorkMount() WorkMount {
+	if i.Work != nil && i.Work.Source != "" {
+		return *i.Work
+	}
+	return WorkMount{Type: "volume", Source: VolumeName(i.Name)}
 }
 
 // Port est un port du conteneur publié sur l'hôte (docker run -p IP:hôte:conteneur/proto).
@@ -231,6 +260,7 @@ type Engine interface {
 	StopContainer(ctx context.Context, name string) error
 	RemoveContainer(ctx context.Context, name string, force bool) error
 	Inspect(ctx context.Context, name string) (docker.Info, error)
+	ListVolumes(ctx context.Context, prefix string) ([]string, error)
 }
 
 // Options de création ; les valeurs nulles prennent les défauts.
@@ -242,6 +272,11 @@ type Options struct {
 	Pids        int64
 	Tools       []string
 	Root        bool // accès root (apt install...) ; à réserver aux administrateurs côté interface
+	// Work : volume de travail. Nil ou Source vide : nouveau volume nommé.
+	// Volume : nom d'un volume laboxpilot-*-work existant non utilisé. Bind :
+	// sous-dossier relatif de WORK_ROOT (doit exister, propriétaire uid 1000).
+	// Reprise de volume et bind : à réserver aux administrateurs côté interface.
+	Work *WorkMount
 }
 
 // Manager gère la liste des instances.
@@ -252,6 +287,65 @@ type Manager struct {
 	eng    Engine
 	images map[string]string // distribution -> image
 	now    func() time.Time
+	// workRoot : racine des dossiers de l'hôte montables sur /work (WORK_ROOT) ; vide : bind interdit.
+	workRoot string
+}
+
+// SetWorkRoot autorise les montages de sous-dossiers de dir (chemin absolu sur
+// l'hôte Docker) comme volume de travail. Vide : aucun bind possible.
+func (m *Manager) SetWorkRoot(dir string) error {
+	if dir != "" && (!path.IsAbs(dir) || path.Clean(dir) == "/") {
+		return fmt.Errorf("WORK_ROOT %q : chemin absolu attendu, autre que /", dir)
+	}
+	if dir != "" {
+		dir = path.Clean(dir)
+	}
+	m.workRoot = dir
+	return nil
+}
+
+// WorkRoot renvoie la racine des montages de l'hôte (vide : désactivé).
+func (m *Manager) WorkRoot() string { return m.workRoot }
+
+// resolveWork valide le volume de travail demandé (verrou tenu, liste chargée).
+func (m *Manager) resolveWork(name string, w *WorkMount) (*WorkMount, error) {
+	if w != nil && w.Type == "bind" && strings.TrimSpace(w.Source) == "" {
+		return nil, invalid("dossier de l'hôte manquant")
+	}
+	if w == nil || strings.TrimSpace(w.Source) == "" {
+		w = &WorkMount{Type: "volume", Source: VolumeName(name)} // volume nommé par défaut
+	}
+	src := strings.TrimSpace(w.Source)
+	var out WorkMount
+	switch w.Type {
+	case "", "volume":
+		if !workVolumeRe.MatchString(src) {
+			return nil, invalid("volume %q : seuls les volumes de travail laboxpilot-<nom>-work peuvent être repris", src)
+		}
+		out = WorkMount{Type: "volume", Source: src, Reused: src != VolumeName(name)}
+	case "bind":
+		if m.workRoot == "" {
+			return nil, invalid("montage d'un dossier de l'hôte désactivé (WORK_ROOT non défini)")
+		}
+		src = strings.Trim(src, "/")
+		if !subdirRe.MatchString(src) || strings.Contains("/"+src+"/", "/../") || strings.Contains("/"+src+"/", "/./") {
+			return nil, invalid("sous-dossier %q (lettres, chiffres, . _ -, séparés par /, sans ..)", w.Source)
+		}
+		out = WorkMount{Type: "bind", Source: path.Join(m.workRoot, src)}
+	default:
+		return nil, invalid("type de volume %q (volume ou bind)", w.Type)
+	}
+	for _, o := range m.list {
+		ow := o.WorkMount()
+		if ow.Type == out.Type && (ow.Source == out.Source ||
+			out.Type == "bind" && (strings.HasPrefix(ow.Source+"/", out.Source+"/") || strings.HasPrefix(out.Source+"/", ow.Source+"/"))) {
+			return nil, invalid("%s déjà monté sur /work par l'instance %q", out.Source, o.Name)
+		}
+	}
+	if out.Type == "volume" && !out.Reused {
+		return nil, nil // défaut : rien à enregistrer
+	}
+	return &out, nil
 }
 
 // Open charge (ou crée) la liste des instances de dir. images associe chaque
@@ -340,6 +434,35 @@ func (m *Manager) List() []Instance {
 	return out
 }
 
+// FreeVolumes renvoie les volumes de travail laboxpilot-*-work qui existent sur
+// l'hôte Docker sans être montés par une instance (instances supprimées sans
+// purge) : ils peuvent être repris à la création.
+func (m *Manager) FreeVolumes(ctx context.Context) ([]string, error) {
+	names, err := m.eng.ListVolumes(ctx, "laboxpilot-")
+	if err != nil {
+		return nil, err
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if err := m.reload(); err != nil {
+		return nil, err
+	}
+	used := map[string]bool{}
+	for _, i := range m.list {
+		if w := i.WorkMount(); w.Type == "volume" {
+			used[w.Source] = true
+		}
+	}
+	out := []string{}
+	for _, n := range names {
+		if workVolumeRe.MatchString(n) && !used[n] {
+			out = append(out, n)
+		}
+	}
+	sort.Strings(out)
+	return out, nil
+}
+
 // isNoSuchImage reconnaît l'erreur de Docker quand l'image du conteneur est absente.
 func isNoSuchImage(err error) bool {
 	var de *docker.Error
@@ -390,10 +513,14 @@ func (m *Manager) Create(ctx context.Context, name, distro string, o Options) (I
 	if m.find(name) != nil {
 		return Instance{}, ErrExists
 	}
+	work, err := m.resolveWork(name, o.Work)
+	if err != nil {
+		return Instance{}, err
+	}
 	inst := &Instance{
 		Name: name, Description: o.Description, Owner: o.Owner, Distro: distro, Image: image,
 		MemoryMB: o.MemoryMB, CPUs: o.CPUs, Pids: o.Pids, Tools: slices.Clone(o.Tools),
-		Root: o.Root, RootCaps: o.Root,
+		Root: o.Root, RootCaps: o.Root, Work: work,
 	}
 	labels := map[string]string{"laboxpilot.managed": "true", "laboxpilot.instance": name}
 	if err := m.eng.CreateNetwork(ctx, NetworkName(name), labels); err != nil {
@@ -405,7 +532,9 @@ func (m *Manager) Create(ctx context.Context, name, distro string, o Options) (I
 			_ = m.eng.RemoveContainer(bg, ContainerName(name), true)
 		}
 		_ = m.eng.RemoveNetwork(bg, NetworkName(name))
-		_ = m.eng.RemoveVolume(bg, VolumeName(name))
+		if work == nil { // volume créé pour l'instance ; jamais un volume repris ni un dossier de l'hôte
+			_ = m.eng.RemoveVolume(bg, VolumeName(name))
+		}
 	}
 	if _, err := m.eng.CreateContainer(ctx, ContainerName(name), spec(inst)); err != nil {
 		rollback(false)
@@ -434,7 +563,7 @@ func spec(i *Instance) docker.Spec {
 	s := docker.Spec{
 		Image: i.Image, Hostname: i.Name, User: User,
 		Cmd: []string{"sleep", "infinity"}, Env: []string{"LANG=C.UTF-8"},
-		Binds:   []string{VolumeName(i.Name) + ":/work"},
+		Binds:   []string{i.WorkMount().Source + ":" + WorkPath},
 		Labels:  map[string]string{"laboxpilot.managed": "true", "laboxpilot.instance": i.Name},
 		Network: NetworkName(i.Name), MemoryBytes: int64(i.MemoryMB) << 20, NanoCPUs: int64(i.CPUs * 1e9), PidsLimit: i.Pids,
 	}
@@ -615,7 +744,7 @@ func (m *Manager) Status(ctx context.Context, name string) (string, error) {
 }
 
 // Remove supprime l'instance, son conteneur et son réseau ; avec purge, aussi
-// son volume /work (irréversible).
+// son volume /work (irréversible ; un dossier de l'hôte monté n'est pas touché).
 func (m *Manager) Remove(ctx context.Context, name string, purge bool) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -628,8 +757,9 @@ func (m *Manager) Remove(ctx context.Context, name string, purge bool) error {
 	if err := m.eng.RemoveNetwork(ctx, NetworkName(name)); err != nil {
 		return err
 	}
-	if purge {
-		if err := m.eng.RemoveVolume(ctx, VolumeName(name)); err != nil {
+	// Purge : le volume nommé seulement ; un dossier de l'hôte n'est jamais effacé.
+	if w := m.find(name).WorkMount(); purge && w.Type == "volume" {
+		if err := m.eng.RemoveVolume(ctx, w.Source); err != nil {
 			return err
 		}
 	}

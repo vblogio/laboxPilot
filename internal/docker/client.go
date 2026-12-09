@@ -163,6 +163,26 @@ func (c *Client) RemoveVolume(ctx context.Context, name string) error {
 	return err
 }
 
+// ListVolumes renvoie les noms des volumes dont le nom commence par prefix.
+func (c *Client) ListVolumes(ctx context.Context, prefix string) ([]string, error) {
+	f, _ := json.Marshal(map[string][]string{"name": {prefix}})
+	var out struct {
+		Volumes []struct {
+			Name string `json:"Name"`
+		} `json:"Volumes"`
+	}
+	if err := c.call(ctx, http.MethodGet, "/volumes", url.Values{"filters": {string(f)}}, nil, &out); err != nil {
+		return nil, err
+	}
+	names := make([]string, 0, len(out.Volumes))
+	for _, v := range out.Volumes {
+		if strings.HasPrefix(v.Name, prefix) { // le filtre de Docker cherche une sous-chaîne
+			names = append(names, v.Name)
+		}
+	}
+	return names, nil
+}
+
 // Spec décrit un conteneur d'instance.
 type Spec struct {
 	Image       string

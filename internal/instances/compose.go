@@ -49,7 +49,7 @@ func (i Instance) Compose() string {
 	w("    container_name: %s", yq(ContainerName(i.Name)))
 	w("    hostname: %s", yq(s.Hostname))
 	w("    user: %s  # uid %d", yq(s.User), UID)
-	w("    working_dir: %s", yq(docker.WorkingDir))
+	w("    working_dir: %s", yq(WorkPath))
 	w("    command: %s", yflow(s.Cmd))
 	w("    init: true")
 	w("    restart: %s", yq(docker.RestartPolicy))
@@ -70,8 +70,13 @@ func (i Instance) Compose() string {
 	for _, o := range docker.SecurityOpt {
 		w("      - %s", yq(o))
 	}
+	wm := i.WorkMount()
 	w("    volumes:")
-	w("      - work:%s", docker.WorkingDir)
+	if wm.Type == "bind" {
+		w("      - %s  # dossier de l'hôte", yq(wm.Source+":"+WorkPath))
+	} else {
+		w("      - work:%s", WorkPath)
+	}
 	w("    networks:")
 	w("      - net")
 	if len(i.Ports) > 0 {
@@ -92,9 +97,14 @@ func (i Instance) Compose() string {
 	w("    logging:")
 	w("      driver: %s", yq(docker.LogDriver))
 	w("      options: {max-size: %s, max-file: %s}", yq(docker.LogMaxSize), yq(docker.LogMaxFile))
-	w("volumes:")
-	w("  work:")
-	w("    name: %s", yq(VolumeName(i.Name)))
+	if wm.Type != "bind" {
+		w("volumes:")
+		w("  work:")
+		w("    name: %s", yq(wm.Source))
+		if wm.Reused {
+			w("    external: true  # volume repris")
+		}
+	}
 	w("networks:")
 	w("  net:")
 	w("    name: %s", yq(NetworkName(i.Name)))

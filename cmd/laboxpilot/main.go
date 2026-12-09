@@ -45,6 +45,7 @@ type config struct {
 	Images      map[string]string
 	MaxBodyMB   int
 	MaxOutputKB int
+	WorkRoot    string // racine des dossiers de l'hôte montables sur /work ; vide : désactivé
 }
 
 func env(key, def string) string {
@@ -73,7 +74,21 @@ func loadConfig() config {
 		},
 		MaxBodyMB:   envInt("MAX_BODY_MB", 8),
 		MaxOutputKB: envInt("MAX_OUTPUT_KB", 256),
+		WorkRoot:    os.Getenv("WORK_ROOT"),
 	}
+}
+
+// workOption traduit --work-volume / --work-bind (exclusifs).
+func workOption(vol, bind string) *instances.WorkMount {
+	switch {
+	case vol != "" && bind != "":
+		fatal(errors.New("--work-volume et --work-bind sont exclusifs"))
+	case vol != "":
+		return &instances.WorkMount{Type: "volume", Source: vol}
+	case bind != "":
+		return &instances.WorkMount{Type: "bind", Source: bind}
+	}
+	return nil
 }
 
 func fatal(err error) {
@@ -87,6 +102,7 @@ const usage = `usage : laboxpilot <commande>
   healthcheck                                   sonde de santé
   instance create <nom> [--distro debian|ubuntu] [--memory Mo] [--cpus N] [--pids N]
                         [--tools exec,read_file,...] [--description texte] [--root]
+                        [--work-volume laboxpilot-<x>-work | --work-bind sous/dossier]
   instance list | start <nom> | stop <nom> | rm <nom> [--purge]
   instance root <nom> [--off]                   autorise (ou retire) les commandes en root
   instance ports <nom> [IP:]HÔTE:CONT[/udp]...  publie ces ports sur l'hôte (remplace la liste, recrée
@@ -135,6 +151,9 @@ func serve() {
 	}
 	mgr, err := instances.Open(cfg.DataDir, eng, cfg.Images)
 	if err != nil {
+		fatal(err)
+	}
+	if err := mgr.SetWorkRoot(cfg.WorkRoot); err != nil {
 		fatal(err)
 	}
 	tk, err := tokens.Open(cfg.DataDir)
@@ -259,6 +278,9 @@ func manager() (*instances.Manager, config) {
 	if err != nil {
 		fatal(err)
 	}
+	if err := m.SetWorkRoot(cfg.WorkRoot); err != nil {
+		fatal(err)
+	}
 	return m, cfg
 }
 
@@ -278,6 +300,8 @@ func instanceCmd(args []string) {
 	purge := fs.Bool("purge", false, "supprimer aussi le volume /work (irréversible)")
 	root := fs.Bool("root", false, "create : autoriser les commandes en root (apt install...)")
 	off := fs.Bool("off", false, "root : retirer l'accès root")
+	workVol := fs.String("work-volume", "", "create : reprendre ce volume laboxpilot-<nom>-work existant pour /work")
+	workBind := fs.String("work-bind", "", "create : monter ce sous-dossier de WORK_ROOT sur /work")
 	pos := parse(fs, args)
 	m, _ := manager()
 	ctx := context.Background()
@@ -291,11 +315,13 @@ func instanceCmd(args []string) {
 	case "create":
 		inst, err := m.Create(ctx, need(), *distro, instances.Options{
 			Description: *desc, MemoryMB: *memory, CPUs: *cpus, Pids: *pids, Tools: split(*tools), Root: *root,
+			Work: workOption(*workVol, *workBind),
 		})
 		if err != nil {
 			fatal(err)
 		}
-		fmt.Printf("instance %q créée et démarrée (%s, %d Mo, %g CPU)\n", inst.Name, inst.Image, inst.MemoryMB, inst.CPUs)
+		wm := inst.WorkMount()
+		fmt.Printf("instance %q créée et démarrée (%s, %d Mo, %g CPU, /work : %s %s)\n", inst.Name, inst.Image, inst.MemoryMB, inst.CPUs, wm.Type, wm.Source)
 	case "root":
 		inst, recreated, err := m.SetRoot(ctx, need(), !*off)
 		if err != nil {

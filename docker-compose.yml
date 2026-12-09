@@ -16,6 +16,8 @@ services:
       # Images des instances (construites par les services image-* ci-dessous).
       IMAGE_DEBIAN: ${IMAGE_DEBIAN:-laboxpilot/debian:13}
       IMAGE_UBUNTU: ${IMAGE_UBUNTU:-laboxpilot/ubuntu:24.04}
+      # Racine (chemin de l'hôte Docker) des dossiers montables sur /work à la création ; vide : désactivé.
+      WORK_ROOT: ${WORK_ROOT:-}
       # Interface web : authentification (local, oidc, both, none), inscriptions, administrateur initial.
       AUTH_MODE: ${AUTH_MODE:-local}
       REGISTRATION: ${REGISTRATION:-closed}
