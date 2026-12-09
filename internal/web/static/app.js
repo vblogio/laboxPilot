@@ -335,7 +335,8 @@ function viewLogin() {
 
 async function viewInstances(main) {
   const list = h("div", { class: "grid" });
-  main.append(h("div", { class: "head" }, h("h1", {}, "Instances"), h("div", { class: "spacer" }),
+  const conn = h("span", { class: "conn", title: "Pastille d'activité de chaque instance : suivi en direct du journal" });
+  main.append(h("div", { class: "head" }, h("h1", {}, "Instances"), h("div", { class: "spacer" }), conn,
     h("button", { class: "primary", onclick: () => createInstanceDialog(reload) }, "+ Nouvelle instance")), list);
 
   async function reload() {
@@ -347,7 +348,113 @@ async function viewInstances(main) {
     list.replaceChildren(...items.map((i) => instanceCard(i, reload)));
   }
   await reload();
+  if (!main.isConnected) return; // vue quittée pendant le chargement
   timer = setInterval(() => reload().catch(() => {}), 8000);
+  const stopBeats = followBeats(conn);
+  cleanup = () => stopBeats();
+}
+
+// --- Heartbeat d'activité --------------------------------------------------------------------
+// Chaque carte d'instance porte une pastille qui bat à chaque appel consigné au journal
+// (outils MCP, actions de l'interface) : couleur selon le résultat, info-bulle avec le
+// dernier appel. Source : le flux SSE du journal (/api/audit/stream), déjà filtré selon
+// les droits. L'instantané initial renseigne le dernier appel sans faire battre la pastille.
+
+const BEAT_HOT_MS = 5000; // durée de la couleur après un appel, avant le retour au repos
+const beats = { last: new Map(), els: new Map() }; // instance → dernier événement / pastille affichée
+
+function beatKind(e) {
+  if (!e.ok) return "err";
+  if (e.exitCode != null && e.exitCode !== 0) return "warn";
+  if (e.args && e.args.as_root) return "root";
+  return "ok";
+}
+
+const BEAT_LABEL = { ok: "succès", warn: "sortie non nulle", err: "erreur", root: "succès en root" };
+
+function beatAgo(ms) {
+  const s = Math.max(0, Math.round(ms / 1000));
+  if (s < 60) return `${s} s`;
+  if (s < 3600) return `${Math.floor(s / 60)} min`;
+  if (s < 86400) return `${Math.floor(s / 3600)} h`;
+  return `${Math.floor(s / 86400)} j`;
+}
+
+// Met à jour la pastille (et son libellé) d'après le dernier événement connu ; pulse : rejoue le battement.
+function paintBeat(el, pulse) {
+  const e = beats.last.get(el.dataset.instance);
+  const dot = el.firstChild, ago = el.lastChild;
+  if (!e) {
+    el.dataset.state = "idle";
+    el.title = "Aucun appel récent";
+    el.setAttribute("aria-label", "Activité : aucun appel récent");
+    ago.textContent = "";
+    return;
+  }
+  const kind = beatKind(e);
+  const age = Date.now() - new Date(e.time).getTime();
+  el.dataset.state = age < BEAT_HOT_MS ? kind : "idle";
+  el.dataset.kind = kind;
+  ago.textContent = beatAgo(age);
+  const who = e.user ? "compte " + e.user : e.tokenName ? "jeton " + e.tokenName : "?";
+  const msg = eventMessage(e);
+  el.title = `Dernier appel : ${TOOL_LABEL[e.tool] || e.tool} (${BEAT_LABEL[kind]})\n` +
+    (msg ? msg.slice(0, 160) + "\n" : "") + `${fmtDate(e.time)} · ${who}` + (e.durationMs ? ` · ${fmtDuration(e.durationMs)}` : "");
+  el.setAttribute("aria-label", `Activité : dernier appel ${TOOL_LABEL[e.tool] || e.tool}, ${BEAT_LABEL[kind]}, il y a ${beatAgo(age)}`);
+  if (pulse) { // relance l'animation même si elle est en cours (rafale d'appels)
+    dot.classList.remove("pulse");
+    void dot.offsetWidth;
+    dot.classList.add("pulse");
+  }
+}
+
+function beatEl(name) {
+  const el = h("span", { class: "beat", role: "img", "data-instance": name },
+    h("span", { class: "beat-dot" }), h("span", { class: "beat-ago" }));
+  beats.els.set(name, el);
+  const e = beats.last.get(name); // carte recréée (rafraîchissement) pendant un battement : on le poursuit
+  paintBeat(el, !!e && Date.now() - new Date(e.time).getTime() < 900);
+  return el;
+}
+
+// Abonnement au flux du journal tant que la vue Instances est affichée ; renvoie la fonction d'arrêt.
+function followBeats(conn) {
+  let es = null, retry = null, closed = false;
+  const setConn = (cls, text) => { conn.className = "conn " + cls; conn.textContent = text; };
+  const visibleEls = () => [...beats.els].filter(([, el]) => el.isConnected);
+  // Libellés « il y a » et retour au repos, une fois par seconde (rien n'est recréé).
+  const tick = setInterval(() => {
+    for (const [name, el] of visibleEls()) if (beats.last.has(name)) paintBeat(el, false);
+  }, 1000);
+  function connect() {
+    clearTimeout(retry);
+    if (closed) return;
+    es = new EventSource("/api/audit/stream?n=300");
+    setConn("", "activité : connexion…");
+    es.addEventListener("snapshot", (ev) => {
+      setConn("ok", "activité en direct");
+      beats.last.clear();
+      for (const e of JSON.parse(ev.data) || []) { // du plus récent au plus ancien
+        if (e.instance && !beats.last.has(e.instance)) beats.last.set(e.instance, e);
+      }
+      for (const [, el] of visibleEls()) paintBeat(el, false);
+    });
+    es.onmessage = (ev) => {
+      const e = JSON.parse(ev.data);
+      if (!e.instance) return;
+      beats.last.set(e.instance, e);
+      const el = beats.els.get(e.instance);
+      if (el && el.isConnected) paintBeat(el, true);
+    };
+    es.onerror = () => {
+      if (es.readyState !== EventSource.CLOSED) { setConn("ko", "activité : reconnexion…"); return; }
+      setConn("ko", "activité : déconnecté");
+      es.close();
+      retry = setTimeout(() => api("GET", "/api/audit?n=1").then(connect, () => { retry = setTimeout(connect, 10000); }), 3000);
+    };
+  }
+  connect();
+  return () => { closed = true; clearTimeout(retry); clearInterval(tick); if (es) es.close(); beats.els.clear(); };
 }
 
 function instanceCard(i, reload) {
@@ -358,7 +465,8 @@ function instanceCard(i, reload) {
   const running = i.status === "running";
   return h("div", { class: "card inst" },
     h("h3", {}, h("span", { class: "dot " + i.status }), i.name,
-      h("span", { class: "badge " + (running ? "ok" : "warn") }, running ? "démarrée" : i.status === "exited" ? "arrêtée" : i.status)),
+      h("span", { class: "badge " + (running ? "ok" : "warn") }, running ? "démarrée" : i.status === "exited" ? "arrêtée" : i.status),
+      beatEl(i.name)),
     i.description ? h("p", { class: "muted" }, i.description) : null,
     h("div", { class: "meta" }, h("span", {}, i.distro), h("span", {}, `${i.memoryMB} Mo`), h("span", {}, `${i.cpus} CPU`),
       h("span", {}, `${i.pids} proc.`), i.owner ? null : h("span", {}, "créée en CLI")),
