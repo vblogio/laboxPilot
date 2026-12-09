@@ -513,8 +513,8 @@ func WithUser(ctx context.Context, u *User) context.Context {
 func (a *OIDC) session(r *http.Request) (session, bool) { return a.sess.Get(r) }
 
 // Middleware exige une session sauf pour /auth/* et les chemins publics.
-// Navigation sans session : page qui renvoie vers /auth/login en conservant
-// l'URL complète (fragment #/dossier/schéma compris). API : 401 + LoginHeader.
+// Navigation sans session : redirection vers /auth/login en conservant
+// le chemin et la requête. API : 401 + LoginHeader.
 // La session est prolongée à chaque requête passée la moitié de sa durée.
 func (a *OIDC) Middleware(next http.Handler, public func(string) bool) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -532,7 +532,7 @@ func (a *OIDC) Middleware(next http.Handler, public func(string) bool) http.Hand
 				_, _ = w.Write([]byte(`{"error":"session expirée : reconnexion nécessaire"}`))
 				return
 			}
-			loginRedirect(w)
+			loginRedirect(w, r)
 			return
 		}
 		if time.Until(time.Unix(s.Exp, 0)) < a.cfg.SessionTTL/2 {
@@ -543,16 +543,13 @@ func (a *OIDC) Middleware(next http.Handler, public func(string) bool) http.Hand
 	})
 }
 
-// loginRedirect renvoie vers /auth/login par script pour conserver le
-// fragment de l'URL, que le navigateur n'envoie pas au serveur.
-func loginRedirect(w http.ResponseWriter) {
-	h := w.Header()
-	h.Set("Content-Type", "text/html; charset=utf-8")
-	h.Set("Cache-Control", "no-store")
-	w.WriteHeader(http.StatusUnauthorized)
-	_, _ = io.WriteString(w, `<!doctype html><meta charset="utf-8"><title>Connexion</title>
-<script>location.replace("/auth/login?next="+encodeURIComponent(location.pathname+location.search+location.hash))</script>
-<noscript><a href="/auth/login">Se connecter</a></noscript>`)
+// loginRedirect renvoie vers /auth/login côté serveur (302), en conservant le
+// chemin et la requête dans next. Pas de script en ligne : la CSP de
+// l'interface (script-src 'self') le bloquerait et la page resterait blanche.
+// L'application route sur le chemin (pas de fragment), rien n'est perdu.
+func loginRedirect(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "no-store")
+	http.Redirect(w, r, "/auth/login?next="+url.QueryEscape(r.URL.RequestURI()), http.StatusFound)
 }
 
 // page affiche un message simple (erreur de connexion, déconnexion).

@@ -245,7 +245,7 @@ func (a *Auth) Middleware(next http.Handler, public func(string) bool) http.Hand
 			return
 		}
 		if a.OnlyOIDC() {
-			loginRedirect(w)
+			loginRedirect(w, r)
 			return
 		}
 		next.ServeHTTP(w, r)

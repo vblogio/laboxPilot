@@ -217,10 +217,13 @@ func TestLoginFlow(t *testing.T) {
 			if res.StatusCode != 401 || res.Header.Get(LoginHeader) != "/auth/login" {
 				t.Fatalf("API sans session : %d %q", res.StatusCode, res.Header.Get(LoginHeader))
 			}
-			// ... page de redirection (fragment conservé) pour la navigation.
-			res, body := get(t, c, srv.URL+"/")
-			if res.StatusCode != 401 || !strings.Contains(body, "location.hash") {
-				t.Fatalf("navigation sans session : %d", res.StatusCode)
+			// ... redirection serveur (sans script en ligne, bloqué par la CSP) pour la navigation.
+			nf := &http.Client{Jar: c.Jar, Transport: c.Transport,
+				CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+			res, body := get(t, nf, srv.URL+"/dossier?x=1")
+			if loc := res.Header.Get("Location"); res.StatusCode != 302 || loc != "/auth/login?next="+url.QueryEscape("/dossier?x=1") ||
+				strings.Contains(body, "<script") {
+				t.Fatalf("navigation sans session : %d %q", res.StatusCode, loc)
 			}
 			// Chemin public accessible.
 			if res, _ := get(t, c, srv.URL+"/s/x.y"); res.StatusCode != 200 {
