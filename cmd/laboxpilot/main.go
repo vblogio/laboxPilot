@@ -194,6 +194,7 @@ func serve() {
 			mux.ServeHTTP(w, r)
 		}),
 	}
+	hs.RegisterOnShutdown(al.StopFollowers) // termine les suivis en direct du journal
 	go func() {
 		<-ctx.Done()
 		sctx, c := context.WithTimeout(context.Background(), 10*time.Second)

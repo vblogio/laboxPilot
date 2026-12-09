@@ -84,6 +84,7 @@ Les outils de fichiers sont confinés à `/work` ; `exec` ne l'est pas : c'est u
 - **Jetons** : 256 bits, conservés hachés (SHA-256) dans `data/.tokens.json` (0600), limités à des instances, expiration possible, révocables.
 - **Instances** : utilisateur non-root, toutes les capacités retirées, `no-new-privileges`, jamais `--privileged`, `init`, limites de mémoire, de CPU et de processus, journaux Docker bornés.
 - **Journal d'audit** (`data/audit/audit.jsonl`, 0600) : un appel d'outil par ligne, chaînée à la précédente par SHA-256. Le contenu des fichiers écrits n'y figure jamais, les commandes y sont tronquées à 500 caractères. `laboxpilot audit verify` détecte une modification, une suppression ou une insertion. Le serveur refuse de démarrer sur un journal altéré.
+- **Journal d'activité** (interface, menu Journal) : affichage repris de LogStream (une ligne par événement, badges UI/MCP et résultat, mots-clés colorés : erreurs, root, jetons, commandes sensibles, outils MCP, chemins `/work`), densité normale ou compacte, filtre texte et « erreurs seulement ». Suivi en direct comme `tail -f` par Server-Sent Events (`GET /api/audit/stream`) : un instantané puis chaque nouvel événement, sans rafraîchir ; la connexion est renouvelée toutes les 10 minutes (session revérifiée). Un reverse proxy ne doit pas mettre la réponse en tampon (Traefik ne le fait pas ; nginx : en-tête `X-Accel-Buffering: no` déjà envoyé).
 - **Conteneur du serveur** : distroless, non-root, système de fichiers en lecture seule, `cap_drop: [ALL]`.
 
 ### Accès root (option)
