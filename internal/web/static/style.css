@@ -357,3 +357,13 @@ pre.compose { margin: 4px 0 6px; font-size: 10.5px; line-height: 1.35; color: va
 .g-row.idle .g-bar { background: repeating-linear-gradient(135deg, var(--panel-2) 0 4px, transparent 4px 8px); }
 .g-row.idle .g-val { color: var(--muted); }
 @media (prefers-reduced-motion: reduce) { .g-fill { transition: none; } }
+
+/* Volume de travail (/work) */
+.work-line { display: flex; align-items: center; gap: 6px; margin: -4px 0 12px; font-size: 12px; min-width: 0; }
+.work-line .wk-path { font-family: var(--mono); font-weight: 600; color: var(--fg); }
+.work-line .wk-arrow { color: var(--muted); }
+.work-line .wk-src { font-family: var(--mono); font-size: 11.5px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+.work-line .wk-type { white-space: nowrap; flex: none; }
+.work-line.bind .wk-type { background: var(--warn-soft); color: var(--warn); }
+.wk-bind { display: flex; align-items: center; gap: 4px; }
+.wk-bind code { white-space: nowrap; color: var(--muted); }

@@ -466,6 +466,22 @@ function followBeats(conn) {
   return () => { closed = true; clearTimeout(retry); clearInterval(tick); if (es) es.close(); beats.els.clear(); };
 }
 
+// --- Volume de travail (/work) ------------------------------------------------------------
+
+function workMount(i) { return i.work && i.work.source ? i.work : { type: "volume", source: `laboxpilot-${i.name}-work` }; }
+
+// Ligne « /work ← volume » de la carte : le seul dossier accessible aux outils MCP.
+function workLine(i) {
+  const w = workMount(i), bind = w.type === "bind";
+  return h("div", {
+    class: "work-line" + (bind ? " bind" : ""),
+    title: (bind ? `Dossier de l'hôte ${w.source}` : `Volume Docker ${w.source}${w.reused ? " (repris à la création)" : ""}`)
+      + " monté sur /work : seul dossier accessible aux outils MCP, conservé quand le conteneur est recréé.",
+  }, h("span", { class: "wk-path" }, "/work"), h("span", { class: "wk-arrow" }, "←"),
+    h("span", { class: "badge wk-type" }, bind ? "dossier hôte" : w.reused ? "volume repris" : "volume"),
+    h("span", { class: "wk-src" }, w.source));
+}
+
 // --- Jauges RAM / vCPU ---------------------------------------------------------------------
 /* Sur chaque carte : la barre représente l'allocation (limite du conteneur), le remplissage
    l'usage réel mesuré par Docker (instance démarrée), le trait « min » le minimum autorisé.
@@ -613,6 +629,7 @@ function instanceCard(i, reload, panel) {
     i.description ? h("p", { class: "muted" }, i.description) : null,
     h("div", { class: "meta" }, h("span", {}, i.distro), h("span", {}, `${i.pids} proc.`), i.owner ? null : h("span", {}, "créée en CLI")),
     gaugesEl(i),
+    workLine(i),
     h("div", { class: "meta" }, i.tools.map((t) => h("span", { class: "badge acc" }, t)),
       i.root ? h("span", { class: "badge bad", title: "Commandes en root autorisées (console root, exec avec as_root)" }, "accès root") : null),
     i.ports && i.ports.length ? h("div", { class: "meta ports" }, i.ports.map((p) => h("span", {
@@ -716,11 +733,40 @@ function createInstanceDialog(done) {
   const tools = me.tools.map((t) => h("input", { type: "checkbox", value: t, checked: me.defaultTools.includes(t) }));
   const root = me.admin ? h("input", { type: "checkbox" }) : null;
   const err = h("div", { class: "err" });
+  // Volume de travail : nouveau volume (tous) ; reprise d'un volume libre ou dossier de l'hôte (admins).
+  const wkName = h("code", {}, "laboxpilot-dev-work");
+  const syncName = () => { wkName.textContent = `laboxpilot-${name.value.trim() || "<nom>"}-work`; };
+  name.addEventListener("input", syncName);
+  const wkKind = h("select", { "aria-label": "Volume de travail" }, h("option", { value: "new" }, "Nouveau volume"));
+  const wkVol = h("select", { "aria-label": "Volume existant" });
+  const wkSub = h("input", { placeholder: "projets/dev", "aria-label": "Sous-dossier de WORK_ROOT" });
+  const wkRoot = h("code", {});
+  const wkNew = h("div", { class: "hint" }, "Volume Docker ", wkName, " créé pour l'instance.");
+  const wkReuse = h("div", { hidden: true }, wkVol, h("div", { class: "hint" }, "Volume d'une instance supprimée sans purge : ses fichiers sont repris tels quels."));
+  const wkBind = h("div", { hidden: true }, h("div", { class: "wk-bind" }, wkRoot, h("span", {}, "/"), wkSub),
+    h("div", { class: "hint" }, "Dossier de l'hôte : il doit exister et appartenir à l'uid 1000 (agent). Il n'est jamais effacé, même avec la purge."));
+  const paintWk = () => { wkNew.hidden = wkKind.value !== "new"; wkReuse.hidden = wkKind.value !== "volume"; wkBind.hidden = wkKind.value !== "bind"; };
+  wkKind.addEventListener("change", paintWk);
+  if (me.admin) {
+    api("GET", "/api/volumes").then((v) => {
+      if (v.free && v.free.length) {
+        wkKind.append(h("option", { value: "volume" }, `Reprendre un volume existant (${v.free.length})`));
+        wkVol.replaceChildren(...v.free.map((n) => h("option", { value: n }, n)));
+      }
+      if (v.workRoot) {
+        wkKind.append(h("option", { value: "bind" }, "Dossier de l'hôte (WORK_ROOT)"));
+        wkRoot.textContent = v.workRoot;
+      }
+    }).catch(() => {});
+  }
+  const workReq = () => wkKind.value === "volume" ? { type: "volume", source: wkVol.value }
+    : wkKind.value === "bind" ? { type: "bind", source: wkSub.value.trim() } : undefined;
   const body = h("div", {},
     h("label", {}, "Nom"), name, h("div", { class: "hint" }, "Minuscules, chiffres et tirets."),
     h("label", {}, "Distribution"), distro,
     h("label", {}, "Description"), desc,
     h("div", { class: "row2" }, h("div", {}, h("label", {}, "Mémoire (Mo)"), mem), h("div", {}, h("label", {}, "CPU"), cpus), h("div", {}, h("label", {}, "Processus max"), pids)),
+    h("label", {}, "Volume de travail (/work)"), me.admin ? wkKind : null, wkNew, wkReuse, wkBind,
     h("label", {}, "Outils MCP activés"),
     h("div", { class: "checks" }, me.tools.map((t, k) => h("label", { class: "inline" }, tools[k], h("code", {}, t)))),
     h("div", { class: "hint" }, "Conteneur durci : sans privilèges, sans capacités, utilisateur non-root, fichiers dans /work."),
@@ -738,6 +784,7 @@ function createInstanceDialog(done) {
           memoryMB: +mem.value, cpus: +cpus.value, pids: +pids.value,
           tools: tools.filter((c) => c.checked).map((c) => c.value),
           root: !!(root && root.checked),
+          work: workReq(),
         });
         d.close(); toast("Instance créée"); done();
       } catch (e) { err.textContent = e.message; go_.disabled = false; go_.textContent = "Créer"; }

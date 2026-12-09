@@ -15,6 +15,7 @@ type fakeEngine struct {
 	specs     map[string]docker.Spec
 	failStart bool
 	createErr error
+	volumes   []string
 }
 
 func (f *fakeEngine) rec(s string) { f.calls = append(f.calls, s) }
@@ -46,6 +47,9 @@ func (f *fakeEngine) StopContainer(_ context.Context, n string) error { f.rec("s
 func (f *fakeEngine) RemoveContainer(_ context.Context, n string, _ bool) error {
 	f.rec("ctr-" + n)
 	return nil
+}
+func (f *fakeEngine) ListVolumes(_ context.Context, prefix string) ([]string, error) {
+	return f.volumes, nil
 }
 func (f *fakeEngine) Inspect(_ context.Context, n string) (docker.Info, error) {
 	return docker.Info{Running: true, Status: "running"}, nil
@@ -371,5 +375,74 @@ func TestParsePort(t *testing.T) {
 		if _, err := ParsePort(in); err == nil {
 			t.Fatalf("%s : erreur attendue", in)
 		}
+	}
+}
+
+func TestWorkMount(t *testing.T) {
+	ctx := context.Background()
+	eng := &fakeEngine{volumes: []string{"laboxpilot-old-work", "laboxpilot-a-work", "laboxpilot-data", "laboxpilot-x-work"}}
+	m, _ := Open(t.TempDir(), eng, images)
+	if _, err := m.Create(ctx, "a", "debian", Options{}); err != nil {
+		t.Fatal(err)
+	}
+	if got := eng.specs["laboxpilot-a"].Binds[0]; got != "laboxpilot-a-work:/work" {
+		t.Fatalf("défaut : %s", got)
+	}
+	free, err := m.FreeVolumes(ctx)
+	if err != nil || !slices.Equal(free, []string{"laboxpilot-old-work", "laboxpilot-x-work"}) {
+		t.Fatalf("FreeVolumes = %v %v", free, err)
+	}
+	// Reprise d'un volume libre.
+	b, err := m.Create(ctx, "b", "debian", Options{Work: &WorkMount{Type: "volume", Source: "laboxpilot-old-work"}})
+	if err != nil || b.Work == nil || !b.Work.Reused || eng.specs["laboxpilot-b"].Binds[0] != "laboxpilot-old-work:/work" {
+		t.Fatalf("reprise : %+v %v", b, err)
+	}
+	if !strings.Contains(b.Compose(), "external: true") {
+		t.Fatal("compose : volume repris non externe")
+	}
+	// Refus : volume déjà monté, volume hors laboxpilot-*-work, nom par défaut d'une autre instance repris.
+	for _, w := range []*WorkMount{{Source: "laboxpilot-old-work"}, {Source: "laboxpilot-a-work"}, {Source: "laboxpilot-data"}, {Source: "mysql-data"}} {
+		if _, err := m.Create(ctx, "c", "debian", Options{Work: w}); !errors.Is(err, ErrInvalid) {
+			t.Fatalf("%+v : err = %v", w, err)
+		}
+	}
+	// Une instance « old » ne peut plus prendre son volume par défaut : il est monté par b.
+	if _, err := m.Create(ctx, "old", "debian", Options{}); !errors.Is(err, ErrInvalid) {
+		t.Fatalf("old : err = %v", err)
+	}
+	// Bind : refusé sans WORK_ROOT, puis sous la racine seulement.
+	if _, err := m.Create(ctx, "c", "debian", Options{Work: &WorkMount{Type: "bind", Source: "projets/c"}}); !errors.Is(err, ErrInvalid) {
+		t.Fatalf("bind sans racine : %v", err)
+	}
+	if err := m.SetWorkRoot("relatif"); err == nil {
+		t.Fatal("racine relative acceptée")
+	}
+	if err := m.SetWorkRoot("/srv/labox/"); err != nil {
+		t.Fatal(err)
+	}
+	for _, src := range []string{"../etc", "a/../../etc", "/", "a/./b", ".cache", "a b"} {
+		if _, err := m.Create(ctx, "c", "debian", Options{Work: &WorkMount{Type: "bind", Source: src}}); !errors.Is(err, ErrInvalid) {
+			t.Fatalf("bind %q : err = %v", src, err)
+		}
+	}
+	c, err := m.Create(ctx, "c", "debian", Options{Work: &WorkMount{Type: "bind", Source: "/projets/c/"}})
+	if err != nil || c.Work.Source != "/srv/labox/projets/c" || eng.specs["laboxpilot-c"].Binds[0] != "/srv/labox/projets/c:/work" {
+		t.Fatalf("bind : %+v %v", c, err)
+	}
+	if cc := c.Compose(); !strings.Contains(cc, "- /srv/labox/projets/c:/work  # dossier") || strings.Contains(cc, "\nvolumes:") {
+		t.Fatalf("compose bind :\n%s", cc)
+	}
+	// Dossier imbriqué dans un dossier déjà monté : refusé.
+	if _, err := m.Create(ctx, "d", "debian", Options{Work: &WorkMount{Type: "bind", Source: "projets"}}); !errors.Is(err, ErrInvalid) {
+		t.Fatalf("bind parent : %v", err)
+	}
+	// Purge : jamais le dossier de l'hôte ; le volume repris, oui.
+	eng.calls = nil
+	if err := m.Remove(ctx, "c", true); err != nil || slices.ContainsFunc(eng.calls, func(s string) bool { return strings.HasPrefix(s, "vol-") }) {
+		t.Fatalf("purge bind : %v %v", err, eng.calls)
+	}
+	eng.calls = nil
+	if err := m.Remove(ctx, "b", true); err != nil || !slices.Contains(eng.calls, "vol-laboxpilot-old-work") {
+		t.Fatalf("purge volume repris : %v %v", err, eng.calls)
 	}
 }

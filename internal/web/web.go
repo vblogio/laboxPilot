@@ -93,6 +93,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/me", s.me)
 	mux.HandleFunc("GET /api/instances", s.listInstances)
 	mux.HandleFunc("GET /api/instances/stats", s.instanceStats)
+	mux.HandleFunc("GET /api/volumes", s.listVolumes)
 	mux.HandleFunc("POST /api/instances", s.createInstance)
 	mux.HandleFunc("POST /api/instances/{name}/start", s.startInstance)
 	mux.HandleFunc("POST /api/instances/{name}/stop", s.stopInstance)
@@ -387,6 +388,26 @@ func (s *Server) listInstances(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, out)
 }
 
+type volumesResponse struct {
+	Free     []string `json:"free"`               // volumes de travail existants non montés
+	WorkRoot string   `json:"workRoot,omitempty"` // racine des dossiers de l'hôte montables (WORK_ROOT)
+}
+
+// listVolumes donne aux administrateurs les choix possibles pour /work à la création.
+func (s *Server) listVolumes(w http.ResponseWriter, r *http.Request) {
+	if _, ok := s.needAdmin(w, r); !ok {
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
+	defer cancel()
+	free, err := s.Instances.FreeVolumes(ctx)
+	if err != nil {
+		slog.Warn("liste des volumes", "err", err)
+		free = []string{}
+	}
+	writeJSON(w, http.StatusOK, volumesResponse{Free: free, WorkRoot: s.Instances.WorkRoot()})
+}
+
 type usageView struct {
 	MemMB float64 `json:"memMB"` // mémoire utilisée (hors cache inactif)
 	CPUs  float64 `json:"cpus"`  // processeurs consommés
@@ -492,6 +513,8 @@ func (s *Server) createInstance(w http.ResponseWriter, r *http.Request) {
 		Pids        int64    `json:"pids"`
 		Tools       []string `json:"tools"`
 		Root        bool     `json:"root"`
+		// Work : volume de travail ; absent : nouveau volume nommé.
+		Work *instances.WorkMount `json:"work"`
 	}
 	if !decode(w, r, &req) {
 		return
@@ -500,16 +523,26 @@ func (s *Server) createInstance(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusForbidden, "l'accès root est réservé aux administrateurs")
 		return
 	}
+	if req.Work != nil && strings.TrimSpace(req.Work.Source) != "" && req.Work.Source != instances.VolumeName(req.Name) && !c.Admin {
+		writeErr(w, http.StatusForbidden, "le choix du volume de travail est réservé aux administrateurs")
+		return
+	}
 	owner := c.ID
 	ctx, cancel := context.WithTimeout(r.Context(), 3*time.Minute)
 	defer cancel()
 	inst, err := s.Instances.Create(ctx, req.Name, req.Distro, instances.Options{
 		Description: strings.TrimSpace(req.Description), Owner: owner,
-		MemoryMB: req.MemoryMB, CPUs: req.CPUs, Pids: req.Pids, Tools: req.Tools, Root: req.Root,
+		MemoryMB: req.MemoryMB, CPUs: req.CPUs, Pids: req.Pids, Tools: req.Tools, Root: req.Root, Work: req.Work,
 	})
 	args := map[string]any{"distro": req.Distro, "memoryMB": req.MemoryMB, "cpus": req.CPUs}
 	if req.Root {
 		args["root"] = true
+	}
+	if err == nil {
+		wm := inst.WorkMount()
+		args["work"] = wm.Type + ":" + wm.Source
+	} else if req.Work != nil {
+		args["work"] = req.Work.Type + ":" + req.Work.Source
 	}
 	s.Record(c, "ui:instance.create", req.Name, args, err)
 	if err != nil {

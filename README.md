@@ -112,6 +112,15 @@ Réservé aux **administrateurs** (bouton « Ports » sur la carte, `PUT /api/in
 - **Limites** : 32 ports par instance, tcp ou udp, 1 à 65535.
 - **Audit** : `ui:instance.ports` (liste appliquée au format `IP:HÔTE:CONTENEUR/proto`, recréation).
 
+### Volume de travail (/work)
+
+`/work` est le seul dossier accessible aux outils MCP ; il survit à la recréation du conteneur (accès root, ports). La carte de chaque instance indique ce qui y est monté.
+
+- **Par défaut** : un volume Docker nommé `laboxpilot-<instance>-work`, créé pour l'instance (purgé avec `instance rm --purge`).
+- **Reprise d'un volume** (administrateurs) : à la création, un volume `laboxpilot-*-work` existant et non monté (instance supprimée sans purge) peut être repris (`GET /api/volumes`, `instance create --work-volume`). Seuls ces noms sont acceptés : aucun autre volume de l'hôte ne peut être monté.
+- **Dossier de l'hôte** (administrateurs, si `WORK_ROOT` est défini) : un sous-dossier de `WORK_ROOT` est monté en bind (`instance create --work-bind projets/x`). Le chemin est validé (segments simples, pas de `..`), un dossier déjà monté par une autre instance, ou imbriqué avec lui, est refusé. Le dossier doit exister et appartenir à l'uid 1000 (`sudo install -d -o 1000 -g 1000 $WORK_ROOT/projets/x`) ; il n'est jamais effacé, même avec `--purge`.
+- **Audit** : `ui:instance.create` porte `work` (`volume:<nom>` ou `bind:<chemin>`).
+
 ### Limites connues du M1
 
 - **Le proxy Docker filtre par route, pas par contenu.** `docker-socket-proxy` autorise ou refuse « créer un conteneur », mais ne regarde pas ce qu'on lui demande de créer. Un serveur laBoxPilot compromis pourrait donc demander un conteneur privilégié et en sortir. Le code n'en crée jamais, mais ce n'est pas une barrière technique.
