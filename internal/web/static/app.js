@@ -604,33 +604,324 @@ async function createTokenDialog(done) {
 }
 
 // --- Journal d'audit -----------------------------------------------------------------------------
+/* Affichage repris de LogStream (vLab-BZH/logstream, web/app.js) : une ligne par événement en
+   police à chasse fixe, badges de source et de résultat, colonne de codes, mots-clés colorés,
+   densité normale ou compacte, suivi en direct (tail -f) par Server-Sent Events. Tout est
+   construit en DOM (textContent), sans chaîne HTML. */
 
 const TOOL_LABEL = {
   "ui:instance.create": "création d'instance", "ui:instance.start": "démarrage", "ui:instance.stop": "arrêt",
-  "ui:instance.remove": "suppression d'instance", "ui:token.create": "création de jeton", "ui:token.revoke": "révocation de jeton",
+  "ui:instance.remove": "suppression d'instance", "ui:instance.root": "accès root",
+  "ui:token.create": "création de jeton", "ui:token.revoke": "révocation de jeton",
   "ui:user.create": "création de compte", "ui:user.update": "modification de compte", "ui:user.delete": "suppression de compte",
+  "ui:console.open": "console ouverte", "ui:console.close": "console fermée", "ui:console.watch": "console observée",
+  "ui:console.kill": "console coupée", "ui:recording.view": "session relue", "ui:recording.delete": "session supprimée",
+};
+const MCP_TOOLS = ["exec", "read_file", "write_file", "list_dir"];
+
+/* Mots-clés colorés, par priorité décroissante (le premier gagne en cas de chevauchement,
+   comme dans LogStream). code : badge de la colonne « codes ». */
+// Mot entier, frontières Unicode (\b de JavaScript ignore les lettres accentuées : « dépassé »).
+const word = (src, flags = "giu") => new RegExp(`(?<![\\p{L}\\p{N}_])(?:${src})(?![\\p{L}\\p{N}_])`, flags);
+const LOG_TAGS = [
+  { name: "erreur", color: "#fca5a5", code: "ERR",
+    re: word("erreurs?|errors?|échecs?|echec|failed|failure|fatal|panic|denied|refusée?s?|interdite?s?|forbidden|unauthorized|introuvables?|not found|no such file|timeout|timed out|dépassée?s?|expirée?s?|corrompue?s?|killed|oom") },
+  { name: "root", color: "#fdba74", code: "RT", re: word("as_root|root|sudo|su -") },
+  { name: "jeton", color: "#c4b5fd", code: "TK", re: word("lbp_[A-Za-z0-9_-]+|jetons?|tokens?|bearer") },
+  { name: "commande sensible", color: "#fde68a", code: "!",
+    re: word("rm -[a-z]*[rf][a-z]*|apt(?:-get)? (?:install|remove|purge)|dpkg -i|chmod|chown|mkfs|dd if=|curl|wget|systemctl|kill(?:all)?|shutdown|reboot|iptables|nft") },
+  { name: "outil MCP", color: "#93c5fd", re: word(MCP_TOOLS.join("|"), "gu") },
+  { name: "chemin /work", color: "#99f6e4", re: /(?<![\w/])\/work(?:\/[^\s"',;)]*)?/gu },
+  { name: "succès", color: "#86efac", re: word("ok|succès|success|créée?s?|démarrée?s?|activée?s?|terminée?s?") },
+];
+
+function debounce(fn, ms) {
+  let t = null;
+  return (...a) => { clearTimeout(t); t = setTimeout(() => fn(...a), ms); };
+}
+
+const JOURNAL_MAX = 2000; // lignes gardées à l'écran en direct
+const journalPrefs = {
+  get(k, def) { try { return localStorage.getItem("lbp.journal." + k) || def; } catch { return def; } },
+  set(k, v) { try { localStorage.setItem("lbp.journal." + k, v); } catch { /* stockage indisponible */ } },
 };
 
-async function viewAudit(main) {
-  const body = h("div", { class: "card tablewrap" });
-  main.append(h("div", { class: "head" }, h("h1", {}, "Journal d'audit"), h("div", { class: "spacer" }),
-    h("button", { onclick: () => reload() }, "Rafraîchir")),
-    h("p", { class: "muted" }, "Actions de l'interface et appels MCP des assistants, du plus récent au plus ancien. Le contenu des fichiers n'est jamais conservé."), body);
-  async function reload() {
-    const items = await api("GET", "/api/audit?n=200");
-    if (!items.length) { body.replaceChildren(h("div", { class: "empty" }, "Rien pour l'instant.")); return; }
-    body.replaceChildren(h("table", {},
-      h("thead", {}, h("tr", {}, ["Date", "Origine", "Instance", "Action", "Résultat", "Détail"].map((x) => h("th", {}, x)))),
-      h("tbody", {}, items.map((e) => h("tr", {},
-        h("td", {}, fmtDate(e.time)),
-        h("td", {}, e.user ? `${e.user} (interface)` : e.tokenName ? `jeton ${e.tokenName}` : "?"),
-        h("td", {}, e.instance || "-"),
-        h("td", {}, TOOL_LABEL[e.tool] || e.tool),
-        h("td", {}, e.ok ? h("span", { class: "badge ok" }, e.exitCode != null && e.exitCode !== 0 ? `sortie ${e.exitCode}` : "ok") : h("span", { class: "badge bad" }, "erreur")),
-        h("td", { class: "args" }, e.error || (e.args ? JSON.stringify(e.args) : "")))))));
+// Texte noir ou blanc lisible sur un fond donné (repris de LogStream).
+function textOn(hex) {
+  const n = parseInt(hex.slice(1), 16);
+  const yiq = (((n >> 16) & 255) * 299 + ((n >> 8) & 255) * 587 + (n & 255) * 114) / 1000;
+  return yiq >= 150 ? "#111827" : "#ffffff";
+}
+const escapeRe = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+
+// Teinte stable (0-359) d'un nom : une couleur par instance.
+function hueOf(name) {
+  let x = 0;
+  for (const ch of String(name)) x = (x * 31 + ch.codePointAt(0)) >>> 0;
+  return x % 360;
+}
+
+/* Colore les mots-clés de text dans el. Les plages qui se chevauchent : la première
+   trouvée dans l'ordre de priorité gagne (algorithme de LogStream, rendu en DOM). */
+function highlightInto(el, text, matchers) {
+  text = String(text ?? "");
+  const spans = [];
+  matchers.forEach((m, prio) => {
+    m.re.lastIndex = 0;
+    let x;
+    while ((x = m.re.exec(text)) !== null) {
+      if (x[0] === "") { m.re.lastIndex++; continue; }
+      spans.push({ s: x.index, e: x.index + x[0].length, prio, m });
+    }
+  });
+  spans.sort((a, b) => a.s - b.s || a.prio - b.prio);
+  let pos = 0;
+  for (const sp of spans) {
+    if (sp.s < pos) continue;
+    if (sp.s > pos) el.append(text.slice(pos, sp.s));
+    const mk = h("mark", { class: sp.m.cls || "tag", title: sp.m.name || null }, text.slice(sp.s, sp.e));
+    if (sp.m.color) { mk.style.background = sp.m.color; mk.style.color = textOn(sp.m.color); }
+    el.append(mk);
+    pos = sp.e;
   }
-  await reload();
-  timer = setInterval(() => reload().catch(() => {}), 10000);
+  if (pos < text.length) el.append(text.slice(pos));
+}
+
+// Codes des mots-clés présents (3 badges au plus, sinon 2 et « +N », tout dans l'infobulle).
+function codesOf(text) {
+  const found = [];
+  for (const m of LOG_TAGS) {
+    if (!m.code) continue;
+    m.re.lastIndex = 0;
+    if (m.re.test(text)) found.push(m);
+  }
+  if (!found.length) return null;
+  const shown = found.length > 3 ? found.slice(0, 2) : found;
+  return h("span", { title: found.map((m) => `${m.code} ${m.name}`).join("\n") },
+    shown.map((m) => h("b", {}, m.code)), found.length > 3 ? h("b", { class: "more" }, "+" + (found.length - 2)) : null);
+}
+
+// Message d'une ligne : la commande pour exec, le chemin pour les fichiers, sinon clé=valeur.
+function eventMessage(e) {
+  const a = e.args || {};
+  let msg;
+  if (e.tool === "exec") {
+    msg = (a.as_root ? "# " : "$ ") + (a.command ?? "");
+    const extra = [a.cwd && a.cwd !== "/work" ? "cwd=" + a.cwd : "", a.as_root ? "as_root" : ""].filter(Boolean);
+    if (extra.length) msg += "   (" + extra.join(", ") + ")";
+  } else if (MCP_TOOLS.includes(e.tool)) {
+    msg = a.path || "/work";
+    if (a.bytes != null) msg += `   (${a.bytes} octets)`;
+  } else {
+    msg = Object.entries(a).filter(([, v]) => v !== "" && v != null && !(Array.isArray(v) && !v.length))
+      .map(([k, v]) => `${k}=${typeof v === "object" ? JSON.stringify(v) : v}`).join("  ");
+  }
+  if (e.error) msg += (msg ? "  → " : "") + e.error;
+  return msg;
+}
+
+function fmtDuration(ms) {
+  if (ms < 1000) return ms + " ms";
+  if (ms < 60000) return (ms / 1000).toLocaleString("fr-FR", { maximumFractionDigits: 1 }) + " s";
+  return `${Math.floor(ms / 60000)} min ${Math.round((ms % 60000) / 1000)} s`;
+}
+
+function fmtLogTime(s) {
+  const d = new Date(s);
+  if (isNaN(d)) return [String(s || "—"), ""];
+  const p = (n, w = 2) => String(n).padStart(w, "0");
+  return [`${p(d.getDate())}/${p(d.getMonth() + 1)} ${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}`, "." + p(d.getMilliseconds(), 3)];
+}
+
+function eventRow(e, isNew, matchers) {
+  const ui = e.tool.startsWith("ui:");
+  const exit = e.exitCode != null && e.exitCode !== 0;
+  const sev = !e.ok ? "err" : exit ? "warning" : "ok";
+  const [t, ms] = fmtLogTime(e.time);
+  const msg = eventMessage(e);
+  const msgEl = h("div", { class: "msg" });
+  highlightInto(msgEl, msg, matchers);
+  if (e.durationMs) msgEl.append(h("span", { class: "dur" }, " · " + fmtDuration(e.durationMs)));
+  const who = e.user ? e.user : e.tokenName ? "⚿ " + e.tokenName : "?";
+  const inst = h("span", { class: "inst" + (e.instance ? " hue" : ""), title: e.instance || "" }, e.instance || "—");
+  if (e.instance) inst.style.setProperty("--h", hueOf(e.instance));
+  const row = h("article", { class: `row sev-${sev} src-${ui ? "ui" : "mcp"}${isNew ? " new" : ""}`, tabindex: "0" },
+    h("b", { class: "src-badge", title: ui ? "action de l'interface" : "appel MCP d'un assistant" }, ui ? "UI" : "MCP"),
+    h("time", { title: fmtDate(e.time) }, t, h("span", { class: "ms" }, ms)),
+    h("span", { class: "sev" }, !e.ok ? "erreur" : exit ? "sortie " + e.exitCode : "ok"),
+    inst,
+    h("span", { class: "who", title: e.user ? "compte " + e.user + " (interface)" : "jeton " + (e.tokenName || "?") }, who),
+    h("span", { class: "act", title: e.tool }, TOOL_LABEL[e.tool] || e.tool),
+    h("span", { class: "codes" }, codesOf(msg)),
+    msgEl);
+  row._event = e;
+  return row;
+}
+
+function toggleDetails(row) {
+  const open = row.classList.toggle("open");
+  const old = row.querySelector(".raw");
+  if (old) old.remove();
+  if (open) row.querySelector(".msg").append(h("div", { class: "raw" }, JSON.stringify(row._event, null, 2)));
+}
+
+// Interrupteur à options (densité, taille), comme les réglages Interface de LogStream.
+function segmented(options, value, onPick) {
+  const box = h("div", { class: "segsw", role: "radiogroup" });
+  for (const [v, label] of options) {
+    box.append(h("button", { type: "button", role: "radio", "aria-checked": String(v === value), "data-v": v,
+      onclick: () => {
+        for (const b of box.children) b.setAttribute("aria-checked", String(b.dataset.v === v));
+        onPick(v);
+      } }, label));
+  }
+  return box;
+}
+
+async function viewAudit(main) {
+  const state = { rows: [], pending: [], live: journalPrefs.get("live", "1") === "1", es: null, retry: null, closed: false };
+  const list = h("div", { class: "loglist" });
+  const empty = h("div", { class: "empty" }, "Rien pour l'instant.");
+  const count = h("span", { class: "muted count" });
+  const conn = h("span", { class: "conn" });
+  const pill = h("button", { class: "newpill hidden", onclick: () => { flushPending(); main.scrollTo({ top: 0, behavior: "smooth" }); } });
+  const q = h("input", { type: "search", class: "q", placeholder: "Filtrer (texte, instance, jeton…)", spellcheck: "false" });
+  const errorsOnly = h("input", { type: "checkbox" });
+  const liveBtn = h("button", { class: "live", title: "Suivi en direct (comme tail -f)", onclick: () => setLive(!state.live) },
+    h("span", { class: "dot" }), "En direct");
+
+  const logs = h("div", { class: "logs card" }, list, empty);
+  const applyDensity = (v) => { logs.dataset.density = v; journalPrefs.set("density", v); };
+  const applySize = (v) => { logs.dataset.size = v; journalPrefs.set("size", v); };
+  applyDensity(journalPrefs.get("density", "normal"));
+  applySize(journalPrefs.get("size", "m"));
+
+  main.append(
+    h("div", { class: "head" }, h("h1", {}, "Journal d'activité"), h("div", { class: "spacer" }), conn, liveBtn),
+    h("p", { class: "muted" }, "Actions de l'interface et appels MCP des assistants, du plus récent au plus ancien, suivis en direct. Le contenu des fichiers n'est jamais conservé. Clic sur une ligne : détail brut."),
+    h("div", { class: "logbar" }, q,
+      h("label", { class: "check" }, errorsOnly, "Erreurs seulement"),
+      h("div", { class: "spacer" }), count,
+      h("span", { class: "grp" }, h("span", { class: "muted" }, "Densité"),
+        segmented([["normal", "Normale"], ["compact", "Compacte"]], logs.dataset.density, applyDensity)),
+      h("span", { class: "grp" }, h("span", { class: "muted" }, "Taille"),
+        segmented([["s", "S"], ["m", "M"], ["l", "L"]], logs.dataset.size, applySize))),
+    pill, logs);
+
+  // Filtre : texte libre (tous les champs) et erreurs seulement ; les termes cherchés sont surlignés.
+  let matchers = LOG_TAGS;
+  function compile() {
+    const words = q.value.trim().toLowerCase().split(/\s+/).filter(Boolean);
+    matchers = LOG_TAGS.concat(words.map((w) => ({ re: new RegExp(escapeRe(w), "giu"), cls: "hit" })));
+    return words;
+  }
+  let words = compile();
+  const visible = (e) => {
+    if (errorsOnly.checked && e.ok && !(e.exitCode != null && e.exitCode !== 0)) return false;
+    if (!words.length) return true;
+    const hay = [e.instance, e.user, e.tokenName, e.tool, TOOL_LABEL[e.tool], eventMessage(e)].join(" ").toLowerCase();
+    return words.every((w) => hay.includes(w));
+  };
+  function updateCount() {
+    const shown = list.childElementCount;
+    count.textContent = shown === state.rows.length ? `${shown} événement${shown > 1 ? "s" : ""}` : `${shown} / ${state.rows.length} événements`;
+    empty.classList.toggle("hidden", shown > 0);
+    empty.textContent = state.rows.length ? "Aucun événement ne correspond au filtre." : "Rien pour l'instant.";
+  }
+  function renderList() {
+    list.replaceChildren(...state.rows.filter(visible).map((e) => eventRow(e, false, matchers)));
+    updateCount();
+  }
+  function prependRows(rows) { // rows : du plus récent au plus ancien
+    if (!rows.length) return;
+    const frag = document.createDocumentFragment();
+    for (const e of rows) if (visible(e)) frag.append(eventRow(e, true, matchers));
+    list.prepend(frag);
+    state.rows = rows.concat(state.rows);
+    while (state.rows.length > JOURNAL_MAX) state.rows.pop();
+    while (list.childElementCount > JOURNAL_MAX) list.lastElementChild.remove();
+    updateCount();
+  }
+  function flushPending() {
+    if (!state.pending.length) return;
+    prependRows(state.pending);
+    state.pending = [];
+    pill.classList.add("hidden");
+  }
+  const onFilter = debounce(() => { words = compile(); renderList(); }, 150);
+  q.addEventListener("input", onFilter);
+  errorsOnly.addEventListener("change", renderList);
+  list.addEventListener("click", (ev) => {
+    const row = ev.target.closest(".row");
+    if (row && !getSelection().toString()) toggleDetails(row);
+  });
+  list.addEventListener("keydown", (ev) => {
+    if (ev.key === "Enter" && ev.target.classList.contains("row")) toggleDetails(ev.target);
+  });
+
+  // Nouveaux événements : en haut si la liste est en haut, sinon une pastille « N nouveaux ».
+  const onScroll = debounce(() => { if (main.scrollTop <= 80) flushPending(); }, 150);
+  main.addEventListener("scroll", onScroll, { passive: true });
+
+  function setConn(cls, text) { conn.className = "conn " + cls; conn.textContent = text; }
+  function setLive(on) {
+    state.live = on;
+    journalPrefs.set("live", on ? "1" : "0");
+    liveBtn.classList.toggle("on", on);
+    connect();
+  }
+  function disconnect() {
+    clearTimeout(state.retry);
+    if (state.es) { state.es.close(); state.es = null; }
+  }
+  function connect() {
+    disconnect();
+    if (state.closed) return; // vue quittée
+    if (!state.live) {
+      setConn("", "en pause");
+      flushPending();
+      return;
+    }
+    const es = new EventSource("/api/audit/stream?n=500");
+    state.es = es;
+    setConn("", "connexion…");
+    // Chaque (re)connexion commence par un instantané : la liste repart de zéro, sans trou ni doublon.
+    es.addEventListener("snapshot", (ev) => {
+      setConn("ok", "connecté");
+      state.rows = JSON.parse(ev.data) || [];
+      state.pending = [];
+      pill.classList.add("hidden");
+      renderList();
+    });
+    es.onmessage = (ev) => {
+      const e = JSON.parse(ev.data);
+      if (main.scrollTop > 80) {
+        state.pending = [e].concat(state.pending).slice(0, JOURNAL_MAX);
+        const n = state.pending.length;
+        pill.textContent = n > 1 ? `↑ ${n} nouveaux événements` : "↑ 1 nouvel événement";
+        pill.classList.remove("hidden");
+      } else {
+        prependRows([e]);
+      }
+    };
+    es.onerror = () => {
+      if (es.readyState !== EventSource.CLOSED) { setConn("ko", "reconnexion…"); return; } // le navigateur réessaie seul
+      // Refus HTTP (session expirée, 5xx) : le navigateur abandonne. On vérifie la session
+      // (api() renvoie à la connexion sur 401) puis on réessaie un peu plus tard.
+      setConn("ko", "déconnecté, nouvel essai…");
+      es.close();
+      state.retry = setTimeout(() => api("GET", "/api/audit?n=1").then(connect, () => { state.retry = setTimeout(connect, 10000); }), 3000);
+    };
+  }
+
+  cleanup = () => { state.closed = true; disconnect(); main.removeEventListener("scroll", onScroll); };
+  liveBtn.classList.toggle("on", state.live);
+  if (state.live) connect();
+  else {
+    setConn("", "en pause");
+    state.rows = await api("GET", "/api/audit?n=500");
+    renderList();
+  }
 }
 
 // --- Utilisateurs (administrateur) -----------------------------------------------------------------
