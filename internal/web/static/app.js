@@ -219,9 +219,6 @@ function topbar(route, app, side, scrim) {
 }
 
 function mcpURL(name) { return `${(me.publicUrl || location.origin).replace(/\/$/, "")}/mcp/${name}`; }
-function mcpCommand(name, secret) {
-  return `claude mcp add --transport http laboxpilot-${name} ${mcpURL(name)} --header "Authorization: Bearer ${secret}"`;
-}
 
 // --- Navigation ------------------------------------------------------------------------
 
@@ -344,7 +341,7 @@ async function viewInstances(main) {
   async function reload() {
     const items = await api("GET", "/api/instances");
     if (!items.length) {
-      list.replaceChildren(h("div", { class: "card empty", style: null }, "Aucune instance. Créez-en une pour que Claude dispose d'un poste de travail isolé."));
+      list.replaceChildren(h("div", { class: "card empty", style: null }, "Aucune instance. Créez-en une pour qu'un assistant dispose d'un poste de travail isolé."));
       return;
     }
     list.replaceChildren(...items.map((i) => instanceCard(i, reload)));
@@ -368,7 +365,7 @@ function instanceCard(i, reload) {
     h("div", { class: "meta" }, i.tools.map((t) => h("span", { class: "badge acc" }, t)),
       i.root ? h("span", { class: "badge bad", title: "Commandes en root autorisées (console root, exec avec as_root)" }, "accès root") : null),
     h("div", { class: "actions" },
-      h("button", { class: "primary small", onclick: () => connectDialog(i) }, "Connecter Claude"),
+      h("button", { class: "primary small", onclick: () => connectDialog(i) }, "Connecter un assistant"),
       me.console && running ? h("button", { class: "small", onclick: () => go(`/console/${i.name}`) }, "Console") : null,
       me.console && running && i.root ? h("button", { class: "small", onclick: () => go(`/console/${i.name}?root=1`) }, "Console root") : null,
       me.admin ? h("button", { class: "small", onclick: () => toggleRoot(i, reload) }, i.root ? "Retirer root" : "Autoriser root") : null,
@@ -439,23 +436,99 @@ function createInstanceDialog(done) {
   });
 }
 
+// --- Connexion d'un assistant (client MCP) --------------------------------------------------
+/* laBoxPilot n'authentifie qu'avec un jeton Bearer (en-tête Authorization). Les modes
+   d'authentification des clients ont été vérifiés sur la documentation des éditeurs en
+   décembre 2026 ; un client qui n'accepte qu'OAuth est marqué « unsupported ». */
+
+const TOKEN_PH = "<JETON>";
+
+const MCP_CLIENTS = [
+  { id: "claude-code", group: "Anthropic", label: "Claude Code (terminal)",
+    steps: (u, n, t) => ["Dans un terminal :",
+      { code: `claude mcp add --transport http ${n} ${u} --header "Authorization: Bearer ${t}"` }] },
+  { id: "claude-app", group: "Anthropic", label: "claude.ai, Claude Desktop, mobile (connecteur personnalisé)",
+    steps: (u, n, t) => ["Paramètres › Connecteurs › Ajouter un connecteur personnalisé.",
+      "Nom :", { code: n }, "URL du serveur MCP distant :", { code: u },
+      "Authentification par en-tête de requête (pas OAuth). Nom de l'en-tête :", { code: "Authorization" },
+      "Valeur :", { code: `Bearer ${t}` }],
+    note: "Les appels partent des serveurs d'Anthropic (160.79.104.0/21) : l'URL doit être joignable depuis Internet. En offre Team ou Enterprise, seul un propriétaire ajoute le connecteur et le jeton sert alors à toute l'organisation." },
+  { id: "chatgpt", group: "OpenAI", label: "ChatGPT (application)", unsupported: true,
+    note: "Non compatible pour l'instant : ChatGPT n'accepte pour un serveur MCP personnalisé que OAuth ou aucune authentification, sans clé d'API ni en-tête. laBoxPilot ne fournit que des jetons Bearer. Utiliser Codex ou l'API Responses." },
+  { id: "codex", group: "OpenAI", label: "Codex (CLI, extension IDE)",
+    steps: (u, n, t) => ["Le jeton reste dans une variable d'environnement, jamais dans la configuration :",
+      { code: `export LABOXPILOT_TOKEN="${t}"` },
+      { code: `codex mcp add ${n} --url ${u} --bearer-token-env-var LABOXPILOT_TOKEN` },
+      "Équivalent dans ~/.codex/config.toml :",
+      { code: `[mcp_servers.${n}]\nurl = "${u}"\nbearer_token_env_var = "LABOXPILOT_TOKEN"` }] },
+  { id: "openai-api", group: "OpenAI", label: "API Responses (outil MCP distant)",
+    steps: (u, n, t) => ["Outil à placer dans le tableau tools de la requête :",
+      { code: JSON.stringify({ type: "mcp", server_label: n, server_url: u, headers: { Authorization: `Bearer ${t}` } }, null, 2) }],
+    note: "Les appels partent des serveurs d'OpenAI : l'URL doit être joignable depuis Internet." },
+  { id: "lechat", group: "Mistral", label: "Le Chat / Vibe (connecteur personnalisé)",
+    steps: (u, n, t) => ["Connecteurs › Ajouter un connecteur › Connecteur MCP personnalisé (réservé aux administrateurs de l'espace).",
+      "Nom (lettres et chiffres) :", { code: n.replace(/[^A-Za-z0-9]/g, "") }, "URL du serveur :", { code: u },
+      "Le mode d'authentification est détecté : choisir le jeton HTTP Bearer et coller :", { code: t }],
+    note: "Les appels partent des serveurs de Mistral : l'URL doit être joignable depuis Internet. La détection du mode Bearer n'a pas encore été essayée avec laBoxPilot." },
+  { id: "vibe-cli", group: "Mistral", label: "Mistral Vibe (CLI)",
+    steps: (u, n, t) => ["Dans le config.toml de Vibe :",
+      { code: `[[mcp_servers]]\nname = "${n}"\ntransport = "streamable-http"\nurl = "${u}"\nheaders = { Authorization = "Bearer ${t}" }` }] },
+  { id: "gemini", group: "Google", label: "Gemini CLI",
+    steps: (u, n, t) => ["Dans un terminal :",
+      { code: `gemini mcp add --transport http --header "Authorization: Bearer ${t}" ${n} ${u}` }] },
+  { id: "vscode", group: "Autres", label: "VS Code (Copilot)",
+    steps: (u, n, t) => ["Dans .vscode/mcp.json. VS Code demande le jeton au premier démarrage et le conserve chiffré :",
+      { code: JSON.stringify({ servers: { [n]: { type: "http", url: u, headers: { Authorization: "Bearer ${input:laboxpilot-token}" } } },
+        inputs: [{ type: "promptString", id: "laboxpilot-token", description: "Jeton laBoxPilot", password: true }] }, null, 2) },
+      "Jeton à saisir :", { code: t }] },
+  { id: "generic", group: "Autres", label: "Autre client (Cursor, Windsurf…, format mcpServers)",
+    steps: (u, n, t) => ["Transport Streamable HTTP (réponses JSON, pas de flux SSE), en-tête Authorization: Bearer. Format mcpServers courant :",
+      { code: JSON.stringify({ mcpServers: { [n]: { url: u, headers: { Authorization: `Bearer ${t}` } } } }, null, 2) }] },
+];
+
+/* Sélecteur de client et instructions pour une instance. setSecret() remplace <JETON>. */
+function clientGuide(instance) {
+  let secret = null;
+  const saved = localStorage.getItem("lbp.mcpClient");
+  const groups = [...new Set(MCP_CLIENTS.map((c) => c.group))];
+  const pick = h("select", { "aria-label": "Assistant ou client MCP" }, groups.map((g) => h("optgroup", { label: g },
+    MCP_CLIENTS.filter((c) => c.group === g).map((c) => h("option", { value: c.id, selected: c.id === saved }, c.label)))));
+  const out = h("div", { class: "client-guide" });
+  function draw() {
+    const c = MCP_CLIENTS.find((x) => x.id === pick.value) || MCP_CLIENTS[0];
+    if (c.unsupported) { out.replaceChildren(h("div", { class: "banner warn" }, c.note)); return; }
+    const steps = c.steps(mcpURL(instance), `laboxpilot-${instance}`, secret || TOKEN_PH);
+    out.replaceChildren(
+      steps.map((s) => typeof s === "string" ? h("p", {}, s) : cmdBox(s.code)),
+      c.note ? h("p", { class: "muted" }, c.note) : null,
+      secret ? null : h("p", { class: "muted" }, `${TOKEN_PH} sera remplacé par le jeton une fois créé.`));
+  }
+  pick.addEventListener("change", () => { localStorage.setItem("lbp.mcpClient", pick.value); draw(); });
+  draw();
+  const el = h("div", {}, h("label", {}, "Assistant / client MCP"), pick, out);
+  el.setSecret = (s) => { secret = s; draw(); };
+  return el;
+}
+
 function connectDialog(inst) {
   const out = h("div", {});
   const ttl = h("select", {}, [["24", "24 heures"], ["168", "7 jours"], ["720", "30 jours"], ["0", "Sans expiration"]].map(([v, l]) => h("option", { value: v }, l)));
-  const name = h("input", { value: `claude-${inst.name}` });
+  const name = h("input", { value: `assistant-${inst.name}` });
   const err = h("div", { class: "err" });
+  const guide = clientGuide(inst.name);
   const body = h("div", {},
-    h("p", {}, "Point d'entrée MCP de l'instance (Streamable HTTP) :"),
+    h("p", {}, "Point d'entrée MCP de l'instance (Streamable HTTP, jeton Bearer) :"),
     cmdBox(mcpURL(inst.name)),
     h("p", { class: "muted" }, "Il faut un jeton limité à cette instance. Il n'est affiché qu'une fois."),
-    h("label", {}, "Nom du jeton"), name, h("label", {}, "Durée de validité"), ttl, err, out);
-  modal(`Connecter Claude à « ${inst.name} »`, body, (d) => {
+    h("label", {}, "Nom du jeton"), name, h("label", {}, "Durée de validité"), ttl, err, out, guide);
+  modal(`Connecter un assistant à « ${inst.name} »`, body, (d) => {
     const mk = h("button", { class: "primary", onclick: async () => {
       err.textContent = "";
       try {
         const r = await api("POST", "/api/tokens", { name: name.value, instances: [inst.name], ttlHours: +ttl.value });
         mk.disabled = true;
-        out.replaceChildren(secretBlock(inst.name, r.secret));
+        out.replaceChildren(secretBlock(null, r.secret));
+        guide.setSecret(r.secret);
       } catch (e) { err.textContent = e.message; }
     } }, "Créer le jeton");
     return [h("button", { onclick: () => d.close() }, "Fermer"), mk];
@@ -467,10 +540,11 @@ function cmdBox(text, cls) {
 }
 
 function secretBlock(instance, secret) {
+  let guide = null;
+  if (instance) { guide = clientGuide(instance); guide.setSecret(secret); }
   return h("div", {},
     h("div", { class: "banner warn" }, "Copiez ce jeton maintenant : il ne sera plus jamais affiché."),
-    h("label", {}, "Jeton"), cmdBox(secret, "secret"),
-    instance ? [h("label", {}, "Commande Claude Code"), cmdBox(mcpCommand(instance, secret))] : null);
+    h("label", {}, "Jeton"), cmdBox(secret, "secret"), guide);
 }
 
 // --- Jetons -----------------------------------------------------------------------------------
@@ -479,7 +553,7 @@ async function viewTokens(main) {
   const body = h("div", { class: "card tablewrap" });
   main.append(h("div", { class: "head" }, h("h1", {}, "Jetons d'accès MCP"), h("div", { class: "spacer" }),
     h("button", { class: "primary", onclick: () => createTokenDialog(reload) }, "+ Nouveau jeton")),
-    h("p", { class: "muted" }, "Un jeton donne à un client MCP (Claude Code, Claude Desktop) l'accès à des instances précises. Il est stocké haché et ne peut pas gérer les jetons ni les comptes."),
+    h("p", { class: "muted" }, "Un jeton donne à un client MCP (Claude, Codex, Mistral, Gemini, VS Code…) l'accès à des instances précises. Il est stocké haché et ne peut pas gérer les jetons ni les comptes."),
     body);
   async function reload() {
     const items = await api("GET", "/api/tokens");
@@ -504,7 +578,7 @@ async function viewTokens(main) {
 
 async function createTokenDialog(done) {
   const insts = await api("GET", "/api/instances");
-  const name = h("input", { placeholder: "claude-desktop", required: true });
+  const name = h("input", { placeholder: "assistant-poste", required: true });
   const ttl = h("select", {}, [["24", "24 heures"], ["168", "7 jours"], ["720", "30 jours"], ["8760", "1 an"], ["0", "Sans expiration"]].map(([v, l]) => h("option", { value: v, selected: v === "720" }, l)));
   const boxes = insts.map((i) => h("input", { type: "checkbox", value: i.name }));
   const all = me.admin ? h("input", { type: "checkbox", value: "*" }) : null;
@@ -541,7 +615,7 @@ async function viewAudit(main) {
   const body = h("div", { class: "card tablewrap" });
   main.append(h("div", { class: "head" }, h("h1", {}, "Journal d'audit"), h("div", { class: "spacer" }),
     h("button", { onclick: () => reload() }, "Rafraîchir")),
-    h("p", { class: "muted" }, "Actions de l'interface et appels MCP de Claude, du plus récent au plus ancien. Le contenu des fichiers n'est jamais conservé."), body);
+    h("p", { class: "muted" }, "Actions de l'interface et appels MCP des assistants, du plus récent au plus ancien. Le contenu des fichiers n'est jamais conservé."), body);
   async function reload() {
     const items = await api("GET", "/api/audit?n=200");
     if (!items.length) { body.replaceChildren(h("div", { class: "empty" }, "Rien pour l'instant.")); return; }
