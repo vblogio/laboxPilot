@@ -67,6 +67,10 @@ type Server struct {
 	Recordings  *recordings.Store
 	OpenTTY     OpenTTYFunc
 	RecordInput bool // enregistrer aussi la saisie (capte les mots de passe tapés)
+	// Fermeture automatique des consoles : sans onglet attaché depuis ConsoleDetached,
+	// sans saisie depuis ConsoleIdle. 0 : jamais.
+	ConsoleDetached time.Duration
+	ConsoleIdle     time.Duration
 
 	liveMu sync.Mutex
 	live   map[string]*liveSession

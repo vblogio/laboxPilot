@@ -172,6 +172,8 @@ func serve() {
 	}
 	ui := &web.Server{
 		Recordings: rec, RecordInput: envBool("CONSOLE_RECORD_INPUT", false),
+		ConsoleDetached: envDuration("CONSOLE_DETACHED_TIMEOUT", web.DefaultDetachedTimeout),
+		ConsoleIdle:     envDuration("CONSOLE_IDLE_TIMEOUT", web.DefaultIdleTimeout),
 		OpenTTY: func(ctx context.Context, container string, o docker.TTYOpts) (web.Terminal, error) {
 			t, err := eng.ExecTTY(ctx, container, o)
 			if err != nil {
@@ -195,6 +197,7 @@ func serve() {
 		}),
 	}
 	hs.RegisterOnShutdown(al.StopFollowers) // termine les suivis en direct du journal
+	hs.RegisterOnShutdown(ui.CloseConsoles) // clôt les consoles et finalise leurs enregistrements
 	go func() {
 		<-ctx.Done()
 		sctx, c := context.WithTimeout(context.Background(), 10*time.Second)

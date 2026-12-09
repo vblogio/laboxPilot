@@ -128,6 +128,22 @@ func fields(s string) []string {
 }
 
 // envBool lit un booléen ; une valeur illisible est une erreur de configuration.
+// envDuration lit une durée (ex. 30m, 1h, 4h) ; 0 signifie « jamais ».
+func envDuration(key string, def time.Duration) time.Duration {
+	v := os.Getenv(key)
+	if v == "" {
+		return def
+	}
+	if v == "0" {
+		return 0
+	}
+	d, err := time.ParseDuration(v)
+	if err != nil || d < time.Minute {
+		fatal(fmt.Errorf("%s invalide (ex. 30m, 1h ; 0 pour jamais ; minimum 1m)", key))
+	}
+	return d
+}
+
 func envBool(key string, def bool) bool {
 	v := os.Getenv(key)
 	if v == "" {

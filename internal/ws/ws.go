@@ -44,6 +44,7 @@ type Conn struct {
 	br   *bufio.Reader
 	wmu  sync.Mutex
 	done bool
+	idle time.Duration // > 0 : délai maximal entre deux trames reçues (pong compris)
 }
 
 // Accept effectue la poignée de main. origin (facultatif) valide l'en-tête Origin ;
@@ -109,6 +110,9 @@ func (c *Conn) Read() (op byte, data []byte, err error) {
 	var msg []byte
 	var msgOp byte
 	for {
+		if c.idle > 0 {
+			_ = c.c.SetReadDeadline(time.Now().Add(c.idle))
+		}
 		fin, o, payload, err := c.frame()
 		if err != nil {
 			return 0, nil, err
@@ -239,6 +243,11 @@ func (c *Conn) Close() error {
 	c.wmu.Unlock()
 	return c.c.Close()
 }
+
+// SetIdleTimeout ferme la lecture si aucune trame (données, ping ou pong) n'arrive
+// pendant d. Avec des pings réguliers du serveur, détecte un navigateur disparu.
+// Remplace SetReadDeadline ; 0 désactive.
+func (c *Conn) SetIdleTimeout(d time.Duration) { c.idle = d }
 
 // SetReadDeadline borne la prochaine lecture.
 func (c *Conn) SetReadDeadline(t time.Time) error { return c.c.SetReadDeadline(t) }

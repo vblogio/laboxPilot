@@ -139,6 +139,7 @@ Bibliothèque standard de Go uniquement, aucune dépendance. Le client Docker (`
 | `REGISTRATION` | `closed` | inscriptions locales : `closed`, `approval` ou `open` (le premier compte devient administrateur) |
 | `ADMIN_USER` / `ADMIN_PASSWORD` (ou `_FILE`) | vide | impose un administrateur initial |
 | `CONSOLE_RECORD_INPUT` | `false` | enregistre aussi la saisie clavier des consoles web (mots de passe tapés inclus : déconseillé) |
+| `CONSOLE_DETACHED_TIMEOUT` / `CONSOLE_IDLE_TIMEOUT` | `1h` / `4h` | une console survit à la fermeture de l'onglet ; elle est fermée après ce délai sans onglet attaché, ou sans saisie (`0` = jamais) |
 | `SESSION_SECRET` / `SESSION_TTL` | généré dans `DATA_DIR` / `24h` | signature et durée des sessions |
 | `OIDC_ISSUER`, `OIDC_CLIENT_ID`, `OIDC_CLIENT_SECRET` (ou `_FILE`), `OIDC_REDIRECT_URL` | vide | fournisseur OIDC ; aussi `OIDC_SCOPES`, `OIDC_ALLOWED_GROUPS`, `OIDC_ADMIN_GROUPS`, `OIDC_ADMIN_EMAILS`, `OIDC_GROUPS_CLAIM`, `OIDC_NAME`, `OIDC_LOGOUT` |
 | `IMAGE_DEBIAN` / `IMAGE_UBUNTU` | `laboxpilot/debian:13` / `laboxpilot/ubuntu:24.04` | images des instances |
