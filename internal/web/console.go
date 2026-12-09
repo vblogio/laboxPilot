@@ -11,6 +11,7 @@ import (
 	"os"
 	"strconv"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/vLab-BZH/laboxpilot/internal/docker"
@@ -29,24 +30,210 @@ type Terminal interface {
 // OpenTTYFunc ouvre un terminal dans le conteneur d'une instance.
 type OpenTTYFunc func(ctx context.Context, container string, o docker.TTYOpts) (Terminal, error)
 
+// Délais par défaut des consoles (CONSOLE_DETACHED_TIMEOUT, CONSOLE_IDLE_TIMEOUT).
 const (
-	idleLimit   = 30 * time.Minute // session fermée après ce délai sans saisie
-	pingEvery   = 25 * time.Second
-	replayBytes = 64 << 10 // sortie récente rejouée à un superviseur qui arrive en cours de route
+	DefaultDetachedTimeout = time.Hour     // session sans aucun onglet attaché
+	DefaultIdleTimeout     = 4 * time.Hour // aucune saisie, attachée ou non
 )
 
-// liveSession est une console ouverte : on peut la superviser et la terminer.
+const (
+	pingEvery   = 25 * time.Second
+	replayBytes = 64 << 10 // sortie récente rejouée à chaque onglet qui s'attache
+	clientQueue = 512      // trames en attente par onglet ; au-delà, l'onglet trop lent est décroché
+)
+
+// Une console vit indépendamment du navigateur : le processus (docker exec avec TTY) et
+// l'enregistrement continuent quand l'onglet se ferme. On s'y rattache depuis la section
+// Sessions. Un seul onglet a la main (saisie, taille du terminal) ; les autres suivent en
+// lecture seule et peuvent « prendre la main ». La session se termine quand le processus
+// se termine, sur demande (bouton Terminer), après ConsoleDetached sans onglet attaché ou
+// après ConsoleIdle sans saisie.
+
+type frame struct {
+	op   byte
+	data []byte
+}
+
+// consoleClient est un onglet attaché à une session.
+type consoleClient struct {
+	conn     *ws.Conn
+	who      Caller
+	view     bool // lecture seule imposée (supervision) : ne prend jamais la main
+	out      chan frame
+	gone     chan struct{}
+	once     sync.Once
+	graceful atomic.Bool // fin de session : vider la file (message de fin) avant de fermer
+}
+
+func (c *consoleClient) drop() { c.once.Do(func() { close(c.gone) }) }
+
+// send n'attend jamais : un onglet qui ne suit pas est décroché, pas la session.
+func (c *consoleClient) send(f frame) {
+	select {
+	case c.out <- f:
+	default:
+		c.drop()
+	}
+}
+
+func (c *consoleClient) sendJSON(v any) {
+	b, _ := json.Marshal(v)
+	c.send(frame{ws.OpText, b})
+}
+
+func (c *consoleClient) writer() {
+	t := time.NewTicker(pingEvery)
+	defer t.Stop()
+	defer c.conn.Close()
+	for {
+		select {
+		case f := <-c.out:
+			if c.conn.Write(f.op, f.data) != nil {
+				c.drop()
+				return
+			}
+		case <-t.C:
+			if c.conn.Ping() != nil {
+				c.drop()
+				return
+			}
+		case <-c.gone:
+			for c.graceful.Load() {
+				select {
+				case f := <-c.out:
+					if c.conn.Write(f.op, f.data) != nil {
+						return
+					}
+				default:
+					return
+				}
+			}
+			return
+		}
+	}
+}
+
+// liveSession est une console ouverte, attachée ou non.
 type liveSession struct {
 	ID       string
 	Instance string
 	User     string
 	UserName string
+	Root     bool
 	Start    time.Time
-	cancel   context.CancelFunc
 
-	mu       sync.Mutex
-	watchers map[*ws.Conn]struct{}
-	tail     []byte
+	owner  Caller
+	tty    Terminal
+	rec    *recordings.Recorder
+	ctx    context.Context
+	cancel context.CancelFunc
+	ended  chan struct{}
+
+	mu         sync.Mutex
+	clients    map[*consoleClient]struct{}
+	ctrl       *consoleClient
+	tail       []byte
+	lastInput  time.Time
+	detachedAt time.Time // zéro tant qu'un onglet est attaché
+	reason     string
+	closed     bool
+}
+
+type ctlMsg struct {
+	Type    string `json:"type"`
+	ID      string `json:"id,omitempty"`
+	Control *bool  `json:"control,omitempty"`
+	By      string `json:"by,omitempty"`
+	Reason  string `json:"reason,omitempty"`
+	View    bool   `json:"view,omitempty"`
+	Root    bool   `json:"root,omitempty"`
+	Inst    string `json:"instance,omitempty"`
+}
+
+func ptr[T any](v T) *T { return &v }
+
+// giveControl donne la main à c (l.mu tenu) et prévient l'onglet qui l'avait.
+func (l *liveSession) giveControl(c *consoleClient) {
+	if l.ctrl == c {
+		return
+	}
+	if old := l.ctrl; old != nil {
+		old.sendJSON(ctlMsg{Type: "control", Control: ptr(false), By: c.who.Name})
+	}
+	l.ctrl = c
+	c.sendJSON(ctlMsg{Type: "control", Control: ptr(true)})
+}
+
+// attach ajoute un onglet : il reçoit l'état, la sortie récente puis le direct.
+// Un onglet qui n'est pas en lecture seule prend la main.
+func (l *liveSession) attach(c *consoleClient) bool {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if l.closed {
+		return false
+	}
+	l.clients[c] = struct{}{}
+	l.detachedAt = time.Time{}
+	c.sendJSON(ctlMsg{Type: "hello", ID: l.ID, Inst: l.Instance, Root: l.Root, View: c.view, Control: ptr(false)})
+	if !c.view {
+		l.giveControl(c)
+	}
+	if len(l.tail) > 0 {
+		c.send(frame{ws.OpBinary, bytes.Clone(l.tail)})
+	}
+	return true
+}
+
+// detach retire un onglet ; renvoie false si la session est déjà terminée.
+func (l *liveSession) detach(c *consoleClient) bool {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	delete(l.clients, c)
+	if l.closed {
+		return false
+	}
+	if l.ctrl == c {
+		l.ctrl = nil
+		for o := range l.clients { // la main passe à un autre onglet interactif s'il y en a
+			if !o.view {
+				l.giveControl(o)
+				break
+			}
+		}
+	}
+	if len(l.clients) == 0 {
+		l.detachedAt = time.Now()
+	}
+	return true
+}
+
+func (l *liveSession) take(c *consoleClient) bool {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if c.view || l.closed || l.ctrl == c {
+		return false
+	}
+	l.giveControl(c)
+	return true
+}
+
+func (l *liveSession) hasControl(c *consoleClient) bool {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.ctrl == c
+}
+
+func (l *liveSession) input(c *consoleClient, p []byte) {
+	l.mu.Lock()
+	ok := l.ctrl == c && !l.closed
+	if ok {
+		l.lastInput = time.Now()
+	}
+	l.mu.Unlock()
+	if ok {
+		l.rec.Input(p)
+		_, _ = l.tty.Write(p)
+	}
 }
 
 func (l *liveSession) broadcast(p []byte) {
@@ -56,26 +243,206 @@ func (l *liveSession) broadcast(p []byte) {
 	if len(l.tail) > replayBytes {
 		l.tail = append([]byte(nil), l.tail[len(l.tail)-replayBytes:]...)
 	}
-	for w := range l.watchers {
-		if w.Write(ws.OpBinary, p) != nil {
-			delete(l.watchers, w)
-			go w.Close()
+	for c := range l.clients {
+		c.send(frame{ws.OpBinary, bytes.Clone(p)})
+	}
+}
+
+// stop termine la session (le premier motif l'emporte).
+func (l *liveSession) stop(reason string) {
+	l.mu.Lock()
+	if l.reason == "" {
+		l.reason = reason
+	}
+	l.mu.Unlock()
+	l.cancel()
+	_ = l.tty.Close()
+}
+
+// run relaie le terminal vers l'enregistrement et les onglets, puis clôt la session.
+func (s *Server) runSession(l *liveSession) {
+	buf := make([]byte, 16<<10)
+	for {
+		n, err := l.tty.Read(buf)
+		if n > 0 {
+			l.rec.Output(buf[:n])
+			l.broadcast(buf[:n])
+		}
+		if err != nil {
+			break
+		}
+	}
+	l.cancel()
+	_ = l.tty.Close()
+	ectx, ecancel := context.WithTimeout(context.Background(), 3*time.Second)
+	code, cerr := l.tty.ExitCode(ectx)
+	ecancel()
+	var exit *int
+	if cerr == nil {
+		exit = &code
+	}
+	meta, rerr := l.rec.Close(exit)
+	s.liveMu.Lock()
+	delete(s.live, l.ID)
+	s.liveMu.Unlock()
+
+	l.mu.Lock()
+	l.closed = true
+	if l.reason == "" {
+		l.reason = "processus terminé"
+	}
+	reason := l.reason
+	for c := range l.clients {
+		c.graceful.Store(true)
+		c.sendJSON(ctlMsg{Type: "end", Reason: reason})
+		c.drop()
+	}
+	l.mu.Unlock()
+	close(l.ended)
+
+	args := map[string]any{"recording": meta.ID, "sha256": meta.SHA256, "bytes": meta.Bytes, "reason": reason}
+	if exit != nil {
+		args["exitCode"] = *exit
+	}
+	s.Record(l.owner, "ui:console.close", l.Instance, args, rerr)
+}
+
+// watchdog ferme la session détachée trop longtemps ou sans saisie depuis trop longtemps.
+func (s *Server) watchdog(l *liveSession) {
+	detached, idle := s.ConsoleDetached, s.ConsoleIdle
+	if detached <= 0 && idle <= 0 {
+		return
+	}
+	every := time.Minute
+	for _, d := range []time.Duration{detached, idle} {
+		if d > 0 && d/10 < every {
+			every = d / 10
+		}
+	}
+	every = max(every, 10*time.Millisecond)
+	t := time.NewTicker(every)
+	defer t.Stop()
+	for {
+		select {
+		case <-l.ctx.Done():
+			return
+		case now := <-t.C:
+			l.mu.Lock()
+			why := ""
+			if detached > 0 && len(l.clients) == 0 && !l.detachedAt.IsZero() && now.Sub(l.detachedAt) >= detached {
+				why = "détachée depuis " + detached.String()
+			} else if idle > 0 && now.Sub(l.lastInput) >= idle {
+				why = "inactivité (" + idle.String() + " sans saisie)"
+			}
+			l.mu.Unlock()
+			if why != "" {
+				l.stop(why)
+				return
+			}
 		}
 	}
 }
 
+// serveClient relie un onglet à la session jusqu'à ce qu'il se détache ou que la session finisse.
+// Messages binaires : saisie (de l'onglet qui a la main) et sortie du terminal. Messages texte
+// du navigateur : {"type":"resize","cols":n,"rows":n} et {"type":"take"} ; du serveur : hello,
+// control (main donnée ou reprise) et end (fin de session, avec le motif).
+func (s *Server) serveClient(l *liveSession, who Caller, conn *ws.Conn, view bool) {
+	conn.SetIdleTimeout(3 * pingEvery)
+	c := &consoleClient{conn: conn, who: who, view: view, out: make(chan frame, clientQueue), gone: make(chan struct{})}
+	go c.writer()
+	if !l.attach(c) {
+		c.graceful.Store(true)
+		c.sendJSON(ctlMsg{Type: "end", Reason: "session terminée"})
+		c.drop()
+		return
+	}
+	reason := "onglet fermé"
+	for {
+		op, data, err := conn.Read()
+		if err != nil {
+			if os.IsTimeout(err) || errors.Is(err, os.ErrDeadlineExceeded) {
+				reason = "connexion perdue"
+			}
+			break
+		}
+		if op == ws.OpText {
+			var m struct {
+				Type       string `json:"type"`
+				Cols, Rows uint
+			}
+			if json.Unmarshal(data, &m) != nil {
+				continue
+			}
+			switch {
+			case m.Type == "resize" && m.Cols > 0 && m.Rows > 0 && l.hasControl(c):
+				cs, rs := clamp(m.Cols, 20, 500, 100), clamp(m.Rows, 5, 200, 30)
+				_ = l.tty.Resize(l.ctx, cs, rs)
+				l.rec.Resize(cs, rs)
+			case m.Type == "take":
+				if l.take(c) {
+					s.Record(who, "ui:console.take", l.Instance, map[string]any{"recording": l.ID, "of": l.User}, nil)
+				}
+			}
+			continue
+		}
+		l.input(c, data)
+	}
+	if l.detach(c) {
+		s.Record(who, "ui:console.detach", l.Instance, map[string]any{"recording": l.ID, "of": l.User, "reason": reason, "view": view}, nil)
+	}
+	c.drop()
+}
+
 type liveView struct {
-	ID       string    `json:"id"`
-	Instance string    `json:"instance"`
-	User     string    `json:"user"`
-	UserName string    `json:"userName"`
-	Start    time.Time `json:"start"`
-	Watchers int       `json:"watchers"`
+	ID         string     `json:"id"`
+	Instance   string     `json:"instance"`
+	User       string     `json:"user"`
+	UserName   string     `json:"userName"`
+	Root       bool       `json:"root"`
+	Start      time.Time  `json:"start"`
+	Attached   int        `json:"attached"` // onglets interactifs attachés
+	Watchers   int        `json:"watchers"` // onglets en lecture seule imposée (supervision)
+	Controller string     `json:"controller,omitempty"`
+	Detached   *time.Time `json:"detachedSince,omitempty"`
+	ClosesAt   *time.Time `json:"closesAt,omitempty"` // fermeture automatique prévue si rien ne change
+	LastInput  time.Time  `json:"lastInput"`
+}
+
+func (s *Server) liveViewOf(l *liveSession) liveView {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	v := liveView{ID: l.ID, Instance: l.Instance, User: l.User, UserName: l.UserName, Root: l.Root, Start: l.Start, LastInput: l.lastInput.UTC()}
+	for c := range l.clients {
+		if c.view {
+			v.Watchers++
+		} else {
+			v.Attached++
+		}
+	}
+	if l.ctrl != nil {
+		v.Controller = l.ctrl.who.Name
+	}
+	var closes time.Time
+	if s.ConsoleIdle > 0 {
+		closes = l.lastInput.Add(s.ConsoleIdle)
+	}
+	if !l.detachedAt.IsZero() {
+		v.Detached = ptr(l.detachedAt.UTC())
+		if d := l.detachedAt.Add(s.ConsoleDetached); s.ConsoleDetached > 0 && (closes.IsZero() || d.Before(closes)) {
+			closes = d
+		}
+	}
+	if !closes.IsZero() {
+		v.ClosesAt = ptr(closes.UTC())
+	}
+	return v
 }
 
 func (s *Server) registerConsole(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/instances/{name}/console", s.console)
 	mux.HandleFunc("GET /api/console/sessions", s.liveSessions)
+	mux.HandleFunc("GET /api/console/sessions/{id}/attach", s.attachSession)
 	mux.HandleFunc("GET /api/console/sessions/{id}/watch", s.watchSession)
 	mux.HandleFunc("DELETE /api/console/sessions/{id}", s.killSession)
 	mux.HandleFunc("GET /api/recordings", s.listRecordings)
@@ -97,9 +464,7 @@ func queryUint(r *http.Request, k string) uint {
 	return uint(n)
 }
 
-// console ouvre un terminal dans l'instance, relié au navigateur par WebSocket.
-// Messages binaires : octets du terminal (saisie vers le serveur, sortie vers le
-// navigateur) ; messages texte du navigateur : {"type":"resize","cols":n,"rows":n}.
+// console ouvre une nouvelle session dans l'instance et y attache l'onglet (WebSocket).
 // Toute session est enregistrée ; on ne peut pas l'ouvrir sans enregistrement.
 func (s *Server) console(w http.ResponseWriter, r *http.Request) {
 	inst, c, ok := s.Instance(w, r)
@@ -130,13 +495,14 @@ func (s *Server) console(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusInternalServerError, "impossible d'ouvrir l'enregistrement : session refusée")
 		return
 	}
+	// La session ne dépend pas de la requête : elle survit à l'onglet.
 	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
 	tty, err := s.OpenTTY(ctx, instances.ContainerName(inst.Name), docker.TTYOpts{
 		Cmd: []string{"/bin/bash", "-l"}, User: user, WorkDir: "/work",
 		Env: []string{"TERM=xterm-256color", "LANG=C.UTF-8"}, Cols: cols, Rows: rows,
 	})
 	if err != nil {
+		cancel()
 		_, _ = rec.Close(nil)
 		s.Record(c, "ui:console.open", inst.Name, map[string]any{"recording": rec.ID(), "user": user}, err)
 		writeErr(w, http.StatusBadGateway, "terminal impossible : "+err.Error())
@@ -144,120 +510,25 @@ func (s *Server) console(w http.ResponseWriter, r *http.Request) {
 	}
 	conn, err := ws.Accept(w, r, nil)
 	if err != nil { // Accept a déjà répondu
+		cancel()
 		tty.Close()
 		_, _ = rec.Close(nil)
 		return
 	}
-	live := &liveSession{ID: rec.ID(), Instance: inst.Name, User: c.ID, UserName: c.Name, Start: time.Now().UTC(),
-		cancel: cancel, watchers: map[*ws.Conn]struct{}{}}
+	now := time.Now()
+	l := &liveSession{ID: rec.ID(), Instance: inst.Name, User: c.ID, UserName: c.Name, Root: asRoot, Start: now.UTC(),
+		owner: c, tty: tty, rec: rec, ctx: ctx, cancel: cancel, ended: make(chan struct{}),
+		clients: map[*consoleClient]struct{}{}, lastInput: now}
 	s.liveMu.Lock()
 	if s.live == nil {
 		s.live = map[string]*liveSession{}
 	}
-	s.live[live.ID] = live
+	s.live[l.ID] = l
 	s.liveMu.Unlock()
 	s.Record(c, "ui:console.open", inst.Name, map[string]any{"recording": rec.ID(), "inputRecorded": s.RecordInput, "user": user}, nil)
-
-	var wg sync.WaitGroup
-	// Terminal -> navigateur, enregistrement et superviseurs.
-	wg.Add(1)
-	go func() {
-		defer wg.Done()
-		defer cancel()
-		buf := make([]byte, 16<<10)
-		for {
-			n, err := tty.Read(buf)
-			if n > 0 {
-				rec.Output(buf[:n])
-				live.broadcast(buf[:n])
-				if conn.Write(ws.OpBinary, buf[:n]) != nil {
-					return
-				}
-			}
-			if err != nil {
-				return
-			}
-		}
-	}()
-	// Maintien de la connexion et fin sur annulation (terminal fermé, kill, arrêt).
-	go func() {
-		t := time.NewTicker(pingEvery)
-		defer t.Stop()
-		for {
-			select {
-			case <-ctx.Done():
-				conn.Close() // débloque la lecture ci-dessous
-				return
-			case <-t.C:
-				if conn.Ping() != nil {
-					cancel()
-					return
-				}
-			}
-		}
-	}()
-	// Navigateur -> terminal.
-	lastInput := time.Now()
-	reason := "fermée par l'utilisateur"
-	for {
-		_ = conn.SetReadDeadline(time.Now().Add(idleLimit))
-		op, data, err := conn.Read()
-		if err != nil {
-			if ctx.Err() != nil {
-				reason = "terminée (processus ou administrateur)"
-			} else if os.IsTimeout(err) || errors.Is(err, os.ErrDeadlineExceeded) {
-				reason = "inactivité"
-			}
-			break
-		}
-		if op == ws.OpText {
-			var m struct {
-				Type       string `json:"type"`
-				Cols, Rows uint
-			}
-			if json.Unmarshal(data, &m) == nil && m.Type == "resize" && m.Cols > 0 && m.Rows > 0 {
-				cs, rs := clamp(m.Cols, 20, 500, 100), clamp(m.Rows, 5, 200, 30)
-				_ = tty.Resize(ctx, cs, rs)
-				rec.Resize(cs, rs)
-			}
-			continue
-		}
-		if time.Since(lastInput) > idleLimit {
-			reason = "inactivité"
-			break
-		}
-		lastInput = time.Now()
-		rec.Input(data)
-		if _, err := tty.Write(data); err != nil {
-			break
-		}
-	}
-	cancel()
-	tty.Close()
-	wg.Wait()
-	conn.Close()
-
-	ectx, ecancel := context.WithTimeout(context.Background(), 3*time.Second)
-	code, cerr := tty.ExitCode(ectx)
-	ecancel()
-	var exit *int
-	if cerr == nil {
-		exit = &code
-	}
-	meta, rerr := rec.Close(exit)
-	s.liveMu.Lock()
-	delete(s.live, live.ID)
-	s.liveMu.Unlock()
-	live.mu.Lock()
-	for wc := range live.watchers {
-		go wc.Close()
-	}
-	live.mu.Unlock()
-	args := map[string]any{"recording": meta.ID, "sha256": meta.SHA256, "bytes": meta.Bytes, "reason": reason}
-	if exit != nil {
-		args["exitCode"] = *exit
-	}
-	s.Record(c, "ui:console.close", inst.Name, args, rerr)
+	go s.runSession(l)
+	go s.watchdog(l)
+	s.serveClient(l, c, conn, false)
 }
 
 func (s *Server) liveSessions(w http.ResponseWriter, r *http.Request) {
@@ -265,16 +536,18 @@ func (s *Server) liveSessions(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	out := []liveView{}
 	s.liveMu.Lock()
+	var ls []*liveSession
 	for _, l := range s.live {
 		if c.Admin || l.User == c.ID {
-			l.mu.Lock()
-			out = append(out, liveView{ID: l.ID, Instance: l.Instance, User: l.User, UserName: l.UserName, Start: l.Start, Watchers: len(l.watchers)})
-			l.mu.Unlock()
+			ls = append(ls, l)
 		}
 	}
 	s.liveMu.Unlock()
+	out := []liveView{}
+	for _, l := range ls {
+		out = append(out, s.liveViewOf(l))
+	}
 	writeJSON(w, http.StatusOK, out)
 }
 
@@ -282,6 +555,31 @@ func (s *Server) liveByID(id string) *liveSession {
 	s.liveMu.Lock()
 	defer s.liveMu.Unlock()
 	return s.live[id]
+}
+
+// attachSession rattache un onglet à une session en cours : son propriétaire ou un
+// administrateur. ?view=1 : en lecture seule (ne prend pas la main).
+func (s *Server) attachSession(w http.ResponseWriter, r *http.Request) {
+	c, ok := s.need(w, r)
+	if !ok {
+		return
+	}
+	l := s.liveByID(r.PathValue("id"))
+	if l == nil || (!c.Admin && l.User != c.ID) {
+		writeErr(w, http.StatusNotFound, "session introuvable ou terminée")
+		return
+	}
+	view := r.URL.Query().Get("view") == "1"
+	if !view && c.ReadOnly {
+		writeErr(w, http.StatusForbidden, "console réservée aux comptes qui peuvent agir")
+		return
+	}
+	conn, err := ws.Accept(w, r, nil)
+	if err != nil {
+		return
+	}
+	s.Record(c, "ui:console.attach", l.Instance, map[string]any{"recording": l.ID, "of": l.User, "view": view}, nil)
+	s.serveClient(l, c, conn, view)
 }
 
 // watchSession : supervision en lecture seule d'une session en cours (administrateurs).
@@ -300,21 +598,7 @@ func (s *Server) watchSession(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.Record(c, "ui:console.watch", l.Instance, map[string]any{"recording": l.ID, "of": l.User}, nil)
-	l.mu.Lock()
-	if len(l.tail) > 0 {
-		_ = conn.Write(ws.OpBinary, bytes.Clone(l.tail))
-	}
-	l.watchers[conn] = struct{}{}
-	l.mu.Unlock()
-	for { // lecture seule : on ignore ce que dit le superviseur, on attend sa fermeture
-		if _, _, err := conn.Read(); err != nil {
-			break
-		}
-	}
-	l.mu.Lock()
-	delete(l.watchers, conn)
-	l.mu.Unlock()
-	conn.Close()
+	s.serveClient(l, c, conn, true)
 }
 
 // killSession termine une console (son propriétaire ou un administrateur).
@@ -329,8 +613,34 @@ func (s *Server) killSession(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.Record(c, "ui:console.kill", l.Instance, map[string]any{"recording": l.ID, "of": l.User}, nil)
-	l.cancel()
+	l.stop("terminée par " + c.Name)
+	select { // la liste des sessions est à jour au retour
+	case <-l.ended:
+	case <-time.After(5 * time.Second):
+	}
 	w.WriteHeader(http.StatusNoContent)
+}
+
+// CloseConsoles termine toutes les sessions (arrêt du serveur) et attend leur clôture,
+// pour que les enregistrements soient finalisés avec leur empreinte.
+func (s *Server) CloseConsoles() {
+	s.liveMu.Lock()
+	var ls []*liveSession
+	for _, l := range s.live {
+		ls = append(ls, l)
+	}
+	s.liveMu.Unlock()
+	for _, l := range ls {
+		l.stop("arrêt du serveur")
+	}
+	deadline := time.After(8 * time.Second)
+	for _, l := range ls {
+		select {
+		case <-l.ended:
+		case <-deadline:
+			return
+		}
+	}
 }
 
 // --- Enregistrements -------------------------------------------------------------------------
