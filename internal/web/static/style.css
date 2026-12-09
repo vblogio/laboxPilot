@@ -63,22 +63,18 @@ p { margin: .4rem 0; }
 .topbar .path button:hover { background: var(--hover); }
 .topbar .path .current { font-weight: 600; }
 .topbar-tools { display: flex; align-items: center; gap: 4px; margin-left: auto; padding-left: 8px; border-left: 1px solid var(--border); }
-.icon-btn { width: 2rem; height: 2rem; padding: 0; justify-content: center; background: transparent; border-color: transparent; color: var(--fg); flex: none; }
+.icon-btn { display: inline-flex; align-items: center; width: 2rem; height: 2rem; padding: 0; justify-content: center; border: 1px solid transparent; border-radius: var(--radius-sm); background: transparent; border-color: transparent; color: var(--fg); flex: none; }
 .icon-btn:hover:not(:disabled) { background: var(--hover); color: var(--fg); }
 .icon-btn.on { background: var(--accent-soft); color: var(--accent); }
-.user-btn { gap: 8px; padding: 0 10px 0 5px; height: 2.25rem; border-radius: 999px; }
-.user-btn svg { color: var(--accent); }
-.avatar { width: 1.75rem; height: 1.75rem; border-radius: 50%; display: grid; place-items: center; background: var(--accent); color: var(--accent-fg); font-size: 12px; font-weight: 700; flex: none; }
-.user-name { max-width: 12rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.pill { display: inline-flex; align-items: center; padding: 1px 8px; border-radius: 999px; background: var(--panel); border: 1px solid var(--border); color: var(--muted); font-size: 11px; font-weight: 600; }
-.pill.mode-oidc { background: var(--accent-soft); border-color: transparent; color: var(--accent); }
-
-/* Menus */
-.menu-popup { position: fixed; z-index: 3500; min-width: 14rem; max-width: 20rem; padding: 5px; background: var(--panel); border: 1px solid var(--border); border-radius: var(--radius); box-shadow: var(--shadow-lg); }
-.menu-popup button, .menu-popup a { display: flex; align-items: center; gap: 10px; width: 100%; justify-content: flex-start; height: 2.2rem; padding: 0 10px; border: none; background: transparent; color: var(--fg); font-weight: 500; text-decoration: none; border-radius: var(--radius-sm); }
-.menu-popup button:hover, .menu-popup a:hover, .menu-popup button:focus-visible, .menu-popup a:focus-visible { background: var(--hover); outline: none; }
-.menu-popup hr { border: none; border-top: 1px solid var(--border); margin: 4px 0; }
-.menu-head { display: flex; flex-direction: column; padding: 6px 10px; }
+/* Utilisateur connecté, comme Excalicloud : cartouche du mode puis identifiant. */
+.whoami { display: inline-flex; align-items: center; gap: 6px; min-width: 0; max-width: 260px; margin: 0 4px; font-size: 12px; }
+.auth-tag { flex: none; padding: 1px 6px; border: 1px solid currentColor; border-radius: 4px; font: 600 11px/1.4 var(--mono); text-transform: uppercase; letter-spacing: .04em; }
+.auth-tag.oidc { color: #0b7285; background: #e3fafc; }
+.auth-tag.local { color: #e67700; background: #fff4e6; }
+:root[data-theme="dark"] .auth-tag.oidc { color: #66d9e8; background: rgb(102 217 232 / .12); }
+:root[data-theme="dark"] .auth-tag.local { color: #ffc078; background: rgb(255 192 120 / .12); }
+.user-id { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+@media (max-width: 640px) { .user-id { display: none; } }
 
 /* Composants */
 button, .btn { font: inherit; border: 1px solid var(--border); background: var(--panel-2); color: var(--fg); border-radius: var(--radius-sm); padding: 6px 12px; cursor: pointer; text-decoration: none; display: inline-flex; align-items: center; gap: 6px; }
@@ -142,7 +138,7 @@ dialog .df { padding: 12px 20px 16px; display: flex; gap: 8px; justify-content: 
 
 @media (max-width: 860px) {
   /* Logo seul, barre latérale en tiroir ouvert par le bouton de la barre du haut. */
-  .brand span, .user-name, .user-btn .pill { display: none; }
+  .brand span { display: none; }
   .topbar { padding: 0 8px; }
   .layout { grid-template-columns: minmax(0, 1fr); }
   .menu-btn.on { background: transparent; color: var(--fg); }

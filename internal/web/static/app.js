@@ -99,19 +99,14 @@ function confirmBox(title, text, label, extra) {
 }
 
 // Icônes de la barre du haut, reprises d'upandown (frontend/src/icons.tsx) : tracés Papicons 0.2.3
-// (MIT, Association Papillon) pour menu, info, paramètres, lune et déconnexion ; les autres dessinés
-// dans le même esprit. Couleur héritée (currentColor).
+// (MIT, Association Papillon) pour menu, paramètres, lune et déconnexion ; soleil dessiné dans le
+// même esprit. Couleur héritée (currentColor).
 const ICONS = {
   menu: {"k": "fill", "els": [["path", {"d": "M12 17c2.472 0 3.263.043 4.429.085 1.114.04 2.571.3 2.571 1.415s-1.457 1.375-2.571 1.415C15.263 19.957 14.472 20 12 20s-3.263-.043-4.429-.085C6.457 19.875 5 19.615 5 18.5s1.457-1.375 2.571-1.415C8.737 17.043 9.528 17 12 17M12 11c2.472 0 2.263.043 3.429.085 1.114.04 2.571.3 2.571 1.415s-1.457 1.375-2.571 1.415c-1.166.042-.957.085-3.429.085s-2.263-.043-3.429-.085C7.457 13.875 6 13.615 6 12.5s1.457-1.375 2.571-1.415C9.737 11.043 9.528 11 12 11M12 5c2.472 0 4.263.043 5.429.085 1.114.04 2.571.3 2.571 1.415s-1.457 1.375-2.571 1.415A152 152 0 0 1 12 8c-2.472 0-4.263-.043-5.429-.085C5.457 7.875 4 7.615 4 6.5s1.457-1.375 2.571-1.415C7.737 5.043 9.528 5 12 5"}]]},
-  info: {"k": "fill", "els": [["path", {"d": "M12 3c1.483 0 2.748.073 3.805.179 2.723.274 4.743 2.293 5.017 5.015C20.928 9.251 21 10.517 21 12s-.072 2.748-.178 3.805c-.274 2.723-2.294 4.743-5.017 5.016a38 38 0 0 1-3.805.18c-1.483 0-2.749-.073-3.805-.18-2.723-.274-4.742-2.293-5.016-5.016A38 38 0 0 1 3 12c0-1.483.073-2.749.179-3.806.274-2.722 2.293-4.741 5.016-5.015A38 38 0 0 1 12 3m0 8a1 1 0 0 0-1 1v5a1 1 0 1 0 2 0v-5a1 1 0 0 0-1-1m0-4a1 1 0 1 0 0 2 1 1 0 0 0 0-2", "fill-rule": "evenodd", "clip-rule": "evenodd"}]]},
   settings: {"k": "fill", "els": [["path", {"d": "M12 3c.593 0 1.309.202 1.892.412.66.238.99.948.822 1.63l-.183.746c-.098.4.114.809.47 1.016.357.207.814.184 1.112-.102l.555-.531c.508-.486 1.287-.557 1.824-.104.473.4 1.006.92 1.302 1.433.297.514.48 1.235.59 1.845.124.69-.328 1.33-1.002 1.527l-.739.215c-.396.115-.643.5-.643.913 0 .412.246.797.642.913l.741.216c.674.197 1.125.835 1 1.526-.11.61-.292 1.331-.589 1.845-.296.514-.829 1.032-1.302 1.433-.537.453-1.316.383-1.824-.103l-.555-.532c-.298-.286-.754-.31-1.112-.103-.356.207-.569.616-.47 1.016l.183.747c.167.682-.161 1.393-.822 1.63-.583.21-1.3.412-1.892.412-.594 0-1.309-.201-1.892-.411-.66-.238-.99-.949-.822-1.631l.182-.748c.098-.4-.114-.809-.47-1.015-.358-.206-.814-.183-1.112.103l-.554.532c-.508.486-1.288.556-1.824.103-.473-.4-1.006-.92-1.302-1.433-.297-.514-.48-1.235-.59-1.845-.125-.69.327-1.33 1-1.526l.74-.216c.396-.115.644-.5.644-.913 0-.412-.248-.798-.644-.913l-.74-.215c-.673-.196-1.124-.836-1-1.527.11-.61.293-1.331.59-1.845.296-.514.829-1.032 1.302-1.433.537-.453 1.316-.382 1.824.104l.554.531c.298.285.754.309 1.112.102.356-.207.568-.615.47-1.016l-.182-.746c-.167-.682.161-1.392.822-1.63.583-.21 1.298-.412 1.891-.412m0 6a3 3 0 1 0 0 6 3 3 0 0 0 0-6", "fill-rule": "evenodd", "clip-rule": "evenodd"}]]},
   moon: {"k": "fill", "els": [["path", {"d": "M11 3.857c.79 0 1 1.185.464 1.764a5.5 5.5 0 0 0 7.77 7.772c.58-.536 1.766-.325 1.766.464.003 4.97-4.03 8-9 8a9 9 0 0 1-9-9c0-4.97 3.03-9 8-9"}]]},
-  logout: {"k": "fill", "els": [["path", {"d": "M7.5 3c1.272 0 2.281.143 3.045.321 1.234.288 2.004 1.367 2.15 2.626q.069.582.131 1.346c.065.811-.634 1.47-1.443 1.38L11 8.634c-.884-.098-1.732.167-2.357.794-.626.623-.976 1.557-.976 2.539s.35 1.916.976 2.539c.625.626 1.473.891 2.357.794l.382-.041c.81-.089 1.512.568 1.448 1.382a38 38 0 0 1-.136 1.413c-.146 1.259-.916 2.338-2.15 2.626C9.78 20.857 8.772 21 7.5 21s-2.282-.143-3.045-.321c-1.234-.288-2.004-1.367-2.150-2.626C2.152 16.74 2 14.743 2 12s.152-4.74.305-6.053c.146-1.259.916-2.338 2.15-2.626C5.218 3.143 6.228 3 7.5 3m8.396 4.384a1 1 0 0 1 1.414 0l3.773 3.773a1 1 0 0 1 0 1.414l-3.773 3.773a1 1 0 0 1-1.414-1.414L17.824 13l-6.442.281L11 13.3a1.25 1.25 0 0 1-.943-.361c-.25-.25-.39-.603-.39-.972 0-.37.14-.722.39-.972s.59-.377.943-.361l.382.016 6.655.29-2.141-2.141a1 1 0 0 1 0-1.414"}]]},
+  logout: {"k": "fill", "els": [["path", {"d": "M7.5 3c1.272 0 2.281.143 3.045.321 1.234.288 2.004 1.367 2.15 2.626q.069.582.131 1.346c.065.811-.634 1.47-1.443 1.38L11 8.634c-.884-.098-1.732.167-2.357.794-.626.623-.976 1.557-.976 2.539s.35 1.916.976 2.539c.625.626 1.473.891 2.357.794l.382-.041c.81-.089 1.512.568 1.448 1.382a38 38 0 0 1-.136 1.413c-.146 1.259-.916 2.338-2.15 2.626C9.78 20.857 8.772 21 7.5 21s-2.282-.143-3.045-.321c-1.234-.288-2.004-1.367-2.15-2.626C2.152 16.74 2 14.743 2 12s.152-4.74.305-6.053c.146-1.259.916-2.338 2.15-2.626C5.218 3.143 6.228 3 7.5 3m8.396 4.384a1 1 0 0 1 1.414 0l3.773 3.773a1 1 0 0 1 0 1.414l-3.773 3.773a1 1 0 0 1-1.414-1.414L17.824 13l-6.442.281L11 13.3a1.25 1.25 0 0 1-.943-.361c-.25-.25-.39-.603-.39-.972 0-.37.14-.722.39-.972s.59-.377.943-.361l.382.016 6.655.29-2.141-2.141a1 1 0 0 1 0-1.414"}]]},
   sun: {"k": "fill", "els": [["circle", {"cx": "12", "cy": "12", "r": "4.5"}], ["path", {"d": "M12 2.5v1.5M12 20v1.5M2.5 12H4M20 12h1.5M5.3 5.3l1.05 1.05M17.65 17.65l1.05 1.05M5.3 18.7l1.05-1.05M17.65 6.35l1.05-1.05", "stroke": "currentColor", "stroke-width": "2.5", "stroke-linecap": "round"}]]},
-  shield: {"k": "fill", "els": [["path", {"d": "M11.3 2.7a2 2 0 0 1 1.4 0l6.5 2.4c.8.3 1.3 1 1.3 1.9V12c0 4.6-3.3 8.4-8 9.4a2.4 2.4 0 0 1-1 0c-4.7-1-8-4.8-8-9.4V7c0-.9.5-1.6 1.3-1.9z"}]]},
-  key: {"k": "line", "els": [["circle", {"cx": "8", "cy": "15.5", "r": "3.75"}], ["path", {"d": "M10.75 12.75 19 4.5M16.5 7l2.5 2.5M14 9.5l2 2"}]]},
-  users: {"k": "fill", "els": [["circle", {"cx": "9", "cy": "7.75", "r": "3.75"}], ["path", {"d": "M2.5 19a5.5 5.5 0 0 1 5.5-5.5h2a5.5 5.5 0 0 1 5.5 5.5v.5a1.5 1.5 0 0 1-1.5 1.5H4a1.5 1.5 0 0 1-1.5-1.5z"}], ["circle", {"cx": "16.5", "cy": "7.25", "r": "3"}], ["path", {"d": "M17 13.5h.5A4.5 4.5 0 0 1 22 18v1a1.5 1.5 0 0 1-1.5 1.5h-3.2c.13-.33.2-.69.2-1.07V19c0-2.1-.9-4-2.3-5.3.6-.13 1.2-.2 1.8-.2z"}]]},
-  journal: {"k": "line", "els": [["path", {"d": "M6 4h12v16H6zM9 8h6M9 12h6M9 16h3"}]]},
 };
 
 const SVGNS = "http://www.w3.org/2000/svg";
@@ -130,8 +125,6 @@ function icon(name, size = 16) {
   return svg;
 }
 
-const initials = (name) => (name || "").split(/[\s._@-]+/).filter(Boolean).slice(0, 2).map((p) => p[0].toUpperCase()).join("") || "?";
-
 // Thème : appliqué avant le premier rendu par /theme.js (pas de script en ligne), même clé ici.
 const THEME_KEY = "laboxpilot-theme";
 function applyTheme() {
@@ -145,13 +138,6 @@ function toggleTheme() {
   applyTheme();
 }
 
-// Mode de connexion de la session : fournisseur OIDC (nommé), compte local, ou sans authentification.
-function loginMode() {
-  if (me.mode === "none" || !me.user.provider) return { short: "Ouvert", long: "Sans authentification intégrée" };
-  if (me.user.provider === "oidc") return { short: "OIDC", long: `Fournisseur d'identité (OIDC)${me.oidcName ? " : " + me.oidcName : ""}` };
-  return { short: "Local", long: "Compte local" };
-}
-
 // Barre latérale repliée (écran large), mémorisée dans le navigateur comme dans upandown ;
 // sous 860 px elle devient un tiroir ouvert par le même bouton.
 const SIDEBAR_KEY = "laboxpilot-sidebar-hidden";
@@ -159,84 +145,8 @@ function sidebarHidden() {
   try { return localStorage.getItem(SIDEBAR_KEY) === "1"; } catch { return false; }
 }
 
-// Menu déroulant aligné sous son bouton (bord droit), refermé par un clic ailleurs, Échap,
-// un défilement, un redimensionnement ou le choix d'une entrée.
-let closeMenu = null;
-function popupMenu(anchor, items) {
-  if (closeMenu) { const same = closeMenu.anchor === anchor; closeMenu(); if (same) return; }
-  const menu = h("div", { class: "menu-popup", role: "menu" }, items);
-  menu.style.visibility = "hidden";
-  document.body.append(menu);
-  const a = anchor.getBoundingClientRect();
-  const M = 8;
-  let top = a.bottom + 4;
-  if (top + menu.offsetHeight > innerHeight - M) top = Math.max(M, a.top - 4 - menu.offsetHeight);
-  menu.style.top = `${top}px`;
-  menu.style.left = `${Math.min(Math.max(M, a.right - menu.offsetWidth), innerWidth - menu.offsetWidth - M)}px`;
-  menu.style.visibility = "";
-  anchor.setAttribute("aria-expanded", "true");
-  const entries = () => [...menu.querySelectorAll("button, a")];
-  const inside = (t) => t instanceof Node && (menu.contains(t) || anchor.contains(t));
-  const onDown = (ev) => { if (!inside(ev.target)) close(); };
-  const onKey = (ev) => {
-    if (ev.key === "Escape") { ev.preventDefault(); close(); anchor.focus(); }
-    else if (ev.key === "ArrowDown" || ev.key === "ArrowUp") {
-      const list = entries();
-      if (!list.length) return;
-      ev.preventDefault();
-      const i = list.indexOf(document.activeElement);
-      list[ev.key === "ArrowDown" ? (i + 1) % list.length : (i - 1 + list.length) % list.length].focus();
-    }
-  };
-  const onScroll = (ev) => { if (!(ev.target instanceof Node && menu.contains(ev.target))) close(); };
-  function close() {
-    menu.remove();
-    anchor.setAttribute("aria-expanded", "false");
-    document.removeEventListener("pointerdown", onDown, true);
-    document.removeEventListener("keydown", onKey, true);
-    document.removeEventListener("scroll", onScroll, true);
-    window.removeEventListener("resize", close);
-    closeMenu = null;
-  }
-  menu.addEventListener("click", (ev) => { if (ev.target.closest("button, a")) setTimeout(close); });
-  document.addEventListener("pointerdown", onDown, true);
-  document.addEventListener("keydown", onKey, true);
-  document.addEventListener("scroll", onScroll, true);
-  window.addEventListener("resize", close);
-  close.anchor = anchor;
-  closeMenu = close;
-  const first = entries()[0];
-  if (first) first.focus({ preventScroll: true });
-}
-
-function userMenu(anchor) {
-  const mode = loginMode();
-  const item = (ic, label, path) => h("button", { role: "menuitem", onclick: () => go(path) }, icon(ic), label);
-  popupMenu(anchor, [
-    h("div", { class: "menu-head" },
-      h("strong", {}, me.user.name),
-      h("small", { class: "muted" }, me.user.email || me.user.id),
-      h("small", { class: "muted" }, mode.long),
-      me.admin && me.mode !== "none" ? h("small", { class: "muted" }, "Administrateur") : null),
-    h("hr", {}),
-    item("settings", "Paramètres", "/account"),
-    item("key", "Jetons d'accès MCP", "/tokens"),
-    me.admin && me.mode !== "none" ? [h("hr", {}),
-      item("users", `Utilisateurs${me.pending ? ` (${me.pending} en attente)` : ""}`, "/users"),
-      item("journal", "Journal d'audit", "/audit")] : null,
-    me.logout ? [h("hr", {}), h("a", { role: "menuitem", href: me.logout }, icon("logout"), "Se déconnecter")] : null,
-  ]);
-}
-
-function aboutDialog() {
-  modal("À propos", h("div", {},
-    h("p", {}, h("strong", {}, "laBoxPilot")),
-    h("p", {}, "Version ", h("strong", {}, me.version || "inconnue"))),
-  (d) => [h("button", { class: "primary", onclick: () => d.close() }, "Fermer")]);
-}
-
-// Barre du haut, reprise d'upandown : bouton de la barre latérale, marque, chemin de la page,
-// puis À propos, Paramètres, thème clair/sombre et menu de l'utilisateur.
+// Barre du haut, reprise d'upandown/Excalicloud : bouton de la barre latérale, marque, chemin de
+// la page, puis thème clair/sombre, Paramètres, mode de connexion, utilisateur et déconnexion.
 function topbar(route, app, side, scrim) {
   const mobile = () => matchMedia("(max-width: 860px)").matches;
   const hidden = sidebarHidden();
@@ -284,15 +194,18 @@ function topbar(route, app, side, scrim) {
   };
   themeBtn.addEventListener("click", () => { toggleTheme(); syncTheme(); });
   syncTheme();
-  const mode = loginMode();
-  const userBtn = h("button", { class: "user-btn", "aria-haspopup": "menu", "aria-expanded": "false",
-    title: `${me.user.name} (${me.user.id}) · ${mode.long}` },
-    h("span", { class: "avatar" }, initials(me.user.name)),
-    h("span", { class: "user-name" }, me.user.name),
-    h("span", { class: "pill mode-" + (me.user.provider || "none") }, mode.short),
-    me.admin && me.mode !== "none" ? icon("shield", 14) : null,
-    me.pending ? h("small", { class: "badge acc" }, me.pending) : null);
-  userBtn.addEventListener("click", () => userMenu(userBtn));
+
+  // Utilisateur connecté, comme Excalicloud : cartouche du mode (oidc ou local) puis
+  // l'identifiant (e-mail en OIDC, nom en local), et le bouton de déconnexion.
+  const u = me.user;
+  const oidc = u.provider === "oidc";
+  const id = oidc ? (u.email || u.id) : u.name;
+  const who = u.email && u.email !== u.name ? `${u.name} (${u.email})` : u.name;
+  const whoami = me.mode === "none" ? null : h("span", { class: "whoami", title: `Connecté : ${who}${me.admin ? " · administrateur" : ""}` },
+    h("span", { class: "auth-tag " + (oidc ? "oidc" : "local") }, oidc ? "oidc" : "local"),
+    h("span", { class: "user-id" }, id));
+  const logout = me.logout ? h("a", { class: "icon-btn", href: me.logout, "aria-label": `Se déconnecter (${who})`,
+    title: `Connecté : ${who}\nCliquer pour se déconnecter` }, icon("logout")) : null;
 
   return h("header", { class: "topbar" },
     menuBtn,
@@ -300,12 +213,10 @@ function topbar(route, app, side, scrim) {
       h("img", { src: "/favicon.svg", alt: "" }), h("span", {}, "laBoxPilot")),
     path,
     h("div", { class: "topbar-tools" },
-      h("button", { class: "icon-btn", onclick: aboutDialog, "aria-label": "À propos", title: "À propos" }, icon("info")),
-      h("button", { class: "icon-btn", onclick: () => go("/account"), "aria-label": "Paramètres", title: "Paramètres" }, icon("settings")),
       themeBtn,
-      userBtn));
+      h("button", { class: "icon-btn", onclick: () => go("/account"), "aria-label": "Paramètres", title: "Paramètres" }, icon("settings")),
+      whoami, logout));
 }
-
 
 function mcpURL(name) { return `${(me.publicUrl || location.origin).replace(/\/$/, "")}/mcp/${name}`; }
 function mcpCommand(name, secret) {
@@ -370,7 +281,6 @@ async function render() {
   const scrim = h("div", { class: "scrim hidden" });
   const app = h("div", { class: "app" + (sidebarHidden() ? " sidebar-hidden" : "") });
   app.append(topbar(route, app, side, scrim), h("div", { class: "layout" }, scrim, side, main));
-  if (closeMenu) closeMenu();
   $app.replaceChildren(app);
   try { await route.view(main); } catch (e) { main.replaceChildren(h("div", { class: "banner bad" }, e.message)); }
 }
