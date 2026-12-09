@@ -14,6 +14,7 @@ import (
 	"regexp"
 	"slices"
 	"sort"
+	"strings"
 	"sync"
 	"time"
 
@@ -24,6 +25,8 @@ var (
 	ErrNotFound = errors.New("instance introuvable")
 	ErrExists   = errors.New("une instance porte déjà ce nom")
 	ErrInvalid  = errors.New("paramètre invalide")
+	// ErrImageMissing : l'image de la distribution n'est pas construite sur l'hôte Docker.
+	ErrImageMissing = errors.New("image d'instance absente")
 )
 
 // Outils MCP connus et activés par défaut.
@@ -196,6 +199,12 @@ func (m *Manager) List() []Instance {
 	return out
 }
 
+// isNoSuchImage reconnaît l'erreur de Docker quand l'image du conteneur est absente.
+func isNoSuchImage(err error) bool {
+	var de *docker.Error
+	return errors.As(err, &de) && de.Status == 404 && strings.Contains(strings.ToLower(de.Message), "no such image")
+}
+
 func invalid(format string, a ...any) error {
 	return fmt.Errorf("%w : %s", ErrInvalid, fmt.Sprintf(format, a...))
 }
@@ -260,6 +269,10 @@ func (m *Manager) Create(ctx context.Context, name, distro string, o Options) (I
 	}
 	if _, err := m.eng.CreateContainer(ctx, ContainerName(name), spec); err != nil {
 		rollback(false)
+		if isNoSuchImage(err) {
+			return Instance{}, fmt.Errorf("%w : %s n'existe pas sur l'hôte Docker. Les images se construisent "+
+				"au déploiement (docker compose up -d), ou à la main : docker compose build image-debian image-ubuntu", ErrImageMissing, image)
+		}
 		return Instance{}, err
 	}
 	if err := m.eng.StartContainer(ctx, ContainerName(name)); err != nil {

@@ -22,8 +22,7 @@ Chaque instance a son conteneur, son réseau Docker et son volume. Le serveur ne
 
 ```bash
 cp .env.example .env                          # adapter PUBLIC_URL
-docker compose --profile images build         # images d'instances (debian, ubuntu)
-docker compose up -d --build                  # serveur + proxy
+docker compose up -d --build                  # images d'instances (debian, ubuntu), serveur + proxy
 docker compose exec laboxpilot /laboxpilot instance create dev --distro debian
 docker compose exec laboxpilot /laboxpilot token create --name claude --instance dev --ttl 720h
 ```

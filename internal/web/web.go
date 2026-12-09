@@ -363,6 +363,9 @@ func instanceErr(w http.ResponseWriter, err error) {
 		writeErr(w, http.StatusConflict, err.Error())
 	case errors.Is(err, instances.ErrInvalid):
 		writeErr(w, http.StatusBadRequest, err.Error())
+	case errors.Is(err, instances.ErrImageMissing):
+		slog.Error("instance", "err", err)
+		writeErr(w, http.StatusServiceUnavailable, err.Error())
 	default:
 		slog.Error("instance", "err", err)
 		writeErr(w, http.StatusBadGateway, "Docker a refusé l'opération : "+err.Error())
