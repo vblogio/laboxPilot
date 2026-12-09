@@ -1,0 +1,9 @@
+# Surcouche pour un poste sans Traefik (test local) : publie le port et quitte traefik-net.
+# Le réseau « backend » est interne (sans publication de port possible) : le service
+# rejoint aussi le réseau par défaut, qui porte le port publié.
+# Activée par COMPOSE_FILE=docker-compose.yml:docker-compose.local.yml dans .env.
+services:
+  laboxpilot:
+    ports:
+      - "${LABOXPILOT_PORT:-8091}:8080"
+    networks: !override [default, backend]

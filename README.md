@@ -1,0 +1,109 @@
+# laBoxPilot
+
+Environnements de travail isolés pour Claude, pilotés par **MCP** : un conteneur durci par instance (Debian ou Ubuntu), un volume `/work` persistant, des jetons limités à certaines instances et un journal d'audit chaîné.
+
+> **État : M1 (noyau), validé sur un vrai Docker et avec un vrai client MCP.** Docker Desktop : 78 vérifications de bout en bout (`scripts/smoke.sh`). Claude Code 2.1.332 (`scripts/client-test.sh`) a exécuté des commandes, écrit et relu un fichier, listé un dossier et vu sa traversée de chemin refusée, avec les seuls outils du serveur. Une CLI crée les instances et les jetons ; Claude les utilise par MCP. Pas encore d'interface web, de console, d'OIDC ni de connecteur OAuth claude.ai : voir [SPEC.md](SPEC.md) pour la suite (M2 à M6). Non testé : un hôte Linux, Traefik, claude.ai.
+
+## Fonctionnement
+
+```
+Claude --HTTPS + jeton--> /mcp/<instance> (laBoxPilot) --API Docker--> docker-proxy --> Docker
+                                                                       |
+                                              conteneur « laboxpilot-<instance> » (agent, non-root, /work)
+```
+
+Chaque instance a son conteneur, son réseau Docker et son volume. Le serveur ne reçoit jamais le socket Docker, seulement un proxy filtrant.
+
+## Démarrage
+
+```bash
+cp .env.example .env                          # adapter PUBLIC_URL
+docker compose --profile images build         # images d'instances (debian, ubuntu)
+docker compose up -d --build                  # serveur + proxy
+docker compose exec laboxpilot /laboxpilot instance create dev --distro debian
+docker compose exec laboxpilot /laboxpilot token create --name claude --instance dev --ttl 720h
+```
+
+`token create` affiche le jeton **une seule fois** (il n'est conservé que haché) et la ligne à copier dans Claude Code :
+
+```bash
+claude mcp add --transport http vm-dev https://laboxpilot.example.org/mcp/dev \
+  --header "Authorization: Bearer lbp_..."
+```
+
+Sur un poste sans Traefik : `COMPOSE_FILE=docker-compose.yml:docker-compose.local.yml` dans `.env` (port 8091).
+Le dossier `./data` doit appartenir à l'utilisateur 65532 : `chown -R 65532:65532 ./data`.
+
+## CLI
+
+| Commande | Rôle |
+|---|---|
+| `instance create <nom> [--distro debian\|ubuntu] [--memory Mo] [--cpus N] [--pids N] [--tools ...]` | crée et démarre une instance |
+| `instance list`, `start`, `stop <nom>` | état et cycle de vie |
+| `instance rm <nom> [--purge]` | supprime l'instance ; avec `--purge`, aussi son volume `/work` (irréversible) |
+| `token create --name <nom> --instance <a,b\|*> [--ttl 720h]` | crée un jeton limité aux instances données |
+| `token list`, `token revoke <id>` | gestion des jetons |
+| `audit verify` | contrôle la chaîne du journal d'audit |
+| `audit show [-n 20]` | affiche les derniers appels (jeton, instance, outil, code de sortie, arguments) |
+
+Les commandes se lancent dans le conteneur : `docker compose exec laboxpilot /laboxpilot <commande>`. Le serveur relit les fichiers modifiés par la CLI sans redémarrer.
+
+## Outils MCP
+
+| Outil | Rôle |
+|---|---|
+| `exec` | commande `bash -lc` en tant que `agent` dans `/work`, délai 120 s par défaut (900 s au plus), sortie bornée |
+| `read_file` | lit un fichier de `/work` (UTF-8 ou base64, 5 Mio au plus) |
+| `write_file` | écrit un fichier dans `/work` (droits, dossiers créés, `overwrite`) |
+| `list_dir` | liste un dossier de `/work` |
+
+Les outils de fichiers sont confinés à `/work` ; `exec` ne l'est pas : c'est un shell complet dans le conteneur. Chaque instance peut restreindre sa liste d'outils (`--tools read_file,list_dir` pour une instance en lecture seule).
+
+## Sécurité
+
+- **Jetons** : 256 bits, conservés hachés (SHA-256) dans `data/.tokens.json` (0600), limités à des instances, expiration possible, révocables.
+- **Instances** : utilisateur non-root, toutes les capacités retirées, `no-new-privileges`, jamais `--privileged`, `init`, limites de mémoire, de CPU et de processus, journaux Docker bornés.
+- **Journal d'audit** (`data/audit/audit.jsonl`, 0600) : un appel d'outil par ligne, chaînée à la précédente par SHA-256. Le contenu des fichiers écrits n'y figure jamais, les commandes y sont tronquées à 500 caractères. `laboxpilot audit verify` détecte une modification, une suppression ou une insertion. Le serveur refuse de démarrer sur un journal altéré.
+- **Conteneur du serveur** : distroless, non-root, système de fichiers en lecture seule, `cap_drop: [ALL]`.
+
+### Limites connues du M1
+
+- **Le proxy Docker filtre par route, pas par contenu.** `docker-socket-proxy` autorise ou refuse « créer un conteneur », mais ne regarde pas ce qu'on lui demande de créer. Un serveur laBoxPilot compromis pourrait donc demander un conteneur privilégié et en sortir. Le code n'en crée jamais, mais ce n'est pas une barrière technique.
+- **Les instances voient le réseau local.** Chaque instance a son réseau Docker et sort sur Internet, mais rien n'empêche encore d'atteindre le LAN ou d'autres machines. À filtrer côté hôte (voir ci-dessous).
+- **L'audit est écrit après l'appel.** Si le serveur s'arrête pendant une commande, celle-ci peut manquer au journal.
+- **Pas de connecteur claude.ai (OAuth) ni d'OIDC** : l'accès se fait avec un jeton en en-tête, par exemple depuis Claude Code.
+
+### Durcissement recommandé
+
+1. **Docker rootless dédié aux instances** : faire tourner un second démon Docker sans privilèges (utilisateur non-root) et pointer `docker-proxy` dessus. Un conteneur évadé ou un serveur compromis n'obtient alors que les droits de cet utilisateur, pas ceux de root.
+2. **Filtrer le réseau des instances** : fixer un `default-address-pools` dédié dans `daemon.json` et refuser depuis ces plages l'accès aux réseaux privés de l'hôte, par exemple avec une règle `iptables` dans la chaîne `DOCKER-USER`. À adapter à votre réseau et à tester avant de s'y fier.
+3. **TLS** devant le service (Traefik, Caddy, nginx) et rien d'autre d'exposé que `/mcp/<instance>`.
+
+## Développement
+
+```bash
+go vet ./... && go test ./...        # sans Docker ni port réseau : l'API Docker est simulée
+bash scripts/smoke.sh                # de bout en bout avec un vrai Docker (compose, instances, MCP, audit)
+KEEP=1 bash scripts/smoke.sh         # idem, sans nettoyer la pile à la fin
+bash scripts/client-test.sh          # Claude Code (claude -p) contre la pile gardée en place
+bash scripts/smoke.sh clean          # supprime la pile de test
+go run ./cmd/laboxpilot token list   # DATA_DIR=./.devdata pour un dossier local
+```
+
+`smoke.sh` travaille sur une copie dans `~/laboxpilot-smoke` (Docker Desktop refuse parfois les bind mounts sous `~/Documents`), n'utilise que ses propres noms (instances `smoke` et `ubu`, port 8091) et ne conserve que les images construites.
+
+Bibliothèque standard de Go uniquement, aucune dépendance. Le client Docker (`internal/docker`) parle HTTP à `DOCKER_HOST` (socket unix ou TCP).
+
+## Variables
+
+| Variable | Défaut | Rôle |
+|---|---|---|
+| `LISTEN_ADDR` / `DATA_DIR` | `:8080` / `/data` | écoute et volume |
+| `DOCKER_HOST` | `unix:///var/run/docker.sock` | API Docker (le compose utilise `tcp://docker-proxy:2375`) |
+| `PUBLIC_URL` | `http://localhost:8080` | URL affichée par `token create` |
+| `IMAGE_DEBIAN` / `IMAGE_UBUNTU` | `laboxpilot/debian:13` / `laboxpilot/ubuntu:24.04` | images des instances |
+| `MAX_BODY_MB` / `MAX_OUTPUT_KB` | `8` / `256` | taille d'une requête, sortie conservée par commande |
+
+## Licence
+
+Apache 2.0, voir [LICENSE](LICENSE) et [NOTICE](NOTICE). Parties adaptées d'Excalicloud et d'Upandown (MIT, vLab-BZH), voir [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).

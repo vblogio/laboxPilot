@@ -1,0 +1,410 @@
+// Commande laboxpilot : serveur MCP d'instances de travail et petite CLI
+// d'administration (instances, jetons, journal d'audit).
+//
+//	laboxpilot [serve]                         démarre le serveur
+//	laboxpilot healthcheck                     sonde (pour Docker)
+//	laboxpilot instance create|list|start|stop|rm ...
+//	laboxpilot token create|list|revoke ...
+//	laboxpilot audit verify
+package main
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"flag"
+	"fmt"
+	"log/slog"
+	"net/http"
+	"os"
+	"os/signal"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"syscall"
+	"text/tabwriter"
+	"time"
+
+	"github.com/vLab-BZH/laboxpilot/internal/audit"
+	"github.com/vLab-BZH/laboxpilot/internal/docker"
+	"github.com/vLab-BZH/laboxpilot/internal/instances"
+	"github.com/vLab-BZH/laboxpilot/internal/mcp"
+	"github.com/vLab-BZH/laboxpilot/internal/tokens"
+)
+
+var version = "dev"
+
+type config struct {
+	Listen      string
+	DataDir     string
+	DockerHost  string
+	PublicURL   string
+	Images      map[string]string
+	MaxBodyMB   int
+	MaxOutputKB int
+}
+
+func env(key, def string) string {
+	if v := os.Getenv(key); v != "" {
+		return v
+	}
+	return def
+}
+
+func envInt(key string, def int) int {
+	if v, err := strconv.Atoi(os.Getenv(key)); err == nil && v > 0 {
+		return v
+	}
+	return def
+}
+
+func loadConfig() config {
+	return config{
+		Listen:     env("LISTEN_ADDR", ":8080"),
+		DataDir:    env("DATA_DIR", "/data"),
+		DockerHost: env("DOCKER_HOST", "unix:///var/run/docker.sock"),
+		PublicURL:  strings.TrimRight(env("PUBLIC_URL", "http://localhost:8080"), "/"),
+		Images: map[string]string{
+			"debian": env("IMAGE_DEBIAN", "laboxpilot/debian:13"),
+			"ubuntu": env("IMAGE_UBUNTU", "laboxpilot/ubuntu:24.04"),
+		},
+		MaxBodyMB:   envInt("MAX_BODY_MB", 8),
+		MaxOutputKB: envInt("MAX_OUTPUT_KB", 256),
+	}
+}
+
+func fatal(err error) {
+	fmt.Fprintln(os.Stderr, "erreur :", err)
+	os.Exit(1)
+}
+
+const usage = `usage : laboxpilot <commande>
+
+  serve                                         démarre le serveur (défaut)
+  healthcheck                                   sonde de santé
+  instance create <nom> [--distro debian|ubuntu] [--memory Mo] [--cpus N] [--pids N]
+                        [--tools exec,read_file,...] [--description texte]
+  instance list | start <nom> | stop <nom> | rm <nom> [--purge]
+  token create --name <nom> --instance <nom,...|*> [--ttl 720h]
+  token list | revoke <id>
+  audit verify | show [-n 20]
+  version
+`
+
+func main() {
+	args := os.Args[1:]
+	cmd := "serve"
+	if len(args) > 0 && !strings.HasPrefix(args[0], "-") {
+		cmd, args = args[0], args[1:]
+	}
+	switch cmd {
+	case "serve":
+		serve()
+	case "healthcheck":
+		healthcheck()
+	case "instance":
+		instanceCmd(args)
+	case "token":
+		tokenCmd(args)
+	case "audit":
+		auditCmd(args)
+	case "version":
+		fmt.Println(version)
+	case "help":
+		fmt.Print(usage)
+	default:
+		fmt.Fprint(os.Stderr, usage)
+		os.Exit(2)
+	}
+}
+
+func serve() {
+	cfg := loadConfig()
+	if err := os.MkdirAll(cfg.DataDir, 0o700); err != nil {
+		fatal(err)
+	}
+	eng, err := docker.New(cfg.DockerHost)
+	if err != nil {
+		fatal(err)
+	}
+	mgr, err := instances.Open(cfg.DataDir, eng, cfg.Images)
+	if err != nil {
+		fatal(err)
+	}
+	tk, err := tokens.Open(cfg.DataDir)
+	if err != nil {
+		fatal(err)
+	}
+	al, err := audit.Open(filepath.Join(cfg.DataDir, "audit", "audit.jsonl"))
+	if err != nil {
+		fatal(err)
+	}
+	defer al.Close()
+
+	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
+	defer stop()
+	pctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	if err := eng.Ping(pctx); err != nil {
+		slog.Warn("Docker injoignable au démarrage", "host", cfg.DockerHost, "err", err)
+	}
+	cancel()
+
+	srv := &mcp.Server{
+		Instances: mgr, Runner: eng, Tokens: tk, Audit: al, Version: version,
+		MaxBody: int64(cfg.MaxBodyMB) << 20, MaxOutput: cfg.MaxOutputKB << 10,
+	}
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) { fmt.Fprintln(w, "ok") })
+	mux.Handle("/mcp/{instance}", srv)
+	hs := &http.Server{
+		Addr: cfg.Listen, ReadHeaderTimeout: 10 * time.Second,
+		Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("X-Content-Type-Options", "nosniff")
+			mux.ServeHTTP(w, r)
+		}),
+	}
+	go func() {
+		<-ctx.Done()
+		sctx, c := context.WithTimeout(context.Background(), 10*time.Second)
+		defer c()
+		_ = hs.Shutdown(sctx)
+	}()
+	slog.Info("laBoxPilot démarré", "version", version, "listen", cfg.Listen, "instances", len(mgr.List()))
+	if err := hs.ListenAndServe(); err != nil && err != http.ErrServerClosed {
+		fatal(err)
+	}
+}
+
+func healthcheck() {
+	addr := loadConfig().Listen
+	if strings.HasPrefix(addr, ":") {
+		addr = "127.0.0.1" + addr
+	}
+	c := http.Client{Timeout: 4 * time.Second}
+	resp, err := c.Get("http://" + addr + "/healthz")
+	if err != nil || resp.StatusCode != http.StatusOK {
+		os.Exit(1)
+	}
+}
+
+// parse analyse les options même placées après les arguments positionnels
+// (« instance create dev --distro ubuntu ») et renvoie ces derniers.
+func parse(fs *flag.FlagSet, args []string) []string {
+	var pos []string
+	for {
+		_ = fs.Parse(args)
+		if fs.NArg() == 0 {
+			return pos
+		}
+		pos = append(pos, fs.Arg(0))
+		args = fs.Args()[1:]
+	}
+}
+
+func split(s string) []string {
+	var out []string
+	for _, p := range strings.Split(s, ",") {
+		if p = strings.TrimSpace(p); p != "" {
+			out = append(out, p)
+		}
+	}
+	return out
+}
+
+func manager() (*instances.Manager, config) {
+	cfg := loadConfig()
+	if err := os.MkdirAll(cfg.DataDir, 0o700); err != nil {
+		fatal(err)
+	}
+	eng, err := docker.New(cfg.DockerHost)
+	if err != nil {
+		fatal(err)
+	}
+	m, err := instances.Open(cfg.DataDir, eng, cfg.Images)
+	if err != nil {
+		fatal(err)
+	}
+	return m, cfg
+}
+
+func instanceCmd(args []string) {
+	if len(args) == 0 {
+		fmt.Fprint(os.Stderr, usage)
+		os.Exit(2)
+	}
+	sub, args := args[0], args[1:]
+	fs := flag.NewFlagSet("instance "+sub, flag.ExitOnError)
+	distro := fs.String("distro", "debian", "distribution (debian, ubuntu)")
+	memory := fs.Int("memory", 0, "mémoire en Mo (défaut 2048)")
+	cpus := fs.Float64("cpus", 0, "CPU (défaut 2)")
+	pids := fs.Int64("pids", 0, "nombre maximal de processus (défaut 512)")
+	tools := fs.String("tools", "", "outils MCP activés, séparés par des virgules (défaut : tous)")
+	desc := fs.String("description", "", "description")
+	purge := fs.Bool("purge", false, "supprimer aussi le volume /work (irréversible)")
+	pos := parse(fs, args)
+	m, _ := manager()
+	ctx := context.Background()
+	need := func() string {
+		if len(pos) != 1 {
+			fatal(fmt.Errorf("un nom d'instance est attendu"))
+		}
+		return pos[0]
+	}
+	switch sub {
+	case "create":
+		inst, err := m.Create(ctx, need(), *distro, instances.Options{
+			Description: *desc, MemoryMB: *memory, CPUs: *cpus, Pids: *pids, Tools: split(*tools),
+		})
+		if err != nil {
+			fatal(err)
+		}
+		fmt.Printf("instance %q créée et démarrée (%s, %d Mo, %g CPU)\n", inst.Name, inst.Image, inst.MemoryMB, inst.CPUs)
+	case "list":
+		w := tabwriter.NewWriter(os.Stdout, 0, 4, 2, ' ', 0)
+		fmt.Fprintln(w, "NOM\tÉTAT\tDISTRIBUTION\tMÉMOIRE\tCPU\tOUTILS")
+		for _, i := range m.List() {
+			st, err := m.Status(ctx, i.Name)
+			if err != nil {
+				st = "?"
+			}
+			fmt.Fprintf(w, "%s\t%s\t%s\t%d Mo\t%g\t%s\n", i.Name, st, i.Distro, i.MemoryMB, i.CPUs, strings.Join(i.EnabledTools(), ","))
+		}
+		w.Flush()
+	case "start":
+		if err := m.Start(ctx, need()); err != nil {
+			fatal(err)
+		}
+	case "stop":
+		if err := m.Stop(ctx, need()); err != nil {
+			fatal(err)
+		}
+	case "rm":
+		if err := m.Remove(ctx, need(), *purge); err != nil {
+			fatal(err)
+		}
+		if *purge {
+			fmt.Println("instance et volume /work supprimés")
+		} else {
+			fmt.Println("instance supprimée ; le volume /work est conservé (--purge pour le supprimer)")
+		}
+	default:
+		fmt.Fprint(os.Stderr, usage)
+		os.Exit(2)
+	}
+}
+
+func tokenCmd(args []string) {
+	if len(args) == 0 {
+		fmt.Fprint(os.Stderr, usage)
+		os.Exit(2)
+	}
+	sub, args := args[0], args[1:]
+	fs := flag.NewFlagSet("token "+sub, flag.ExitOnError)
+	name := fs.String("name", "", "nom du jeton")
+	inst := fs.String("instance", "", "instances autorisées, séparées par des virgules, ou * pour toutes")
+	ttl := fs.Duration("ttl", 0, "durée de validité (ex. 720h ; défaut : sans expiration)")
+	pos := parse(fs, args)
+	cfg := loadConfig()
+	if err := os.MkdirAll(cfg.DataDir, 0o700); err != nil {
+		fatal(err)
+	}
+	st, err := tokens.Open(cfg.DataDir)
+	if err != nil {
+		fatal(err)
+	}
+	switch sub {
+	case "create":
+		scope := split(*inst)
+		secret, info, err := st.Create(*name, scope, *ttl)
+		if err != nil {
+			fatal(err)
+		}
+		fmt.Printf("Jeton %q créé (affiché une seule fois, conservez-le) :\n\n  %s\n\n", info.Name, secret)
+		for _, s := range scope {
+			if s == tokens.Any {
+				fmt.Printf("URL : %s/mcp/<instance>\n", cfg.PublicURL)
+				continue
+			}
+			fmt.Printf("URL : %s/mcp/%s\n", cfg.PublicURL, s)
+		}
+		fmt.Printf("\nClaude Code : claude mcp add --transport http <nom> <URL> --header \"Authorization: Bearer %s\"\n", secret)
+	case "list":
+		w := tabwriter.NewWriter(os.Stdout, 0, 4, 2, ' ', 0)
+		fmt.Fprintln(w, "ID\tNOM\tINSTANCES\tCRÉÉ\tEXPIRE\tDERNIER USAGE")
+		for _, t := range st.List() {
+			exp, last := "jamais", "jamais"
+			if !t.Expires.IsZero() {
+				exp = t.Expires.Format("2006-01-02 15:04")
+			}
+			if !t.LastUsed.IsZero() {
+				last = t.LastUsed.Format("2006-01-02 15:04")
+			}
+			fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\t%s\n", t.ID, t.Name, strings.Join(t.Scope, ","), t.Created.Format("2006-01-02 15:04"), exp, last)
+		}
+		w.Flush()
+	case "revoke":
+		if len(pos) != 1 {
+			fatal(fmt.Errorf("un identifiant de jeton est attendu (token list)"))
+		}
+		if err := st.Revoke(pos[0]); err != nil {
+			fatal(err)
+		}
+		fmt.Println("jeton révoqué")
+	default:
+		fmt.Fprint(os.Stderr, usage)
+		os.Exit(2)
+	}
+}
+
+func auditCmd(args []string) {
+	if len(args) == 0 {
+		fmt.Fprint(os.Stderr, usage)
+		os.Exit(2)
+	}
+	sub, args := args[0], args[1:]
+	fs := flag.NewFlagSet("audit "+sub, flag.ExitOnError)
+	last := fs.Int("n", 20, "nombre d'entrées affichées (0 : toutes)")
+	parse(fs, args)
+	file := filepath.Join(loadConfig().DataDir, "audit", "audit.jsonl")
+	if _, err := os.Stat(file); os.IsNotExist(err) {
+		fmt.Println("0 entrée : aucun appel enregistré pour l'instant")
+		return
+	}
+	switch sub {
+	case "verify":
+		n, err := audit.Verify(file)
+		if err != nil {
+			fatal(fmt.Errorf("%s : %w", file, err))
+		}
+		fmt.Printf("%d entrées, chaîne intacte\n", n)
+	case "show":
+		events, err := audit.Read(file, *last)
+		if err != nil {
+			fatal(err)
+		}
+		for _, e := range events {
+			status := "ok"
+			if !e.OK {
+				status = "ERREUR"
+			}
+			exit := ""
+			if e.ExitCode != nil {
+				exit = fmt.Sprintf(" exit=%d", *e.ExitCode)
+			}
+			var ab bytes.Buffer
+			enc := json.NewEncoder(&ab)
+			enc.SetEscapeHTML(false)
+			_ = enc.Encode(e.Args)
+			args := strings.TrimSpace(ab.String())
+			fmt.Printf("%s  %s  %s  %s  %s%s  %dms  %s", e.Time.Local().Format("2006-01-02 15:04:05"),
+				e.TokenName, e.Instance, e.Tool, status, exit, e.DurationMs, args)
+			if e.Error != "" {
+				fmt.Printf("  erreur=%q", e.Error)
+			}
+			fmt.Println()
+		}
+	default:
+		fmt.Fprint(os.Stderr, usage)
+		os.Exit(2)
+	}
+}

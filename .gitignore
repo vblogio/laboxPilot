@@ -1,0 +1,6 @@
+/data/
+/.devdata/
+/bin/
+/.env
+.DS_Store
+/.claude/

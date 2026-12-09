@@ -1,0 +1,414 @@
+// Package docker est un client minimal de l'API Docker Engine, écrit sur la
+// bibliothèque standard (HTTP sur socket unix ou TCP, par exemple vers un
+// docker-socket-proxy). Il ne couvre que ce dont laboxpilot a besoin : réseaux,
+// conteneurs, volumes, exec et copie de fichiers.
+package docker
+
+import (
+	"archive/tar"
+	"bytes"
+	"context"
+	"encoding/binary"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net"
+	"net/http"
+	"net/url"
+	"path"
+	"strings"
+	"time"
+)
+
+// Client parle à l'API Docker.
+type Client struct {
+	base string
+	hc   *http.Client
+}
+
+// New crée un client pour host : unix:///var/run/docker.sock ou tcp://hôte:2375.
+func New(host string) (*Client, error) {
+	u, err := url.Parse(host)
+	if err != nil {
+		return nil, fmt.Errorf("DOCKER_HOST invalide : %w", err)
+	}
+	switch u.Scheme {
+	case "unix":
+		sock := u.Path
+		tr := &http.Transport{DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
+			var d net.Dialer
+			return d.DialContext(ctx, "unix", sock)
+		}}
+		return &Client{base: "http://docker", hc: &http.Client{Transport: tr}}, nil
+	case "tcp", "http":
+		return &Client{base: "http://" + u.Host, hc: &http.Client{}}, nil
+	}
+	return nil, fmt.Errorf("DOCKER_HOST : schéma %q non pris en charge (unix ou tcp)", u.Scheme)
+}
+
+// NewWithTransport crée un client sur un transport donné (tests).
+func NewWithTransport(rt http.RoundTripper) *Client {
+	return &Client{base: "http://docker", hc: &http.Client{Transport: rt}}
+}
+
+// Error est une réponse d'erreur de l'API Docker.
+type Error struct {
+	Status  int
+	Message string
+}
+
+func (e *Error) Error() string { return fmt.Sprintf("docker : %s (HTTP %d)", e.Message, e.Status) }
+
+// IsNotFound indique une ressource absente (HTTP 404).
+func IsNotFound(err error) bool {
+	var e *Error
+	return errors.As(err, &e) && e.Status == http.StatusNotFound
+}
+
+func (c *Client) do(ctx context.Context, method, p string, q url.Values, body io.Reader, ctype string) (*http.Response, error) {
+	u := c.base + p
+	if len(q) > 0 {
+		u += "?" + q.Encode()
+	}
+	req, err := http.NewRequestWithContext(ctx, method, u, body)
+	if err != nil {
+		return nil, err
+	}
+	if ctype != "" {
+		req.Header.Set("Content-Type", ctype)
+	}
+	resp, err := c.hc.Do(req)
+	if err != nil {
+		return nil, err
+	}
+	if resp.StatusCode >= 400 {
+		defer resp.Body.Close()
+		b, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
+		var m struct {
+			Message string `json:"message"`
+		}
+		_ = json.Unmarshal(b, &m)
+		if m.Message == "" {
+			m.Message = strings.TrimSpace(string(b))
+		}
+		return nil, &Error{Status: resp.StatusCode, Message: m.Message}
+	}
+	return resp, nil
+}
+
+// call envoie in (JSON) et décode la réponse dans out. Les codes 204 et 304
+// (déjà démarré, déjà arrêté) sont des succès sans corps.
+func (c *Client) call(ctx context.Context, method, p string, q url.Values, in, out any) error {
+	var body io.Reader
+	ctype := ""
+	if in != nil {
+		b, err := json.Marshal(in)
+		if err != nil {
+			return err
+		}
+		body, ctype = bytes.NewReader(b), "application/json"
+	}
+	resp, err := c.do(ctx, method, p, q, body, ctype)
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+	if out != nil && resp.StatusCode != http.StatusNoContent && resp.StatusCode != http.StatusNotModified {
+		return json.NewDecoder(resp.Body).Decode(out)
+	}
+	_, _ = io.Copy(io.Discard, resp.Body)
+	return nil
+}
+
+// Ping vérifie que l'API répond.
+func (c *Client) Ping(ctx context.Context) error {
+	resp, err := c.do(ctx, http.MethodGet, "/_ping", nil, nil, "")
+	if err != nil {
+		return err
+	}
+	resp.Body.Close()
+	return nil
+}
+
+// CreateNetwork crée un réseau bridge dédié.
+func (c *Client) CreateNetwork(ctx context.Context, name string, labels map[string]string) error {
+	return c.call(ctx, http.MethodPost, "/networks/create", nil, map[string]any{
+		"Name": name, "Driver": "bridge", "CheckDuplicate": true, "Labels": labels,
+	}, nil)
+}
+
+// RemoveNetwork supprime un réseau (absent : sans erreur).
+func (c *Client) RemoveNetwork(ctx context.Context, name string) error {
+	err := c.call(ctx, http.MethodDelete, "/networks/"+url.PathEscape(name), nil, nil, nil)
+	if IsNotFound(err) {
+		return nil
+	}
+	return err
+}
+
+// RemoveVolume supprime un volume (absent : sans erreur).
+func (c *Client) RemoveVolume(ctx context.Context, name string) error {
+	err := c.call(ctx, http.MethodDelete, "/volumes/"+url.PathEscape(name), nil, nil, nil)
+	if IsNotFound(err) {
+		return nil
+	}
+	return err
+}
+
+// Spec décrit un conteneur d'instance.
+type Spec struct {
+	Image       string
+	Hostname    string
+	User        string
+	Cmd         []string
+	Env         []string
+	Binds       []string // volume:/chemin
+	Labels      map[string]string
+	Network     string
+	MemoryBytes int64
+	NanoCPUs    int64
+	PidsLimit   int64
+	CapAdd      []string
+}
+
+// CreateContainer crée (sans démarrer) un conteneur durci : toutes les
+// capacités retirées sauf CapAdd, no-new-privileges, init, limites de
+// ressources, journaux bornés, redémarrage avec l'hôte.
+func (c *Client) CreateContainer(ctx context.Context, name string, s Spec) (string, error) {
+	host := map[string]any{
+		"Binds":         s.Binds,
+		"Memory":        s.MemoryBytes,
+		"NanoCpus":      s.NanoCPUs,
+		"PidsLimit":     s.PidsLimit,
+		"CapDrop":       []string{"ALL"},
+		"CapAdd":        s.CapAdd,
+		"SecurityOpt":   []string{"no-new-privileges:true"},
+		"NetworkMode":   s.Network,
+		"Init":          true,
+		"RestartPolicy": map[string]any{"Name": "unless-stopped"},
+		"LogConfig":     map[string]any{"Type": "json-file", "Config": map[string]string{"max-size": "10m", "max-file": "3"}},
+	}
+	body := map[string]any{
+		"Image": s.Image, "Hostname": s.Hostname, "User": s.User, "WorkingDir": "/work",
+		"Cmd": s.Cmd, "Env": s.Env, "Labels": s.Labels, "HostConfig": host,
+	}
+	var out struct {
+		ID string `json:"Id"`
+	}
+	err := c.call(ctx, http.MethodPost, "/containers/create", url.Values{"name": {name}}, body, &out)
+	return out.ID, err
+}
+
+// StartContainer démarre un conteneur (déjà démarré : sans erreur).
+func (c *Client) StartContainer(ctx context.Context, name string) error {
+	return c.call(ctx, http.MethodPost, "/containers/"+url.PathEscape(name)+"/start", nil, nil, nil)
+}
+
+// StopContainer arrête un conteneur (déjà arrêté : sans erreur).
+func (c *Client) StopContainer(ctx context.Context, name string) error {
+	return c.call(ctx, http.MethodPost, "/containers/"+url.PathEscape(name)+"/stop", url.Values{"t": {"10"}}, nil, nil)
+}
+
+// RemoveContainer supprime un conteneur sans toucher à ses volumes nommés
+// (absent : sans erreur).
+func (c *Client) RemoveContainer(ctx context.Context, name string, force bool) error {
+	q := url.Values{"v": {"0"}}
+	if force {
+		q.Set("force", "1")
+	}
+	err := c.call(ctx, http.MethodDelete, "/containers/"+url.PathEscape(name), q, nil, nil)
+	if IsNotFound(err) {
+		return nil
+	}
+	return err
+}
+
+// Info est l'état d'un conteneur.
+type Info struct {
+	Running bool
+	Status  string
+}
+
+// Inspect renvoie l'état d'un conteneur ; IsNotFound si absent.
+func (c *Client) Inspect(ctx context.Context, name string) (Info, error) {
+	var out struct {
+		State struct {
+			Running bool   `json:"Running"`
+			Status  string `json:"Status"`
+		} `json:"State"`
+	}
+	if err := c.call(ctx, http.MethodGet, "/containers/"+url.PathEscape(name)+"/json", nil, nil, &out); err != nil {
+		return Info{}, err
+	}
+	return Info{Running: out.State.Running, Status: out.State.Status}, nil
+}
+
+// ExecOpts décrit une commande à lancer dans un conteneur (sans TTY).
+type ExecOpts struct {
+	Cmd       []string
+	User      string
+	WorkDir   string
+	Env       []string
+	MaxOutput int // octets conservés par flux (le reste est lu et jeté)
+}
+
+// ExecResult est le résultat d'une commande.
+type ExecResult struct {
+	Stdout    string
+	Stderr    string
+	ExitCode  int
+	Truncated bool
+}
+
+// Exec lance une commande dans le conteneur et attend sa fin.
+func (c *Client) Exec(ctx context.Context, name string, o ExecOpts) (*ExecResult, error) {
+	var created struct {
+		ID string `json:"Id"`
+	}
+	err := c.call(ctx, http.MethodPost, "/containers/"+url.PathEscape(name)+"/exec", nil, map[string]any{
+		"AttachStdout": true, "AttachStderr": true, "Tty": false,
+		"Cmd": o.Cmd, "User": o.User, "WorkingDir": o.WorkDir, "Env": o.Env,
+	}, &created)
+	if err != nil {
+		return nil, err
+	}
+	b, _ := json.Marshal(map[string]any{"Detach": false, "Tty": false})
+	resp, err := c.do(ctx, http.MethodPost, "/exec/"+created.ID+"/start", nil, bytes.NewReader(b), "application/json")
+	if err != nil {
+		return nil, err
+	}
+	defer resp.Body.Close()
+	limit := o.MaxOutput
+	if limit <= 0 {
+		limit = 256 << 10
+	}
+	stdout, stderr, truncated, err := demux(resp.Body, limit)
+	if err != nil {
+		return nil, err
+	}
+	res := &ExecResult{Stdout: string(stdout), Stderr: string(stderr), Truncated: truncated}
+	for i := 0; i < 40; i++ {
+		var st struct {
+			Running  bool `json:"Running"`
+			ExitCode int  `json:"ExitCode"`
+		}
+		if err := c.call(ctx, http.MethodGet, "/exec/"+created.ID+"/json", nil, nil, &st); err != nil {
+			return nil, err
+		}
+		if !st.Running {
+			res.ExitCode = st.ExitCode
+			return res, nil
+		}
+		select {
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		case <-time.After(50 * time.Millisecond):
+		}
+	}
+	return nil, errors.New("docker : la commande ne se termine pas")
+}
+
+// demux lit le flux multiplexé de Docker (en-têtes de 8 octets) et garde au
+// plus limit octets par flux ; le surplus est lu et jeté pour ne pas bloquer
+// le processus.
+func demux(r io.Reader, limit int) (stdout, stderr []byte, truncated bool, err error) {
+	var hdr [8]byte
+	for {
+		if _, err = io.ReadFull(r, hdr[:]); err != nil {
+			if err == io.EOF || err == io.ErrUnexpectedEOF {
+				err = nil
+			}
+			return
+		}
+		n := int64(binary.BigEndian.Uint32(hdr[4:]))
+		var dst *[]byte
+		switch hdr[0] {
+		case 1:
+			dst = &stdout
+		case 2:
+			dst = &stderr
+		}
+		if dst == nil {
+			if _, err = io.CopyN(io.Discard, r, n); err != nil {
+				return
+			}
+			continue
+		}
+		take := int64(limit - len(*dst))
+		if take < 0 {
+			take = 0
+		}
+		if take > n {
+			take = n
+		}
+		if take > 0 {
+			buf := make([]byte, take)
+			if _, err = io.ReadFull(r, buf); err != nil {
+				return
+			}
+			*dst = append(*dst, buf...)
+		}
+		if n > take {
+			truncated = true
+			if _, err = io.CopyN(io.Discard, r, n-take); err != nil {
+				return
+			}
+		}
+	}
+}
+
+// PutFile écrit un fichier (propriétaire uid:gid) dans le conteneur ; le
+// dossier parent doit exister.
+func (c *Client) PutFile(ctx context.Context, name, file string, data []byte, mode int64, uid, gid int) error {
+	dir, base := path.Split(file)
+	if base == "" {
+		return errors.New("nom de fichier vide")
+	}
+	var buf bytes.Buffer
+	tw := tar.NewWriter(&buf)
+	if err := tw.WriteHeader(&tar.Header{Name: base, Mode: mode, Size: int64(len(data)), Uid: uid, Gid: gid, ModTime: time.Now()}); err != nil {
+		return err
+	}
+	if _, err := tw.Write(data); err != nil {
+		return err
+	}
+	if err := tw.Close(); err != nil {
+		return err
+	}
+	resp, err := c.do(ctx, http.MethodPut, "/containers/"+url.PathEscape(name)+"/archive",
+		url.Values{"path": {path.Clean(dir)}, "noOverwriteDirNonDir": {"1"}}, &buf, "application/x-tar")
+	if err != nil {
+		return err
+	}
+	resp.Body.Close()
+	return nil
+}
+
+// ErrNotRegular : le chemin n'est pas un fichier ordinaire.
+var ErrNotRegular = errors.New("ce n'est pas un fichier ordinaire")
+
+// ErrTooLarge : le fichier dépasse la taille permise.
+var ErrTooLarge = errors.New("fichier trop volumineux")
+
+// GetFile lit un fichier ordinaire du conteneur (au plus max octets).
+func (c *Client) GetFile(ctx context.Context, name, file string, max int64) ([]byte, error) {
+	resp, err := c.do(ctx, http.MethodGet, "/containers/"+url.PathEscape(name)+"/archive",
+		url.Values{"path": {file}}, nil, "")
+	if err != nil {
+		return nil, err
+	}
+	defer resp.Body.Close()
+	tr := tar.NewReader(resp.Body)
+	h, err := tr.Next()
+	if err != nil {
+		return nil, err
+	}
+	if h.Typeflag != tar.TypeReg {
+		return nil, ErrNotRegular
+	}
+	if h.Size > max {
+		return nil, ErrTooLarge
+	}
+	return io.ReadAll(io.LimitReader(tr, max+1))
+}

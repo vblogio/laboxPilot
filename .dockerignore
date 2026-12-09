@@ -1,0 +1,7 @@
+data
+.devdata
+bin
+.env
+*.md
+.git
+images

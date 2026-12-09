@@ -1,0 +1,73 @@
+# laBoxPilot : environnements de travail pour Claude, pilotés par MCP.
+name: laboxpilot
+services:
+  laboxpilot:
+    build: .
+    image: laboxpilot:local
+#    image: gitea.vlab.bzh/vlab-bzh/laboxpilot:${IMAGE_TAG}
+    restart: unless-stopped
+    # ports:
+    #   - "${LABOXPILOT_PORT:-8080}:8080"
+    environment:
+      # Jamais le socket Docker : uniquement le proxy filtrant ci-dessous.
+      DOCKER_HOST: tcp://docker-proxy:2375
+      # URL publique (HTTPS) servie par le reverse proxy, affichée par « token create ».
+      PUBLIC_URL: ${PUBLIC_URL:-http://localhost:8080}
+      # Images des instances (à construire : docker compose --profile images build).
+      IMAGE_DEBIAN: ${IMAGE_DEBIAN:-laboxpilot/debian:13}
+      IMAGE_UBUNTU: ${IMAGE_UBUNTU:-laboxpilot/ubuntu:24.04}
+      # Limites : taille d'une requête (Mo), sortie conservée par commande (Ko).
+      MAX_BODY_MB: ${MAX_BODY_MB:-8}
+      MAX_OUTPUT_KB: ${MAX_OUTPUT_KB:-256}
+    volumes:
+      # Bind mount : chown -R 65532:65532 ./data
+      - ./data:/data
+    read_only: true
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+    depends_on:
+      - docker-proxy
+    networks:
+      - traefik-net
+      - backend
+
+  # Proxy filtrant devant le socket Docker : seuls les appels nécessaires passent.
+  # Limite connue : il filtre par route et par méthode, pas par contenu de requête.
+  # Voir README, section « Durcissement ».
+  docker-proxy:
+    image: ${DOCKER_PROXY_IMAGE:-tecnativa/docker-socket-proxy:latest}
+    restart: unless-stopped
+    environment:
+      CONTAINERS: 1
+      NETWORKS: 1
+      VOLUMES: 1
+      EXEC: 1
+      POST: 1
+      DELETE: 1
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+    networks:
+      - backend
+
+  # Construction des images d'instances : docker compose --profile images build
+  image-debian:
+    profiles: ["images"]
+    build:
+      context: images/debian
+      args:
+        EXTRA_PACKAGES: ${EXTRA_PACKAGES:-}
+    image: ${IMAGE_DEBIAN:-laboxpilot/debian:13}
+  image-ubuntu:
+    profiles: ["images"]
+    build:
+      context: images/ubuntu
+      args:
+        EXTRA_PACKAGES: ${EXTRA_PACKAGES:-}
+    image: ${IMAGE_UBUNTU:-laboxpilot/ubuntu:24.04}
+
+networks:
+  traefik-net:
+    external: true
+  backend:
+    internal: true
