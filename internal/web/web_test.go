@@ -55,6 +55,9 @@ func (f *fakeEngine) RemoveContainer(_ context.Context, name string, _ bool) err
 	delete(f.running, name)
 	return nil
 }
+func (f *fakeEngine) ListVolumes(context.Context, string) ([]string, error) {
+	return []string{"laboxpilot-ancienne-work", "laboxpilot-web-work", "laboxpilot-data", "autre-work"}, nil
+}
 func (f *fakeEngine) Inspect(_ context.Context, name string) (docker.Info, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -407,5 +410,44 @@ func TestInstanceStats(t *testing.T) {
 	json.Unmarshal(bob.want(200, "GET", "/api/me", nil), &me)
 	if me.Limits.MinMemoryMB != 256 || me.Limits.MinCPUs != 0.1 {
 		t.Fatalf("limites : %+v", me.Limits)
+	}
+}
+
+func TestVolumeDeTravail(t *testing.T) {
+	ts, s := setup(t)
+	admin := newClient(t, ts.URL)
+	admin.want(201, "POST", "/auth/local/register", map[string]string{"username": "alice", "name": "Alice", "password": "motdepasse-alice"})
+	admin.want(201, "POST", "/api/admin/users", map[string]string{"username": "bob", "name": "Bob", "password": "motdepasse-bob-1"})
+	bob := login(t, ts.URL, "bob", "motdepasse-bob-1")
+	admin.want(201, "POST", "/api/instances", map[string]any{"name": "web", "distro": "debian"})
+
+	bob.want(403, "GET", "/api/volumes", nil)
+	var vr volumesResponse
+	json.Unmarshal(admin.want(200, "GET", "/api/volumes", nil), &vr)
+	if len(vr.Free) != 1 || vr.Free[0] != "laboxpilot-ancienne-work" || vr.WorkRoot != "" {
+		t.Fatalf("volumes : %+v", vr)
+	}
+	reuse := map[string]any{"name": "neuve", "distro": "debian", "work": map[string]string{"type": "volume", "source": "laboxpilot-ancienne-work"}}
+	bob.want(403, "POST", "/api/instances", reuse)
+	// Le volume par défaut explicite reste permis à tous.
+	bob.want(201, "POST", "/api/instances", map[string]any{"name": "bobbox", "distro": "debian", "work": map[string]string{"type": "volume", "source": "laboxpilot-bobbox-work"}})
+	var v instanceView
+	json.Unmarshal(admin.want(201, "POST", "/api/instances", reuse), &v)
+	if v.Work == nil || v.Work.Source != "laboxpilot-ancienne-work" || !strings.Contains(v.Compose, "external: true") {
+		t.Fatalf("reprise : %+v", v)
+	}
+	bind := map[string]any{"name": "lie", "distro": "debian", "work": map[string]string{"type": "bind", "source": "projets/lie"}}
+	admin.want(400, "POST", "/api/instances", bind) // WORK_ROOT non défini
+	if err := s.Instances.SetWorkRoot("/srv/labox"); err != nil {
+		t.Fatal(err)
+	}
+	json.Unmarshal(admin.want(200, "GET", "/api/volumes", nil), &vr)
+	if vr.WorkRoot != "/srv/labox" {
+		t.Fatalf("workRoot : %+v", vr)
+	}
+	v = instanceView{}
+	json.Unmarshal(admin.want(201, "POST", "/api/instances", bind), &v)
+	if v.Work == nil || v.Work.Type != "bind" || v.Work.Source != "/srv/labox/projets/lie" {
+		t.Fatalf("bind : %+v", v)
 	}
 }
