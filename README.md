@@ -121,6 +121,13 @@ Réservé aux **administrateurs** (bouton « Ports » sur la carte, `PUT /api/in
 - **Dossier de l'hôte** (administrateurs, si `WORK_ROOT` est défini) : un sous-dossier de `WORK_ROOT` est monté en bind (`instance create --work-bind projets/x`). Le chemin est validé (segments simples, pas de `..`), un dossier déjà monté par une autre instance, ou imbriqué avec lui, est refusé. Le dossier doit exister et appartenir à l'uid 1000 (`sudo install -d -o 1000 -g 1000 $WORK_ROOT/projets/x`) ; il n'est jamais effacé, même avec `--purge`.
 - **Audit** : `ui:instance.create` porte `work` (`volume:<nom>` ou `bind:<chemin>`).
 
+### Vue Infra
+
+Menu **Infra** : schéma SVG, dessiné dans le navigateur (aucune bibliothèque externe), de l'hôte Docker (vCPU et mémoire), de laBoxPilot (point d'entrée MCP, `docker exec` via le socket-proxy) et, pour chaque instance visible, son réseau bridge (sortie Internet en NAT), son conteneur (état, jauges RAM / vCPU, accès root), ses ports publiés (adresse d'écoute → port du conteneur ; en orange : toutes les interfaces) et son volume de travail `/work` (volume nommé, volume repris ou dossier de l'hôte). Le survol donne le détail.
+
+- **En direct** : le flux du journal (`/api/audit/stream`) redessine le schéma après chaque action sur une instance (création, ports, arrêt...) et fait clignoter le lien `docker exec` à chaque appel MCP ; états et mesures sont relus toutes les 5 à 8 s.
+- Lisible en thème clair et sombre ; les instances passent sur plusieurs rangées selon la largeur.
+
 ### Limites connues du M1
 
 - **Le proxy Docker filtre par route, pas par contenu.** `docker-socket-proxy` autorise ou refuse « créer un conteneur », mais ne regarde pas ce qu'on lui demande de créer. Un serveur laBoxPilot compromis pourrait donc demander un conteneur privilégié et en sortir. Le code n'en crée jamais, mais ce n'est pas une barrière technique.
