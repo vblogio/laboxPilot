@@ -586,12 +586,15 @@ function followGauges(onPoll) {
    (création, ports, arrêt...) et fait clignoter le lien exec à chaque appel MCP ; états et
    mesures sont relus toutes les 5 à 8 s. */
 
-const INFRA = { PAD: 20, CP: 180, CW: 272, GAP: 26, PILL: 26, MAXPILLS: 3, CH: 150, VH: 56, LANE: 38 };
+const INFRA = { PAD: 20, CP: 180, CW: 272, GAP: 26, PILL: 26, MAXPILLS: 3, CH: 150, VH: 56, LANE: 34 };
 
-/* Réseaux supplémentaires (onglet Réseaux, docker network connect à chaud) : une barre par réseau
-   sous les volumes de la rangée, reliée à chaque instance connectée. Le réseau propre d'une autre
-   instance (laboxpilot-<nom>) y figure aussi ; le cadre de ce réseau prend alors la couleur de sa barre. */
-// Couleur stable par réseau supplémentaire : rang tiré d'un hachage du nom dans la palette
+/* Zone réseaux : tous les réseaux bridge d'une rangée sont dessinés au même endroit, sous les
+   conteneurs, en barres (bus) ; chaque interface d'instance y descend avec un point de jonction.
+   - réseau propre (laboxpilot-<nom>) que personne d'autre n'utilise : segment court sous son
+     instance, en bleu ; ces segments partagent une même ligne ;
+   - réseau partagé (réseau géré ajouté par l'onglet Réseaux, ou réseau propre rejoint par une
+     autre instance) : barre sur toute la rangée, une couleur par réseau. */
+// Couleur stable par réseau partagé : rang tiré d'un hachage du nom dans la palette
 // --xc0..--xc5 (style.css) ; en cas de collision dans le schéma, rang libre suivant.
 const XNET_COLORS = 6;
 function xnetColors(items) {
@@ -609,20 +612,23 @@ function xnetColors(items) {
 
 function infraLanes(row, all) {
   const owner = (n) => all.find((o) => `laboxpilot-${o.name}` === n);
+  const joined = (n) => all.some((o) => (o.networks || []).includes(n));
   const names = [];
-  for (const i of row) for (const n of i.networks || []) if (!names.includes(n)) names.push(n);
-  for (const i of row) { // réseau propre de i rejoint par d'autres instances (d'autres rangées comprises)
-    const n = `laboxpilot-${i.name}`;
-    if (!names.includes(n) && all.some((o) => (o.networks || []).includes(n))) names.push(n);
+  for (const i of row) { // ordre : réseau propre partagé, puis réseaux ajoutés
+    const own = `laboxpilot-${i.name}`;
+    for (const n of [own, ...(i.networks || [])]) if (!names.includes(n) && (n !== own || joined(n))) names.push(n);
   }
-  return names.map((n) => {
-    const own = owner(n);
-    return {
-      name: n, owner: own ? own.name : "",
-      all: all.filter((o) => (o.networks || []).includes(n) || o === own).map((o) => o.name),
-      members: row.filter((i) => (i.networks || []).includes(n) || i === own).map((i) => ({ inst: i, own: i === own })),
-    };
-  });
+  return {
+    private: row.filter((i) => !joined(`laboxpilot-${i.name}`)),
+    shared: names.map((n) => {
+      const own = owner(n);
+      return {
+        name: n, owner: own ? own.name : "",
+        all: all.filter((o) => (o.networks || []).includes(n) || o === own).map((o) => o.name),
+        members: row.filter((i) => (i.networks || []).includes(n) || i === own),
+      };
+    }),
+  };
 }
 
 function svg(tag, attrs, ...kids) {
@@ -710,14 +716,14 @@ function infraDiagram(items, avail, snaps) {
     const pills = Math.min(MAXPILLS + 1, Math.max(1, ...row.map((i) => (i.ports || []).length)));
     const r = { items: row, PY: top };
     r.BUS = r.PY + pills * PILL + 18; // ligne docker exec
-    r.NY = r.BUS + 26; // haut des réseaux
-    r.CY = r.NY + 34; // haut des conteneurs
-    r.NB = r.CY + CH + 14; // bas des réseaux
-    r.VY = r.NB + 40; // haut des volumes
+    r.CY = r.BUS + 30; // haut des conteneurs
     r.lanes = infraLanes(row, items);
-    for (const ln of r.lanes) ln.color = xc.get(ln.name) || 0;
-    r.XY = r.VY + INFRA.VH + 30; // haut des réseaux supplémentaires
-    top = r.XY + r.lanes.length * INFRA.LANE + 20;
+    for (const ln of r.lanes.shared) ln.color = xc.get(ln.name) || 0;
+    r.NZ = r.CY + CH + 30; // haut de la zone réseaux
+    r.privY = r.lanes.private.length ? r.NZ : null; // ligne des réseaux propres non partagés
+    r.sharedY = r.NZ + (r.lanes.private.length ? INFRA.LANE : 0);
+    r.VY = r.sharedY + r.lanes.shared.length * INFRA.LANE + 26; // haut des volumes
+    top = r.VY + INFRA.VH + 26;
     rows.push(r);
   }
   const HB = top - 6; // bas de l'hôte
@@ -758,8 +764,8 @@ function infraDiagram(items, avail, snaps) {
     svgText(ax + 14, LY + 42, "MCP · console · API", "t-s"),
     svgText(ax + 14, LY + 58, "via docker-socket-proxy", "t-s")));
   if (!items.length) {
-    root.append(svgText(X0, rows[0].NY + 40, "Aucune instance.", "t-b"),
-      svgText(X0, rows[0].NY + 60, "Créez-en une depuis la vue Instances.", "t-s"));
+    root.append(svgText(X0, rows[0].CY + 20, "Aucune instance.", "t-b"),
+      svgText(X0, rows[0].CY + 40, "Créez-en une depuis la vue Instances.", "t-s"));
   }
   // Ligne docker exec : descend de laBoxPilot, une branche par rangée.
   if (items.length) {
@@ -770,53 +776,67 @@ function infraDiagram(items, avail, snaps) {
     if (!r.items.length) return;
     const last = X0 + (r.items.length - 1) * (CW + GAP) + 28;
     root.append(svg("line", { x1: spine, y1: r.BUS, x2: last, y2: r.BUS, class: "lk exec-bus" }));
+    const zone = infraNetZone(root, r, X0, X0 + r.items.length * (CW + GAP) - GAP);
     r.items.forEach((i, k) => infraInstance(root, refs, i, X0 + k * (CW + GAP), r, (snaps && snaps.get(i.name)) || []));
-    infraRowLanes(root, r, X0, X0 + r.items.length * (CW + GAP) - GAP);
+    infraNetLinks(root, r, X0, zone);
   });
   return { el: root, refs };
 }
 
-// Barres des réseaux supplémentaires d'une rangée et liens depuis le bord gauche des conteneurs.
-function infraRowLanes(root, r, x0, x1) {
-  const { CW, GAP, CH, LANE } = INFRA;
-  const slot = new Map(); // instance → nombre de liens déjà tracés
-  const links = svg("g", { class: "xlinks" }), bars = svg("g", { class: "xnets" });
-  root.append(bars, links);
-  r.lanes.forEach((ln, k) => {
-    const y = r.XY + k * LANE, others = ln.all.filter((n) => !ln.members.some((m) => m.inst.name === n));
-    const tip = svgTip(`Réseau ${ln.name}${ln.owner ? ` (réseau propre de ${ln.owner})` : " (réseau géré partagé)"}\n`
-      + `Instances reliées : ${ln.all.join(", ")}\nConnexion à chaud par l'onglet Réseaux de la configuration d'instance`);
-    bars.append(svg("g", { class: "xnet", "data-xc": ln.color }, tip,
-      svg("rect", { x: x0 - 22, y, width: x1 - x0 + 22, height: 24, rx: 12 }),
-      svgText(x0 + 44, y + 16, clip(`réseau ${ln.name}`, 40), "t-xnet"),
-      svgText(x1 - 14, y + 16, clip((ln.owner ? `réseau de ${ln.owner}` : "réseau partagé")
-        + (others.length ? ` · aussi : ${others.join(", ")}` : ""), 60), "t-s", { "text-anchor": "end" })));
-    for (const m of ln.members.filter((m) => !m.own)) { // propriétaire : cadre de même couleur, pas de lien
-      const idx = r.items.indexOf(m.inst), x = x0 + idx * (CW + GAP), n = slot.get(m.inst.name) || 0;
-      slot.set(m.inst.name, n + 1);
-      const lx = x - 8 - n * 4, sy = r.CY + CH - 16 - n * 7; // dans l'intervalle entre colonnes
-      links.append(svg("g", { class: "xlink", "data-xc": ln.color }, svgTip(`${m.inst.name} relié au réseau ${ln.name}`),
-      svg("path", { d: `M${x + 12} ${sy}H${lx}V${y}` }),
-      svg("circle", { cx: lx, cy: y + 1, r: 3 })));
-    }
+// Zone réseaux d'une rangée : barres (dessinées avant les instances) ; renvoie les libellés, posés
+// au-dessus des liens par infraNetLinks pour rester lisibles.
+function infraNetZone(root, r, x0, x1) {
+  const { CW, GAP, LANE } = INFRA;
+  const bars = svg("g", { class: "nets" }), labels = svg("g", { class: "net-labels" });
+  root.append(bars);
+  for (const i of r.lanes.private) {
+    const x = x0 + r.items.indexOf(i) * (CW + GAP), y = r.privY;
+    bars.append(svg("g", { class: "netbar own" },
+      svgTip(`Réseau bridge laboxpilot-${i.name} : propre à ${i.name}, isolé des autres instances, sortie Internet en NAT`),
+      svg("rect", { x: x + 4, y, width: CW - 8, height: 22, rx: 11 })));
+    labels.append(svgText(x + 14, y + 15, clip(`laboxpilot-${i.name} · NAT`, 28), "t-netbar own"));
+  }
+  r.lanes.shared.forEach((ln, k) => {
+    const y = r.sharedY + k * LANE, others = ln.all.filter((n) => !ln.members.includes(r.items.find((i) => i.name === n)));
+    bars.append(svg("g", { class: "netbar", "data-xc": ln.color },
+      svgTip(`Réseau ${ln.name}${ln.owner ? ` (réseau propre de ${ln.owner}, rejoint par d'autres instances)` : " (réseau géré partagé)"}\n`
+        + `Instances reliées : ${ln.all.join(", ")}\nConnexions par l'onglet Réseaux de la configuration d'instance`),
+      svg("rect", { x: x0 - 22, y, width: x1 - x0 + 22, height: 22, rx: 11 })));
+    labels.append(svgText(x0 - 8, y + 15, clip(`${ln.name} · ${ln.owner ? `propre à ${ln.owner}` : "partagé"}`
+      + (others.length ? ` · aussi : ${others.join(", ")}` : ""), 60), "t-netbar", { "data-xc": ln.color }));
   });
+  return labels;
+}
+
+// Une interface par réseau : descente depuis le bas du conteneur jusqu'à la barre, point de jonction.
+function infraNetLinks(root, r, x0, labels) {
+  const { CW, GAP, CH, LANE } = INFRA;
+  const links = svg("g", { class: "netlinks" });
+  r.items.forEach((i, idx) => {
+    const x = x0 + idx * (CW + GAP), own = `laboxpilot-${i.name}`;
+    const ifs = [own, ...(i.networks || [])];
+    ifs.forEach((n, k) => {
+      const priv = n === own && r.lanes.private.includes(i);
+      const s = r.lanes.shared.findIndex((l) => l.name === n);
+      if (!priv && s < 0) return;
+      const y = (priv ? r.privY : r.sharedY + s * LANE) + 11, lx = x + CW - 34 - k * 16;
+      links.append(svg("g", { class: "netlink" + (priv ? " own" : ""), "data-xc": priv ? null : r.lanes.shared[s].color },
+        svgTip(`${i.name} : interface sur ${n}`),
+        svg("line", { x1: lx, y1: r.CY + CH, x2: lx, y2: y, class: "halo" }),
+        svg("line", { x1: lx, y1: r.CY + CH, x2: lx, y2: y }),
+        svg("circle", { cx: lx, cy: y, r: 3.5 })));
+    });
+  });
+  root.append(links, labels);
 }
 
 // Une instance : réseau bridge, conteneur (et ses snapshots), ports publiés, volume /work.
 function infraInstance(root, refs, i, x, r, snaps) {
   const { CW, PILL, MAXPILLS, CH, VH } = INFRA;
-  const { PY, BUS, NY, CY, NB, VY } = r;
+  const { PY, BUS, CY, VY } = r;
   const running = i.status === "running";
   const g = svg("g", { class: "inst" + (running ? "" : " stopped") });
   root.append(g);
-  // Réseau bridge propre à l'instance. Rejoint par d'autres instances : il prend la couleur de sa
-  // barre de réseau supplémentaire (même réseau, deux représentations).
-  const shared = r.lanes.find((l) => l.name === `laboxpilot-${i.name}`);
-  const guests = shared ? shared.all.filter((n) => n !== i.name) : [];
-  g.append(svg("rect", { x, y: NY, width: CW, height: NB - NY, rx: 10, class: "net" + (shared ? " shared" : ""), "data-xc": shared ? shared.color : null },
-    svgTip(`Réseau bridge laboxpilot-${i.name} : ` + (shared ? `partagé avec ${guests.join(", ")} (barre de même couleur en bas)` : "isolé des autres instances") + ", sortie Internet en NAT")),
-    svgText(x + 12, NY + 20, clip(`réseau laboxpilot-${i.name}`, 30), "t-net" + (shared ? " t-xnet" : ""), shared ? { "data-xc": shared.color } : null),
-    svgText(x + CW - 12, NY + 20, shared ? clip(`+ ${guests.join(", ")}`, 16) : "bridge · NAT", "t-s", { "text-anchor": "end" }));
   // Lien docker exec (clignote à chaque appel MCP).
   const exec = svg("line", { x1: x + 28, y1: BUS, x2: x + 28, y2: CY, class: "lk exec", "marker-end": "url(#ia-arrow)" });
   g.append(exec);
@@ -870,8 +890,9 @@ function infraInstance(root, refs, i, x, r, snaps) {
   // Volume de travail monté sur /work : NAS (volume Docker nommé) ou dossier (dossier de l'hôte).
   const w = workMount(i), bind = w.type === "bind", ix = x + 30, lx = ix + 23;
   const src = w.source.length > 26 ? "…" + w.source.slice(-25) : w.source; // la fin du chemin est la plus parlante
-  g.append(svg("line", { x1: lx, y1: CY + CH, x2: lx, y2: VY - 2, class: "lk work", "marker-start": "url(#ia-arrow)" }),
-    svgText(lx + 8, NB + 24, "/work", "t-work"));
+  g.append(svg("line", { x1: lx, y1: CY + CH + 8, x2: lx, y2: VY - 2, class: "halo" }),
+    svg("line", { x1: lx, y1: CY + CH, x2: lx, y2: VY - 2, class: "lk work", "marker-start": "url(#ia-arrow)" }),
+    svgText(lx + 8, VY - 8, "/work", "t-work"));
   const vtip = svgTip((bind ? `Dossier de l'hôte ${w.source}` : `Volume Docker ${w.source}${w.reused ? " (repris à la création)" : ""}`)
     + " monté sur /work : seul dossier accessible aux outils MCP, conservé à la recréation du conteneur");
   g.append(svg("g", { class: "vol" + (bind ? " bind" : "") }, vtip,
@@ -914,7 +935,8 @@ async function viewInfra(main) {
       h("span", {}, h("i", { class: "lg nas" }), "volume Docker nommé"),
       h("span", {}, h("i", { class: "lg folder" }), "dossier de l'hôte"),
       h("span", {}, h("i", { class: "lg snaps" }), "snapshots (copies empilées)"),
-      h("span", {}, h("i", { class: "lg xnet" }), "réseau supplémentaire, une couleur par réseau (onglet Réseaux)")));
+      h("span", {}, h("i", { class: "lg net" }), "réseau propre à l'instance"),
+      h("span", {}, h("i", { class: "lg xnet" }), "réseau partagé, une couleur par réseau")));
   let refs = new Map(), sig = "", hostDrawn = false;
   async function reload() {
     const [items, sl] = await Promise.all([api("GET", "/api/instances"), api("GET", "/api/snapshots").catch(() => null)]);
