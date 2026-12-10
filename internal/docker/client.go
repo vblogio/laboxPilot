@@ -17,6 +17,7 @@ import (
 	"net/http"
 	"net/url"
 	"path"
+	"sort"
 	"strings"
 	"time"
 )
@@ -612,13 +613,146 @@ func (c *Client) Info(ctx context.Context) (HostInfo, error) {
 // en pause le temps de la copie. Les volumes (/work) ne sont pas inclus.
 // Docker complète la configuration envoyée (Labels) avec celle du conteneur
 // (Cmd, Entrypoint, Env, User...), qui est donc conservée dans l'image.
+//
+// Repli : avec le magasin d'images containerd (Docker 29), le commit échoue
+// (« content digest ... not found ») quand le contenu de l'image d'origine du
+// conteneur a été purgé, par exemple après une reconstruction de l'image de
+// base au déploiement. Le système de fichiers est alors exporté et réimporté
+// en une image à une seule couche (docker export | docker import), avec la
+// configuration du conteneur. Un refus du proxy (403) n'est pas rattrapé.
 func (c *Client) Commit(ctx context.Context, container, repo, tag string, labels map[string]string) (string, error) {
 	q := url.Values{"container": {container}, "repo": {repo}, "tag": {tag}, "pause": {"1"}}
 	var out struct {
 		ID string `json:"Id"`
 	}
 	err := c.call(ctx, http.MethodPost, "/commit", q, map[string]any{"Labels": labels}, &out)
-	return out.ID, err
+	var de *Error
+	if err == nil || !errors.As(err, &de) || de.Status == http.StatusForbidden || de.Status == http.StatusNotFound && IsNoSuchContainer(err) {
+		return out.ID, err
+	}
+	id, ierr := c.exportImport(ctx, container, repo, tag, labels)
+	if ierr != nil {
+		return "", fmt.Errorf("%w ; repli export/import : %w", err, ierr)
+	}
+	return id, nil
+}
+
+// IsNoSuchContainer : conteneur absent (et non contenu d'image manquant).
+func IsNoSuchContainer(err error) bool {
+	var e *Error
+	return errors.As(err, &e) && e.Status == http.StatusNotFound && strings.Contains(strings.ToLower(e.Message), "no such container")
+}
+
+// exportImport fige le conteneur comme Commit, sans dépendre de l'image
+// d'origine : export du système de fichiers (conteneur en pause s'il tourne)
+// envoyé en flux, sans copie intermédiaire, à l'import d'une nouvelle image.
+// Point d'entrée, commande, utilisateur, dossier et environnement du
+// conteneur sont reposés sur l'image, ainsi que ses labels et ceux du snapshot.
+func (c *Client) exportImport(ctx context.Context, container, repo, tag string, labels map[string]string) (string, error) {
+	var ins struct {
+		State struct {
+			Running bool `json:"Running"`
+			Paused  bool `json:"Paused"`
+		} `json:"State"`
+		Config struct {
+			User       string            `json:"User"`
+			Env        []string          `json:"Env"`
+			Cmd        []string          `json:"Cmd"`
+			Entrypoint []string          `json:"Entrypoint"`
+			WorkingDir string            `json:"WorkingDir"`
+			Labels     map[string]string `json:"Labels"`
+		} `json:"Config"`
+	}
+	cp := "/containers/" + url.PathEscape(container)
+	if err := c.call(ctx, http.MethodGet, cp+"/json", nil, nil, &ins); err != nil {
+		return "", err
+	}
+	all := map[string]string{}
+	for k, v := range ins.Config.Labels {
+		all[k] = v
+	}
+	for k, v := range labels {
+		all[k] = v
+	}
+	q := url.Values{"fromSrc": {"-"}, "repo": {repo}, "tag": {tag}, "changes": importChanges(ins.Config.User, ins.Config.WorkingDir, ins.Config.Env, ins.Config.Entrypoint, ins.Config.Cmd, all)}
+
+	if ins.State.Running && !ins.State.Paused {
+		if err := c.call(ctx, http.MethodPost, cp+"/pause", nil, nil, nil); err == nil {
+			defer func() { _ = c.call(context.WithoutCancel(ctx), http.MethodPost, cp+"/unpause", nil, nil, nil) }()
+		}
+	}
+	exp, err := c.do(ctx, http.MethodGet, cp+"/export", nil, nil, "")
+	if err != nil {
+		return "", err
+	}
+	defer exp.Body.Close()
+	resp, err := c.do(ctx, http.MethodPost, "/images/create", q, exp.Body, "application/x-tar")
+	if err != nil {
+		return "", err
+	}
+	defer resp.Body.Close()
+	// Réponse : flux JSON de progression ; une erreur peut arriver dans le flux avec un statut 200.
+	dec := json.NewDecoder(resp.Body)
+	for {
+		var m struct {
+			Status string `json:"status"`
+			Error  string `json:"error"`
+		}
+		if err := dec.Decode(&m); err == io.EOF {
+			break
+		} else if err != nil {
+			return "", err
+		}
+		if m.Error != "" {
+			return "", &Error{Status: http.StatusInternalServerError, Message: m.Error}
+		}
+	}
+	var img struct {
+		ID string `json:"Id"`
+	}
+	if err := c.call(ctx, http.MethodGet, "/images/"+imagePath(repo+":"+tag)+"/json", nil, nil, &img); err != nil {
+		return "", err
+	}
+	return img.ID, nil
+}
+
+// importChanges traduit la configuration d'un conteneur en instructions
+// Dockerfile pour l'import (paramètre changes de POST /images/create).
+func importChanges(user, workdir string, env, entrypoint, cmd []string, labels map[string]string) []string {
+	var ch []string
+	if user != "" {
+		ch = append(ch, "USER "+user)
+	}
+	if workdir != "" {
+		ch = append(ch, "WORKDIR "+workdir)
+	}
+	for _, e := range env {
+		if k, v, ok := strings.Cut(e, "="); ok && k != "" {
+			ch = append(ch, "ENV "+k+"="+dfQuote(v))
+		}
+	}
+	if len(entrypoint) > 0 {
+		b, _ := json.Marshal(entrypoint)
+		ch = append(ch, "ENTRYPOINT "+string(b))
+	}
+	if len(cmd) > 0 {
+		b, _ := json.Marshal(cmd)
+		ch = append(ch, "CMD "+string(b))
+	}
+	keys := make([]string, 0, len(labels))
+	for k := range labels {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	for _, k := range keys {
+		ch = append(ch, "LABEL "+dfQuote(k)+"="+dfQuote(labels[k]))
+	}
+	return ch
+}
+
+// dfQuote met une valeur entre guillemets doubles pour une instruction Dockerfile.
+func dfQuote(s string) string {
+	return `"` + strings.NewReplacer(`\`, `\\`, `"`, `\"`, "\n", `\n`).Replace(s) + `"`
 }
 
 // Image est une image locale.
