@@ -378,8 +378,10 @@ ul.rows .grow .badge { margin-left: 4px; }
 
 /* Jauges RAM / vCPU des cartes d'instance */
 .gauges { display: grid; gap: 5px; margin: 2px 0 12px; }
-.g-row { display: grid; grid-template-columns: 38px minmax(60px, 1fr) auto; align-items: center; gap: 8px; font-size: 12px; }
-.g-label { color: var(--muted); font-weight: 600; font-size: 11px; letter-spacing: .03em; }
+.g-row { display: grid; grid-template-columns: 60px minmax(60px, 1fr) auto; align-items: center; gap: 8px; font-size: 12px; }
+.g-label { display: inline-flex; align-items: center; gap: 5px; color: var(--muted); font-weight: 600; font-size: 11px; letter-spacing: .03em; }
+.g-label svg { display: block; flex: none; color: var(--accent); }
+.g-label span { line-height: 1; }
 .g-val { font-family: var(--mono); font-size: 11.5px; color: var(--fg); white-space: nowrap; }
 .g-bar { position: relative; height: 8px; border-radius: 999px; background: var(--panel-2); border: 1px solid var(--border); overflow: visible; }
 .g-fill { position: absolute; inset: 0 auto 0 0; width: 0; border-radius: 999px; background: var(--accent); transition: width .4s ease; }
@@ -443,8 +445,24 @@ svg.infra .i-dot.lit { --c: var(--ok); fill: var(--c); filter: drop-shadow(0 0 4
 svg.infra .pill rect { fill: var(--ok-soft); stroke: var(--ok); }
 svg.infra .pill.wild rect { fill: var(--warn-soft); stroke: var(--warn); }
 svg.infra .pill.more rect { fill: var(--panel); stroke: var(--muted); }
-svg.infra .vol path, svg.infra .vol ellipse { fill: var(--accent-soft); stroke: var(--accent); stroke-width: 1.5; }
-svg.infra .vol.bind path { fill: var(--warn-soft); stroke: var(--warn); }
+svg.infra .vol-hit { fill: transparent; }
+svg.infra .nas-body { fill: var(--accent-soft); stroke: var(--accent); stroke-width: 1.5; }
+svg.infra .nas-bay { fill: var(--panel); stroke: var(--accent); stroke-width: 1.2; }
+svg.infra .nas-line { stroke: var(--accent); stroke-width: 1.2; fill: none; stroke-linecap: round; }
+svg.infra .nas-led { fill: var(--ok); }
+svg.infra .inst.stopped .nas-led { fill: var(--muted); }
+svg.infra .fd-back { fill: color-mix(in srgb, var(--warn) 35%, var(--panel)); stroke: var(--warn); stroke-width: 1.5; stroke-linejoin: round; }
+svg.infra .fd-front { fill: var(--warn-soft); stroke: var(--warn); stroke-width: 1.5; }
+svg.infra .fd-line { stroke: var(--warn); stroke-width: 1.5; stroke-linecap: round; }
+svg.infra .ctr-snap { fill: var(--panel-2); stroke: var(--accent); stroke-width: 1.2; stroke-opacity: .55; }
+svg.infra .ctr-sep { stroke: var(--border); }
+svg.infra .snap-ico { color: var(--accent); }
+svg.infra .snap-line.none .snap-ico { color: var(--muted); opacity: .7; }
+svg.infra .xnet rect { fill: color-mix(in srgb, var(--accent-soft) 55%, transparent); stroke: var(--accent); stroke-dasharray: 6 4; }
+svg.infra .xlink path { fill: none; stroke: var(--accent); stroke-width: 1.5; }
+svg.infra .xlink circle { fill: var(--accent); }
+svg.infra .xlink.own path { stroke-dasharray: 3 3; }
+svg.infra .t-snap { font-size: 11.5px; font-weight: 600; fill: var(--accent); }
 svg.infra .ig-label { font-size: 11px; fill: var(--muted); }
 svg.infra .ig-val { font-size: 11px; font-variant-numeric: tabular-nums; }
 svg.infra .ig-bar { fill: var(--panel-2); stroke: var(--border); }
@@ -459,6 +477,11 @@ svg.infra .ig-min { stroke: var(--fg); stroke-width: 1.5; }
 .infra-legend .lg.port { border-color: var(--ok); }
 .infra-legend .lg.wild { border-color: var(--warn); border-top-width: 6px; border-radius: 3px; }
 .infra-legend .lg.work { border-top-width: 3px; }
+.infra-legend .lg.nas, .infra-legend .lg.folder { width: 14px; height: 14px; border: 1.5px solid var(--accent); border-radius: 3px; background: var(--accent-soft); }
+.infra-legend .lg.folder { border-color: var(--warn); background: var(--warn-soft); border-radius: 1px 4px 2px 2px; }
+.infra-legend .lg.xnet { width: 22px; height: 10px; border: 1.5px dashed var(--accent); border-radius: 6px; background: var(--accent-soft); }
+.infra-legend .lg.snaps { width: 16px; height: 11px; border: 1.5px solid var(--accent); border-radius: 2px; background: var(--panel);
+  box-shadow: 3px 3px 0 -1.5px var(--panel-2), 3px 3px 0 0 color-mix(in srgb, var(--accent) 55%, transparent); }
 
 /* Snapshots d'instance (onglet de la configuration) */
 .snap-take { display: flex; gap: 8px; align-items: center; }
