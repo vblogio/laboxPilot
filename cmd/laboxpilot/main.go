@@ -46,6 +46,7 @@ type config struct {
 	MaxBodyMB   int
 	MaxOutputKB int
 	WorkRoot    string // racine des dossiers de l'hôte montables sur /work ; vide : désactivé
+	MaxSnap     int    // snapshots gardés par instance (SNAPSHOT_MAX)
 }
 
 func env(key, def string) string {
@@ -75,6 +76,7 @@ func loadConfig() config {
 		MaxBodyMB:   envInt("MAX_BODY_MB", 8),
 		MaxOutputKB: envInt("MAX_OUTPUT_KB", 256),
 		WorkRoot:    os.Getenv("WORK_ROOT"),
+		MaxSnap:     envInt("SNAPSHOT_MAX", instances.DefaultMaxSnapshots),
 	}
 }
 
@@ -156,6 +158,7 @@ func serve() {
 	if err := mgr.SetWorkRoot(cfg.WorkRoot); err != nil {
 		fatal(err)
 	}
+	mgr.SetMaxSnapshots(cfg.MaxSnap)
 	tk, err := tokens.Open(cfg.DataDir)
 	if err != nil {
 		fatal(err)
@@ -284,6 +287,7 @@ func manager() (*instances.Manager, config) {
 	if err := m.SetWorkRoot(cfg.WorkRoot); err != nil {
 		fatal(err)
 	}
+	m.SetMaxSnapshots(cfg.MaxSnap)
 	return m, cfg
 }
 

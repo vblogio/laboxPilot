@@ -598,3 +598,67 @@ func (c *Client) Info(ctx context.Context) (HostInfo, error) {
 	}
 	return HostInfo{CPUs: out.NCPU, MemBytes: out.MemTotal}, nil
 }
+
+// --- Images (snapshots d'instance) -----------------------------------------------------------
+
+// Commit fige le système de fichiers d'un conteneur (couche inscriptible) en une
+// image repo:tag portant labels, comme « docker commit ». Le conteneur est mis
+// en pause le temps de la copie. Les volumes (/work) ne sont pas inclus.
+// Docker complète la configuration envoyée (Labels) avec celle du conteneur
+// (Cmd, Entrypoint, Env, User...), qui est donc conservée dans l'image.
+func (c *Client) Commit(ctx context.Context, container, repo, tag string, labels map[string]string) (string, error) {
+	q := url.Values{"container": {container}, "repo": {repo}, "tag": {tag}, "pause": {"1"}}
+	var out struct {
+		ID string `json:"Id"`
+	}
+	err := c.call(ctx, http.MethodPost, "/commit", q, map[string]any{"Labels": labels}, &out)
+	return out.ID, err
+}
+
+// Image est une image locale.
+type Image struct {
+	ID       string            `json:"Id"`
+	RepoTags []string          `json:"RepoTags"`
+	Created  int64             `json:"Created"` // secondes Unix
+	Size     int64             `json:"Size"`    // image complète, couches parentes comprises
+	Labels   map[string]string `json:"Labels"`
+}
+
+// ListImages renvoie les images portant tous les labels donnés (clé=valeur).
+func (c *Client) ListImages(ctx context.Context, labels ...string) ([]Image, error) {
+	f, _ := json.Marshal(map[string][]string{"label": labels})
+	var out []Image
+	if err := c.call(ctx, http.MethodGet, "/images/json", url.Values{"filters": {string(f)}}, nil, &out); err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+// LayerSize renvoie la taille de la dernière couche de l'image (ce que la
+// dernière étape, ici le commit, a ajouté).
+func (c *Client) LayerSize(ctx context.Context, ref string) (int64, error) {
+	var out []struct {
+		Size int64 `json:"Size"`
+	}
+	if err := c.call(ctx, http.MethodGet, "/images/"+imagePath(ref)+"/history", nil, nil, &out); err != nil {
+		return 0, err
+	}
+	if len(out) == 0 {
+		return 0, nil
+	}
+	return out[0].Size, nil
+}
+
+// RemoveImage supprime le tag ref, et l'image si plus rien ne la référence
+// (absente : sans erreur). Docker refuse (HTTP 409) si un conteneur l'utilise.
+func (c *Client) RemoveImage(ctx context.Context, ref string) error {
+	err := c.call(ctx, http.MethodDelete, "/images/"+imagePath(ref), nil, nil, nil)
+	if IsNotFound(err) {
+		return nil
+	}
+	return err
+}
+
+// imagePath échappe une référence d'image pour l'URL en gardant les « / » du
+// dépôt (Docker les attend tels quels, comme le client docker).
+func imagePath(ref string) string { return strings.ReplaceAll(url.PathEscape(ref), "%2F", "/") }
