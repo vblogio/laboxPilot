@@ -924,7 +924,9 @@ function paintInfraBeat(ref, flash) {
 async function viewInfra(main) {
   const conn = h("span", { class: "conn", title: "Suivi en direct du journal : schéma redessiné à chaque action sur une instance" });
   const box = h("div", { class: "infra-box" });
-  main.append(h("div", { class: "head" }, h("h1", {}, "Infra"), h("div", { class: "spacer" }), conn),
+  main.append(h("div", { class: "head" }, h("h1", {}, "Infra"), h("div", { class: "spacer" }), conn,
+    h("button", { class: "small", title: "Télécharger le schéma au format .excalidraw (Excalidraw, Excalicloud)",
+      onclick: () => { const el = box.querySelector("svg.infra"); if (el) excalidrawDialog(el); } }, "Exporter en Excalidraw")),
     h("p", { class: "muted hint" }, "Instances, réseaux (propres et supplémentaires), ports publiés vers l'hôte, volumes de travail et snapshots, en direct. Survolez un élément pour le détail."),
     box,
     h("div", { class: "infra-legend muted" },
@@ -977,6 +979,150 @@ async function viewInfra(main) {
     if (gauges.host && !hostDrawn) again(); // ressources de l'hôte connues après le premier rendu
   });
   cleanup = () => { stopBeats(); stopGauges(); window.removeEventListener("resize", onResize); };
+}
+
+// --- Export Excalidraw ---------------------------------------------------------------------------
+/* Le schéma SVG affiché est converti tel quel en éléments Excalidraw (rectangles, ellipses, textes,
+   traits, flèches, tracés simples), avec les couleurs du thème clair (Excalidraw gère lui-même son
+   mode sombre). Deux styles : classique (traits nets, Helvetica / Cascadia) ou main levée (traits
+   crayonnés, Excalifont). Le fichier .excalidraw s'ouvre dans Excalidraw et s'importe dans
+   Excalicloud. Les petites icônes (appareil photo) ne sont pas reprises. */
+
+function excalidrawDialog(svgEl) {
+  const go = (hand, d) => {
+    const doc = excalidrawFromSvg(svgEl, hand);
+    const stamp = new Date().toISOString().slice(0, 16).replace(/[-:]/g, "").replace("T", "-");
+    const a = h("a", { href: URL.createObjectURL(new Blob([JSON.stringify(doc, null, 1)], { type: "application/vnd.excalidraw+json" })),
+      download: `laboxpilot-infra-${stamp}${hand ? "-main-levee" : ""}.excalidraw` });
+    document.body.append(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+    d.close();
+  };
+  modal("Exporter le schéma en Excalidraw", [
+    h("p", {}, "Fichier .excalidraw éditable (formes, textes et liens), à ouvrir dans Excalidraw ou à importer dans Excalicloud."),
+    h("p", { class: "hint" }, "Classique : traits nets et police normale. Main levée : traits crayonnés et police manuscrite (Excalifont)."),
+  ], (d) => [
+    h("button", { onclick: () => d.close() }, "Annuler"),
+    h("button", { onclick: () => go(true, d) }, "Main levée"),
+    h("button", { class: "primary", onclick: () => go(false, d) }, "Classique"),
+  ]);
+}
+
+function excalidrawFromSvg(root, hand) {
+  const html = document.documentElement, prev = html.dataset.theme;
+  html.dataset.theme = "light";
+  try { return build(); } finally { if (prev) html.dataset.theme = prev; else delete html.dataset.theme; }
+
+  function build() {
+    const cv = document.createElement("canvas");
+    cv.width = cv.height = 1;
+    const ctx = cv.getContext("2d", { willReadFrequently: true });
+    const hex = (v) => v.toString(16).padStart(2, "0");
+    // Couleur CSS calculée → #rrggbb composé sur blanc (null : transparent).
+    const color = (c, alpha = 1) => {
+      if (!c || c === "none" || c === "transparent") return null;
+      ctx.clearRect(0, 0, 1, 1);
+      ctx.fillStyle = "#000"; ctx.fillStyle = c; ctx.globalAlpha = alpha;
+      ctx.fillRect(0, 0, 1, 1); ctx.globalAlpha = 1;
+      const [r, g, b, a] = ctx.getImageData(0, 0, 1, 1).data;
+      if (a < 8) return null;
+      const k = a / 255, m = (v) => Math.round(v * k + 255 * (1 - k));
+      return "#" + hex(m(r)) + hex(m(g)) + hex(m(b));
+    };
+    let n = 0;
+    const rid = () => `lbp-${Date.now().toString(36)}-${(n++).toString(36)}`;
+    const rnd = () => Math.floor(Math.random() * 2 ** 31);
+    const groups = new Map();
+    const els = [];
+    const base = (el, type, x, y, w, hgt) => {
+      const cs = getComputedStyle(el), op = parseFloat(cs.opacity) || 1;
+      const dash = cs.strokeDasharray && cs.strokeDasharray !== "none" ? parseFloat(cs.strokeDasharray) : 0;
+      const g = el.closest("g.inst");
+      if (g && !groups.has(g)) groups.set(g, rid());
+      return {
+        id: rid(), type, x, y, width: w, height: hgt, angle: 0,
+        strokeColor: color(cs.stroke, (parseFloat(cs.strokeOpacity) || 1) * op) || "transparent",
+        backgroundColor: color(cs.fill, (parseFloat(cs.fillOpacity) || 1) * op) || "transparent",
+        fillStyle: "solid", strokeWidth: parseFloat(cs.strokeWidth) || 1,
+        strokeStyle: !dash ? "solid" : dash <= 3 ? "dotted" : "dashed",
+        roughness: hand ? 1 : 0, opacity: 100, groupIds: g ? [groups.get(g)] : [], frameId: null, roundness: null,
+        seed: rnd(), version: 1, versionNonce: rnd(), isDeleted: false, boundElements: null,
+        updated: Date.now(), link: null, locked: false,
+      };
+    };
+    const num = (el, a) => parseFloat(el.getAttribute(a)) || 0;
+    const linear = (e, pts) => Object.assign(e, {
+      points: pts, lastCommittedPoint: null, startBinding: null, endBinding: null, startArrowhead: null, endArrowhead: null,
+    });
+    // Tracé SVG simple (M L H V Z, arcs ramenés à leur extrémité) → points absolus.
+    const pathPoints = (d) => {
+      const t = d.match(/[MmLlHhVvZzAa]|-?\d*\.?\d+(?:e-?\d+)?/g) || [];
+      const pts = [];
+      let x = 0, y = 0, cmd = "", i = 0, closed = false;
+      const nx = () => parseFloat(t[i++]);
+      while (i < t.length) {
+        if (/[a-z]/i.test(t[i])) cmd = t[i++];
+        switch (cmd) {
+          case "M": x = nx(); y = nx(); pts.push([x, y]); cmd = "L"; break;
+          case "m": x += nx(); y += nx(); pts.push([x, y]); cmd = "l"; break;
+          case "L": x = nx(); y = nx(); pts.push([x, y]); break;
+          case "l": x += nx(); y += nx(); pts.push([x, y]); break;
+          case "H": x = nx(); pts.push([x, y]); break;
+          case "h": x += nx(); pts.push([x, y]); break;
+          case "V": y = nx(); pts.push([x, y]); break;
+          case "v": y += nx(); pts.push([x, y]); break;
+          case "A": i += 5; x = nx(); y = nx(); pts.push([x, y]); break;
+          case "a": i += 5; x += nx(); y += nx(); pts.push([x, y]); break;
+          case "Z": case "z": closed = true; if (pts.length) pts.push([...pts[0]]); break;
+          default: i++;
+        }
+      }
+      return { pts, closed };
+    };
+    for (const el of root.querySelectorAll("rect, line, circle, ellipse, path, text")) {
+      if (el.closest("defs, title") || el.ownerSVGElement !== root || el.classList.contains("halo")) continue;
+      const tag = el.tagName;
+      if (tag === "rect") {
+        const e = base(el, "rectangle", num(el, "x"), num(el, "y"), num(el, "width"), num(el, "height"));
+        if (e.strokeColor === "transparent" && e.backgroundColor === "transparent") continue;
+        if (num(el, "rx") > 0) e.roundness = { type: 3 };
+        els.push(e);
+      } else if (tag === "circle" || tag === "ellipse") {
+        const rx = tag === "circle" ? num(el, "r") : num(el, "rx"), ry = tag === "circle" ? rx : num(el, "ry");
+        els.push(base(el, "ellipse", num(el, "cx") - rx, num(el, "cy") - ry, 2 * rx, 2 * ry));
+      } else if (tag === "line") {
+        const x1 = num(el, "x1"), y1 = num(el, "y1"), dx = num(el, "x2") - x1, dy = num(el, "y2") - y1;
+        const arrow = el.hasAttribute("marker-end") || el.hasAttribute("marker-start");
+        const e = linear(base(el, arrow ? "arrow" : "line", x1, y1, Math.abs(dx), Math.abs(dy)), [[0, 0], [dx, dy]]);
+        e.backgroundColor = "transparent";
+        if (el.hasAttribute("marker-end")) e.endArrowhead = "triangle";
+        if (el.hasAttribute("marker-start")) e.startArrowhead = "triangle";
+        els.push(e);
+      } else if (tag === "path") {
+        const { pts, closed } = pathPoints(el.getAttribute("d") || "");
+        if (pts.length < 2) continue;
+        const [ox, oy] = pts[0], xs = pts.map((p) => p[0]), ys = pts.map((p) => p[1]);
+        const e = linear(base(el, "line", ox, oy, Math.max(...xs) - Math.min(...xs), Math.max(...ys) - Math.min(...ys)),
+          pts.map(([px, py]) => [px - ox, py - oy]));
+        if (!closed) e.backgroundColor = "transparent";
+        els.push(e);
+      } else if (tag === "text") {
+        const text = el.textContent;
+        if (!text.trim()) continue;
+        const b = el.getBBox(), cs = getComputedStyle(el);
+        const e = base(el, "text", b.x, b.y, b.width, b.height);
+        Object.assign(e, {
+          strokeColor: e.backgroundColor === "transparent" ? "#1e1e1e" : e.backgroundColor, backgroundColor: "transparent", strokeStyle: "solid",
+          text, originalText: text, fontSize: parseFloat(cs.fontSize) || 12,
+          fontFamily: hand ? 5 : /mono/i.test(cs.fontFamily) ? 3 : 2,
+          textAlign: "left", verticalAlign: "top", containerId: null, autoResize: true, lineHeight: 1.25,
+        });
+        els.push(e);
+      }
+    }
+    return { type: "excalidraw", version: 2, source: location.origin, elements: els,
+      appState: { viewBackgroundColor: "#ffffff", gridSize: null }, files: {} };
+  }
 }
 
 // --- docker-compose équivalent ----------------------------------------------------------------
