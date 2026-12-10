@@ -107,6 +107,11 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("PUT /api/instances/{name}/ports", s.setPorts)
 	mux.HandleFunc("PUT /api/instances/{name}/networks", s.setNetworks)
 	mux.HandleFunc("GET /api/networks", s.listNetworks)
+	mux.HandleFunc("GET /api/instances/{name}/snapshots", s.listInstanceSnapshots)
+	mux.HandleFunc("POST /api/instances/{name}/snapshots", s.createSnapshot)
+	mux.HandleFunc("POST /api/instances/{name}/restore", s.restoreSnapshot)
+	mux.HandleFunc("GET /api/snapshots", s.listSnapshots)
+	mux.HandleFunc("DELETE /api/snapshots", s.deleteSnapshot)
 	mux.HandleFunc("GET /api/tokens", s.listTokens)
 	mux.HandleFunc("POST /api/tokens", s.createToken)
 	mux.HandleFunc("DELETE /api/tokens/{id}", s.revokeToken)
@@ -522,8 +527,13 @@ func (s *Server) createInstance(w http.ResponseWriter, r *http.Request) {
 		Root        bool     `json:"root"`
 		// Work : volume de travail ; absent : nouveau volume nommé.
 		Work *instances.WorkMount `json:"work"`
+		// Snapshot : image de snapshot dont part l'instance (clonage) ; remplace distro.
+		Snapshot string `json:"snapshot"`
 	}
 	if !decode(w, r, &req) {
+		return
+	}
+	if req.Snapshot != "" && !s.snapshotAllowed(w, r, c, req.Snapshot) {
 		return
 	}
 	if req.Root && !c.Admin {
@@ -540,8 +550,13 @@ func (s *Server) createInstance(w http.ResponseWriter, r *http.Request) {
 	inst, err := s.Instances.Create(ctx, req.Name, req.Distro, instances.Options{
 		Description: strings.TrimSpace(req.Description), Owner: owner,
 		MemoryMB: req.MemoryMB, CPUs: req.CPUs, Pids: req.Pids, Tools: req.Tools, Root: req.Root, Work: req.Work,
+		Snapshot: req.Snapshot,
 	})
 	args := map[string]any{"distro": req.Distro, "memoryMB": req.MemoryMB, "cpus": req.CPUs}
+	if req.Snapshot != "" {
+		args["snapshot"] = req.Snapshot
+		delete(args, "distro")
+	}
 	if req.Root {
 		args["root"] = true
 	}
@@ -600,7 +615,7 @@ func (s *Server) setRoot(w http.ResponseWriter, r *http.Request) {
 	if !decode(w, r, &req) {
 		return
 	}
-	ctx, cancel := context.WithTimeout(r.Context(), 2*time.Minute)
+	ctx, cancel := context.WithTimeout(r.Context(), snapshotTimeout) // snapshot automatique + recréation
 	defer cancel()
 	updated, recreated, err := s.Instances.SetRoot(ctx, inst.Name, req.Enabled)
 	s.Record(c, "ui:instance.root", inst.Name, map[string]any{"enabled": req.Enabled, "recreated": recreated}, err)
@@ -628,7 +643,7 @@ func (s *Server) setPorts(w http.ResponseWriter, r *http.Request) {
 	if !decode(w, r, &req) {
 		return
 	}
-	ctx, cancel := context.WithTimeout(r.Context(), 2*time.Minute)
+	ctx, cancel := context.WithTimeout(r.Context(), snapshotTimeout) // snapshot automatique + recréation
 	defer cancel()
 	updated, recreated, err := s.Instances.SetPorts(ctx, inst.Name, req.Ports)
 	list := make([]string, 0, len(updated.Ports))
