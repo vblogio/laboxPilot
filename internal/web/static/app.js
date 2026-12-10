@@ -888,21 +888,152 @@ function instanceCard(i, reload) {
       } }, "Supprimer")));
 }
 
-// Active ou retire l'accès root (administrateurs). L'activation recrée le
-// conteneur s'il a été créé sans les capacités nécessaires.
-async function toggleRoot(i, reload) {
+// --- Configuration d'une instance (fenêtre modale à onglets) ----------------------------------
+/* Sur le modèle des Paramètres d'upandown et d'Excalicloud : en-tête, onglets à icône, corps
+   défilant. Chaque onglet applique ses changements lui-même ; la fenêtre reste ouverte et se
+   met à jour avec l'instance renvoyée par le serveur. */
+
+const CFG_TABS = [
+  { id: "general", label: "Général", icon: "info" },
+  { id: "resources", label: "Ressources", icon: "chip" },
+  { id: "work", label: "Volume /work", icon: "disk" },
+  { id: "ports", label: "Ports", icon: "plug" },
+  { id: "networks", label: "Réseaux", icon: "network" },
+  { id: "root", label: "Accès root", icon: "shield", admin: true },
+];
+
+function configDialog(i0, reload, tab = "general") {
+  let inst = i0;
+  const dlg = h("dialog", { class: "settings", "aria-label": `Configuration de ${inst.name}` });
+  const title = h("h2", {});
+  const nav = h("nav", { class: "tabs", role: "tablist" });
+  const msg = h("div", { class: "cfg-msg", hidden: true, onclick: () => { msg.hidden = true; } });
+  const body = h("div", { class: "settings-body" });
+  const ctx = {
+    get inst() { return inst; },
+    error(e) { msg.className = "cfg-msg error"; msg.textContent = e; msg.hidden = false; },
+    notice(t) { msg.className = "cfg-msg notice"; msg.textContent = t; msg.hidden = false; },
+    clear() { msg.hidden = true; },
+    // Instance renvoyée par le serveur après un changement : vue rafraîchie, cartes rechargées.
+    updated(v, t) { inst = v; reload(); paint(); if (t) ctx.notice(t); },
+  };
+  function paint() {
+    title.replaceChildren("Configuration de ", h("span", { class: "mono" }, inst.name));
+    nav.replaceChildren(...CFG_TABS.filter((t) => !t.admin || me.admin).map((t) => h("button", {
+      role: "tab", "aria-selected": String(tab === t.id), class: tab === t.id ? "on" : "",
+      onclick: () => { tab = t.id; ctx.clear(); paint(); },
+    }, icon(t.icon, 16), h("span", {}, t.label))));
+    body.replaceChildren(CFG_RENDER[tab](ctx));
+  }
+  dlg.append(
+    h("div", { class: "dh" }, title, h("button", { class: "icon-btn", onclick: () => dlg.close(), "aria-label": "Fermer", title: "Fermer (Échap)" }, "✕")),
+    nav, msg, body);
+  dlg.addEventListener("close", () => dlg.remove());
+  document.body.append(dlg);
+  paint();
+  dlg.showModal();
+  return dlg;
+}
+
+function kv(rows) {
+  return h("dl", { class: "kv" }, rows.filter(Boolean).map(([k, v]) => [h("dt", {}, k), h("dd", {}, v)]));
+}
+const cfgSection = (title, ...kids) => h("section", { class: "cfg-sec" }, h("h4", {}, title), kids);
+
+const CFG_RENDER = {
+  general(ctx) {
+    const i = ctx.inst, running = i.status === "running";
+    return h("div", {},
+      kv([
+        ["Nom", h("code", {}, i.name)],
+        ["Description", i.description || h("span", { class: "muted" }, "aucune")],
+        ["État", h("span", { class: "badge " + (running ? "ok" : "warn") }, running ? "démarrée" : i.status === "exited" ? "arrêtée" : i.status)],
+        ["Distribution", i.distro],
+        ["Image", h("code", {}, i.image)],
+        ["Conteneur", h("code", {}, `laboxpilot-${i.name}`)],
+        ["Propriétaire", i.owner ? h("code", {}, i.owner) : h("span", { class: "muted" }, "aucun (créée en CLI, administrateurs seulement)")],
+        ["Créée le", fmtDate(i.created)],
+        ["Point d'entrée MCP", h("code", { class: "wrap" }, mcpURL(i.name))],
+        ["Outils MCP", h("span", { class: "meta-badges" }, i.tools.map((t) => h("span", { class: "badge acc" }, t)))],
+      ]),
+      h("p", { class: "hint" }, "Conteneur durci : sans capacités (sauf accès root), no-new-privileges, utilisateur agent (uid 1000), fichiers dans /work."));
+  },
+
+  resources(ctx) {
+    const i = ctx.inst, L = me.limits, u = gauges.usage.get(i.name), running = i.status === "running";
+    const used = (v, fmt) => (running && v != null ? `${fmt(v)} utilisés` : running ? "mesure en cours" : "instance arrêtée");
+    const host = gauges.host;
+    return h("div", {},
+      kv([
+        ["Mémoire", [fmtMB(i.memoryMB), h("span", { class: "muted" }, ` · ${used(u && u.memMB, fmtMB)}`)]],
+        ["vCPU", [fmtCPU(i.cpus), h("span", { class: "muted" }, ` · ${used(u && u.cpus, fmtCPU)}`)]],
+        ["Processus max", String(i.pids)],
+        ["Minimums", `${fmtMB(L.minMemoryMB)}, ${fmtCPU(L.minCPUs)} vCPU`],
+        host ? ["Hôte Docker", `${fmtMB(host.memMB)}, ${host.cpus} vCPU`] : null,
+      ]),
+      h("p", { class: "hint" }, "Limites du conteneur (mem_limit, cpus, pids_limit) fixées à la création de l'instance. L'usage vient de la dernière mesure des jauges."));
+  },
+
+  work(ctx) {
+    const i = ctx.inst, w = workMount(i), bind = w.type === "bind";
+    return h("div", {},
+      kv([
+        ["Point de montage", h("code", {}, "/work")],
+        ["Type", bind ? "Dossier de l'hôte (bind)" : w.reused ? "Volume Docker repris" : "Volume Docker nommé"],
+        ["Source", h("code", { class: "wrap" }, w.source)],
+      ]),
+      h("p", { class: "hint" }, "Seul dossier accessible aux outils MCP. Il est conservé quand le conteneur est recréé (ports, accès root). "
+        + (bind ? "Un dossier de l'hôte n'est jamais effacé, même avec la purge à la suppression." : "La purge à la suppression de l'instance efface ce volume.")),
+      h("p", { class: "hint" }, "Le volume est choisi à la création de l'instance."));
+  },
+
+  ports(ctx) {
+    const i = ctx.inst;
+    if (!me.admin) {
+      return h("div", {},
+        (i.ports || []).length ? h("ul", { class: "plain" }, i.ports.map((p) => h("li", {}, h("code", {}, `${hostAddr(p)} → ${p.container}/${p.proto}`))))
+          : h("p", { class: "muted" }, "Aucun port publié sur l'hôte."),
+        h("p", { class: "hint" }, "La publication de ports est réservée aux administrateurs."));
+    }
+    return portsEditor(ctx);
+  },
+
+  networks(ctx) { return networksEditor(ctx); },
+
+  root(ctx) {
+    const i = ctx.inst;
+    const btn = h("button", { class: i.root ? "danger" : "primary", onclick: async () => {
+      btn.disabled = true;
+      try {
+        const v = await setRoot(i);
+        if (v) ctx.updated(v, v.root ? "Accès root autorisé." : "Accès root retiré.");
+      } catch (e) { ctx.error(e.message); }
+      btn.disabled = false;
+    } }, i.root ? "Retirer l'accès root" : "Autoriser l'accès root");
+    return h("div", {},
+      kv([
+        ["État", i.root ? h("span", { class: "badge bad" }, "autorisé") : h("span", { class: "badge" }, "refusé")],
+        ["Capacités du conteneur", i.rootCaps ? h("code", { class: "wrap" }, "CHOWN DAC_OVERRIDE FOWNER FSETID SETUID SETGID SETFCAP KILL AUDIT_WRITE") : "aucune"],
+      ]),
+      h("p", { class: "hint" }, "Commandes en root par la console root ou l'outil exec avec as_root, chacune journalisée. L'utilisateur agent reste sans privilèges "
+        + "et no-new-privileges reste en place (sudo et setuid n'élèvent pas les droits)."),
+      !i.root && !i.rootCaps ? h("p", { class: "warn-box" }, "L'activation recrée le conteneur : /work est conservé, le reste (paquets installés, /home/agent) repart de l'image, et les consoles ouvertes sont coupées.") : null,
+      h("div", { class: "cfg-actions" }, btn));
+  },
+};
+
+// Active ou retire l'accès root (administrateurs) après confirmation ; renvoie l'instance
+// mise à jour (null si annulé). L'activation recrée le conteneur s'il a été créé sans les
+// capacités nécessaires.
+async function setRoot(i) {
   const enable = !i.root;
   const text = enable
     ? (i.rootCaps
       ? "Les commandes en root (console root, exec avec as_root) seront de nouveau autorisées."
       : "Le conteneur va être recréé avec les capacités nécessaires à apt : /work est conservé, le reste (paquets installés, /home/agent) repart de l'image, et les consoles ouvertes sont coupées.")
     : "Les commandes en root seront refusées. Le conteneur n'est pas recréé : les paquets déjà installés restent.";
-  if (!(await confirmBox(enable ? `Autoriser root sur « ${i.name} » ?` : `Retirer root sur « ${i.name} » ?`, text, enable ? "Autoriser" : "Retirer"))) return;
-  try {
-    await api("POST", `/api/instances/${i.name}/root`, { enabled: enable });
-    toast(enable ? "Accès root autorisé" : "Accès root retiré");
-  } catch (e) { toast(e.message); }
-  reload();
+  if (!(await confirmBox(enable ? `Autoriser root sur « ${i.name} » ?` : `Retirer root sur « ${i.name} » ?`, text, enable ? "Autoriser" : "Retirer"))) return null;
+  return api("POST", `/api/instances/${i.name}/root`, { enabled: enable });
 }
 
 // --- Ports publiés sur l'hôte (administrateurs) ---------------------------------------------
@@ -911,10 +1042,10 @@ const PORT_DEFAULT_IP = "127.0.0.1";
 function isWildcard(ip) { return ip === "0.0.0.0" || ip === "::"; }
 function hostAddr(p) { return (p.ip.includes(":") ? `[${p.ip}]` : p.ip) + ":" + p.host; }
 
-// Édite la liste des ports publiés ; l'enregistrement recrée le conteneur.
-function portsDialog(i, reload) {
+// Onglet Ports : édite la liste des ports publiés ; l'enregistrement recrée le conteneur.
+function portsEditor(ctx) {
+  const i = ctx.inst;
   const rows = h("tbody", {});
-  const err = h("div", { class: "err" });
   const addRow = (p = {}) => {
     const ip = h("input", { value: p.ip || PORT_DEFAULT_IP, "aria-label": "Adresse d'écoute sur l'hôte", list: "port-ips" });
     const host = h("input", { type: "number", min: "1", max: "65535", value: p.host || "", placeholder: "8080", "aria-label": "Port hôte" });
@@ -931,7 +1062,16 @@ function portsDialog(i, reload) {
     if (!p.host) host.focus();
   };
   (i.ports || []).forEach(addRow);
-  const body = h("div", {},
+  const save = h("button", { class: "primary", onclick: async () => {
+    ctx.clear();
+    const ports = [...rows.children].map((tr) => tr._read());
+    if (ports.some((p) => !p.host || !p.container)) { ctx.error("Port hôte et port conteneur obligatoires."); return; }
+    save.disabled = true; save.textContent = "Recréation…";
+    try {
+      ctx.updated(await api("PUT", `/api/instances/${i.name}/ports`, { ports }), "Ports appliqués, conteneur recréé.");
+    } catch (e) { ctx.error(e.message); save.disabled = false; save.textContent = "Appliquer"; }
+  } }, "Appliquer");
+  return h("div", {},
     h("p", {}, "Ports du conteneur publiés sur l'hôte Docker (équivalent de docker run -p IP:HÔTE:CONTENEUR/proto)."),
     h("datalist", { id: "port-ips" }, ["127.0.0.1", "0.0.0.0", "::1", "::"].map((v) => h("option", { value: v }))),
     h("table", { class: "ports-edit" },
@@ -940,22 +1080,58 @@ function portsDialog(i, reload) {
     h("button", { class: "small", onclick: () => addRow() }, "+ Ajouter un port"),
     h("div", { class: "hint" }, `Adresse par défaut ${PORT_DEFAULT_IP} : le port n'est joignable que depuis l'hôte (tunnel SSH, reverse proxy local). `
       + "0.0.0.0 l'ouvre sur toutes les interfaces de l'hôte, sans passer par le reverse proxy ni l'authentification de laBoxPilot."),
-    h("p", { class: "warn-box" }, "Enregistrer recrée le conteneur : /work est conservé, le reste (paquets installés, /home/agent) repart de l'image, "
+    h("p", { class: "warn-box" }, "Appliquer recrée le conteneur : /work est conservé, le reste (paquets installés, /home/agent) repart de l'image, "
       + "et les consoles ouvertes sont coupées. Une instance arrêtée reste arrêtée."),
-    err);
-  modal(`Ports de « ${i.name} »`, body, (d) => {
-    const save = h("button", { class: "primary", onclick: async () => {
-      err.textContent = "";
-      const ports = [...rows.children].map((tr) => tr._read());
-      if (ports.some((p) => !p.host || !p.container)) { err.textContent = "Port hôte et port conteneur obligatoires."; return; }
-      save.disabled = true; save.textContent = "Recréation…";
-      try {
-        await api("PUT", `/api/instances/${i.name}/ports`, { ports });
-        d.close(); toast("Ports appliqués, conteneur recréé"); reload();
-      } catch (e) { err.textContent = e.message; save.disabled = false; save.textContent = "Appliquer"; }
-    } }, "Appliquer");
-    return [h("button", { onclick: () => d.close() }, "Annuler"), save];
-  });
+    h("div", { class: "cfg-actions" }, save));
+}
+
+// --- Réseaux supplémentaires -------------------------------------------------------------------
+/* Chaque instance a son réseau bridge isolé (laboxpilot-<nom>). L'onglet Réseaux la relie en plus
+   à d'autres réseaux gérés par laBoxPilot (réseau isolé d'une autre instance, ou autre réseau
+   portant le label laboxpilot.managed) : docker network connect / disconnect, à chaud, sans
+   recréation. Un utilisateur ne voit que les réseaux de ses instances. */
+
+function networksEditor(ctx) {
+  const i = ctx.inst, own = `laboxpilot-${i.name}`;
+  const list = h("div", { class: "net-list" }, h("p", { class: "muted" }, "Chargement des réseaux…"));
+  const checks = [];
+  const save = h("button", { class: "primary", disabled: true, onclick: async () => {
+    ctx.clear();
+    save.disabled = true; save.textContent = "Application…";
+    try {
+      const networks = checks.filter((c) => c.checked).map((c) => c.value);
+      ctx.updated(await api("PUT", `/api/instances/${i.name}/networks`, { networks }), "Réseaux appliqués.");
+    } catch (e) { ctx.error(e.message); save.disabled = false; save.textContent = "Appliquer"; }
+  } }, "Appliquer");
+  const current = new Set(i.networks || []);
+  const dirty = () => { save.disabled = !checks.some((c) => c.checked !== current.has(c.value)); };
+  api("GET", "/api/networks").then((nets) => {
+    const others = nets.filter((n) => n.name !== own);
+    for (const n of current) if (!others.some((o) => o.name === n)) others.push({ name: n, attached: [i.name], gone: true });
+    if (!others.length) {
+      list.replaceChildren(h("p", { class: "muted" }, "Aucun autre réseau géré par laBoxPilot n'est disponible."));
+      return;
+    }
+    list.replaceChildren(...others.map((n) => {
+      const cb = h("input", { type: "checkbox", value: n.name, checked: current.has(n.name), onchange: dirty });
+      checks.push(cb);
+      const peers = (n.attached || []).filter((a) => a !== i.name);
+      return h("label", { class: "net-row" }, cb,
+        h("span", { class: "net-main" }, h("code", {}, n.name),
+          h("span", { class: "hint" }, n.gone ? "réseau introuvable (retirer la coche pour le détacher)"
+            : n.instance ? `réseau isolé de l'instance ${n.instance}` : "réseau géré par laBoxPilot",
+            peers.length ? ` · aussi relié : ${peers.join(", ")}` : "")));
+    }));
+  }).catch((e) => list.replaceChildren(h("p", { class: "err" }, e.message)));
+  return h("div", {},
+    cfgSection("Réseau isolé",
+      h("div", { class: "net-row fixed" }, h("input", { type: "checkbox", checked: true, disabled: true, "aria-label": "Réseau isolé (toujours relié)" }),
+        h("span", { class: "net-main" }, h("code", {}, own), h("span", { class: "hint" }, "bridge dédié, sortie Internet en NAT ; toujours relié")))),
+    cfgSection("Réseaux supplémentaires", list,
+      h("p", { class: "hint" }, `Les instances d'un même réseau se joignent par le nom de leur conteneur (laboxpilot-<nom>, ici ${own}). `
+        + "Appliqué à chaud, sans recréer le conteneur : les consoles et /work ne sont pas touchés."),
+      h("p", { class: "warn-box" }, "Relier deux instances lève l'isolement réseau entre elles : tous leurs ports sont joignables l'une depuis l'autre."),
+      h("div", { class: "cfg-actions" }, save)));
 }
 
 function createInstanceDialog(done) {
