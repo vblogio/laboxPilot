@@ -591,6 +591,22 @@ const INFRA = { PAD: 20, CP: 180, CW: 272, GAP: 26, PILL: 26, MAXPILLS: 3, CH: 1
 /* Réseaux supplémentaires (onglet Réseaux, docker network connect à chaud) : une barre par réseau
    sous les volumes de la rangée, reliée à chaque instance connectée. Le réseau propre d'une autre
    instance (laboxpilot-<nom>) y figure aussi, relié à son instance propriétaire (trait pointillé). */
+// Couleur stable par réseau supplémentaire : rang tiré d'un hachage du nom dans la palette
+// --xc0..--xc5 (style.css) ; en cas de collision dans le schéma, rang libre suivant.
+const XNET_COLORS = 6;
+function xnetColors(items) {
+  const names = [...new Set(items.flatMap((i) => i.networks || []))].sort();
+  const out = new Map(), used = new Set();
+  for (const n of names) {
+    let h = 0;
+    for (const c of n) h = (h * 31 + c.codePointAt(0)) >>> 0;
+    let k = h % XNET_COLORS;
+    for (let t = 0; t < XNET_COLORS && used.has(k); t++) k = (k + 1) % XNET_COLORS;
+    used.add(k); out.set(n, k);
+  }
+  return out;
+}
+
 function infraLanes(row, all) {
   const owner = (n) => all.find((o) => `laboxpilot-${o.name}` === n);
   const names = [];
@@ -687,7 +703,7 @@ function infraDiagram(items, avail, snaps) {
   const W = Math.max(X0 + cols * (CW + GAP) - GAP + 16 + PAD, 620);
   const HY = 92; // haut du cadre de l'hôte
   const LY = HY + 18; // haut de laBoxPilot
-  const rows = [];
+  const rows = [], xc = xnetColors(items);
   let top = LY + 68 + 22;
   for (let k = 0; k < Math.max(items.length, 1); k += cols) {
     const row = items.slice(k, k + cols);
@@ -699,6 +715,7 @@ function infraDiagram(items, avail, snaps) {
     r.NB = r.CY + CH + 14; // bas des réseaux
     r.VY = r.NB + 40; // haut des volumes
     r.lanes = infraLanes(row, items);
+    for (const ln of r.lanes) ln.color = xc.get(ln.name) || 0;
     r.XY = r.VY + INFRA.VH + 30; // haut des réseaux supplémentaires
     top = r.XY + r.lanes.length * INFRA.LANE + 20;
     rows.push(r);
@@ -769,16 +786,16 @@ function infraRowLanes(root, r, x0, x1) {
     const y = r.XY + k * LANE, others = ln.all.filter((n) => !ln.members.some((m) => m.inst.name === n));
     const tip = svgTip(`Réseau ${ln.name}${ln.owner ? ` (réseau propre de ${ln.owner})` : " (réseau géré partagé)"}\n`
       + `Instances reliées : ${ln.all.join(", ")}\nConnexion à chaud par l'onglet Réseaux de la configuration d'instance`);
-    bars.append(svg("g", { class: "xnet" }, tip,
+    bars.append(svg("g", { class: "xnet", "data-xc": ln.color }, tip,
       svg("rect", { x: x0 - 22, y, width: x1 - x0 + 22, height: 24, rx: 12 }),
-      svgText(x0 + 44, y + 16, clip(`réseau ${ln.name}`, 40), "t-net"),
+      svgText(x0 + 44, y + 16, clip(`réseau ${ln.name}`, 40), "t-xnet"),
       svgText(x1 - 14, y + 16, clip((ln.owner ? `réseau de ${ln.owner}` : "réseau partagé")
         + (others.length ? ` · aussi : ${others.join(", ")}` : ""), 60), "t-s", { "text-anchor": "end" })));
     for (const m of ln.members) {
       const idx = r.items.indexOf(m.inst), x = x0 + idx * (CW + GAP), n = slot.get(m.inst.name) || 0;
       slot.set(m.inst.name, n + 1);
       const lx = x - 8 - n * 4, sy = r.CY + CH - 16 - n * 7; // dans l'intervalle entre colonnes
-      links.append(svg("g", { class: "xlink" + (m.own ? " own" : "") }, svgTip(m.own
+      links.append(svg("g", { class: "xlink" + (m.own ? " own" : ""), "data-xc": ln.color }, svgTip(m.own
         ? `${m.inst.name} : ${ln.name} est son propre réseau`
         : `${m.inst.name} relié au réseau ${ln.name}`),
       svg("path", { d: `M${x + 12} ${sy}H${lx}V${y}` }),
@@ -895,7 +912,7 @@ async function viewInfra(main) {
       h("span", {}, h("i", { class: "lg nas" }), "volume Docker nommé"),
       h("span", {}, h("i", { class: "lg folder" }), "dossier de l'hôte"),
       h("span", {}, h("i", { class: "lg snaps" }), "snapshots (copies empilées)"),
-      h("span", {}, h("i", { class: "lg xnet" }), "réseau supplémentaire (onglet Réseaux)")));
+      h("span", {}, h("i", { class: "lg xnet" }), "réseau supplémentaire, une couleur par réseau (onglet Réseaux)")));
   let refs = new Map(), sig = "", hostDrawn = false;
   async function reload() {
     const [items, sl] = await Promise.all([api("GET", "/api/instances"), api("GET", "/api/snapshots").catch(() => null)]);
