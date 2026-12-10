@@ -185,7 +185,7 @@ bash scripts/dev.sh                  # interface sur http://localhost:8092, depu
 
 `smoke.sh` travaille sur une copie dans `~/laboxpilot-smoke` (Docker Desktop refuse parfois les bind mounts sous `~/Documents`), n'utilise que ses propres noms (instances `smoke` et `ubu`, port 8091) et ne conserve que les images construites.
 
-Bibliothèque standard de Go uniquement, aucune dépendance. Le client Docker (`internal/docker`) parle HTTP à `DOCKER_HOST` (socket unix ou TCP).
+Une seule dépendance Go : [vBlogLib](https://gitea.vlab.bzh/vLab-BZH/vBlogLib) (v0.2.0, MIT, elle-même sur la bibliothèque standard), qui fournit l'authentification (`auth` : comptes locaux, sessions, OIDC), les routes standard (`stdapi` : `/api/me`, `/api/account`, `/api/admin/users`) et le protocole MCP (`mcp`). Les jetons `lbp_` (portée par instance) restent propres à laBoxPilot (`internal/tokens`). Le client Docker (`internal/docker`) parle HTTP à `DOCKER_HOST` (socket unix ou TCP).
 
 ## Variables
 

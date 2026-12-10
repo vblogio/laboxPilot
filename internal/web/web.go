@@ -34,8 +34,8 @@ import (
 	"sync"
 	"time"
 
+	"gitea.vlab.bzh/vLab-BZH/vBlogLib/auth"
 	"github.com/vLab-BZH/laboxpilot/internal/audit"
-	"github.com/vLab-BZH/laboxpilot/internal/auth"
 	"github.com/vLab-BZH/laboxpilot/internal/docker"
 	"github.com/vLab-BZH/laboxpilot/internal/instances"
 	"github.com/vLab-BZH/laboxpilot/internal/recordings"
@@ -95,7 +95,6 @@ type Metrics interface {
 // Handler renvoie le gestionnaire de l'interface : API, authentification et fichiers statiques.
 func (s *Server) Handler() http.Handler {
 	mux := http.NewServeMux()
-	mux.HandleFunc("GET /api/me", s.me)
 	mux.HandleFunc("GET /api/instances", s.listInstances)
 	mux.HandleFunc("GET /api/instances/stats", s.instanceStats)
 	mux.HandleFunc("GET /api/volumes", s.listVolumes)
@@ -117,13 +116,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("DELETE /api/tokens/{id}", s.revokeToken)
 	mux.HandleFunc("GET /api/audit", s.readAudit)
 	mux.HandleFunc("GET /api/audit/stream", s.streamAudit)
-	if s.Accounts != nil {
-		mux.HandleFunc("POST /api/account/password", s.changePassword)
-		mux.HandleFunc("GET /api/admin/users", s.adminUsers)
-		mux.HandleFunc("POST /api/admin/users", s.adminCreateUser)
-		mux.HandleFunc("PATCH /api/admin/users/{id}", s.adminPatchUser)
-		mux.HandleFunc("DELETE /api/admin/users/{id}", s.adminDeleteUser)
-	}
+	s.registerStdAPI(mux)
 	if s.Auth != nil {
 		s.Auth.Register(mux)
 	}
@@ -138,6 +131,9 @@ func (s *Server) Handler() http.Handler {
 	var h http.Handler = mux
 	if s.Auth != nil {
 		h = s.Auth.Middleware(h, func(p string) bool { return p == "/api/me" })
+		if s.Auth.OnlyOIDC() {
+			h = s.oidcLoginRedirect(h)
+		}
 	}
 	return secure(sameOrigin(h))
 }
@@ -299,70 +295,12 @@ func (s *Server) Record(c Caller, tool, instance string, args map[string]any, er
 
 // --- Session et catalogue -----------------------------------------------------------------
 
-type meResponse struct {
-	Version      string   `json:"version"`
-	Mode         string   `json:"mode"`
-	Local        bool     `json:"local"`
-	OIDC         bool     `json:"oidc"`
-	OIDCName     string   `json:"oidcName,omitempty"`
-	Registration string   `json:"registration"`
-	Setup        bool     `json:"setup,omitempty"`
-	PublicURL    string   `json:"publicUrl"`
-	Distros      []string `json:"distros"`
-	Tools        []string `json:"tools"`
-	DefaultTools []string `json:"defaultTools"`
-	Console      bool     `json:"console"`
-	Limits       limits   `json:"limits"`
-	RecordInput  bool     `json:"recordInput,omitempty"`
-
-	User        *meUser `json:"user,omitempty"`
-	Admin       bool    `json:"admin"`
-	Logout      string  `json:"logout,omitempty"`
-	CanChangePW bool    `json:"canChangePassword,omitempty"`
-	Pending     int     `json:"pending,omitempty"`
-}
-
 // limits : bornes des ressources d'une instance (jauges, formulaire de création).
 type limits struct {
 	MinMemoryMB int     `json:"minMemoryMB"`
 	MaxMemoryMB int     `json:"maxMemoryMB"`
 	MinCPUs     float64 `json:"minCPUs"`
 	MaxCPUs     float64 `json:"maxCPUs"`
-}
-
-type meUser struct {
-	ID       string `json:"id"`
-	Name     string `json:"name"`
-	Email    string `json:"email,omitempty"`
-	Role     string `json:"role"`
-	Provider string `json:"provider,omitempty"`
-}
-
-func (s *Server) me(w http.ResponseWriter, r *http.Request) {
-	m := meResponse{
-		Version: s.Version, Mode: s.Mode, Local: s.Mode == "local" || s.Mode == "both",
-		OIDC: s.Mode == "oidc" || s.Mode == "both", OIDCName: s.OIDCName, Registration: s.Registration,
-		PublicURL: s.PublicURL, Distros: s.Instances.Distros(),
-		Tools: instances.KnownTools, DefaultTools: instances.DefaultTools,
-		Console: s.Recordings != nil && s.OpenTTY != nil, RecordInput: s.RecordInput,
-		Limits: limits{MinMemoryMB: instances.MinMemoryMB, MaxMemoryMB: instances.MaxMemoryMB, MinCPUs: instances.MinCPUs, MaxCPUs: instances.MaxCPUs},
-	}
-	if m.Local && s.Accounts != nil {
-		m.Setup = s.Accounts.NeedsSetup()
-	}
-	if s.Mode == "none" {
-		m.User = &meUser{ID: NoAuthUser, Name: "Utilisateur", Role: auth.RoleAdmin}
-		m.Admin = true
-	} else if u := auth.UserFrom(r.Context()); u != nil {
-		m.User = &meUser{ID: u.ID, Name: u.Name, Email: u.Email, Role: u.Role, Provider: u.Provider}
-		m.Admin = u.Role == auth.RoleAdmin
-		m.Logout = "/auth/logout"
-		m.CanChangePW = u.Provider == auth.ProviderLocal
-		if m.Admin && s.Accounts != nil {
-			m.Pending = s.Accounts.PendingCount()
-		}
-	}
-	writeJSON(w, http.StatusOK, m)
 }
 
 // --- Instances ---------------------------------------------------------------------------------

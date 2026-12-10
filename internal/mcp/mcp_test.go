@@ -176,10 +176,11 @@ func TestInitializeAndList(t *testing.T) {
 	}
 }
 
+// Message de vBlogLib/mcp (Server.Enabled) : « outil non autorisé : <nom> ».
 func TestDisabledToolRefused(t *testing.T) {
 	e := setup(t, tokens.Any)
 	res := e.tool(t, "ro", "exec", map[string]any{"command": "id"})
-	if !isErr(res) || !strings.Contains(errText(res), "désactivé") {
+	if !isErr(res) || !strings.Contains(errText(res), "non autorisé : exec") {
 		t.Fatalf("exec accepté sur une instance qui l'interdit : %v", res)
 	}
 	if len(e.run.execs) != 0 {
