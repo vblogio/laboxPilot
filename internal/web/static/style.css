@@ -365,6 +365,16 @@ dialog.settings .tabs .badge { margin-left: 2px; }
 td.row-actions { white-space: nowrap; }
 td.row-actions button + button { margin-left: 4px; }
 dialog.settings form label:first-child { margin-top: 4px; }
+/* Lignes à la manière d'upandown (onglet Jetons MCP) */
+ul.rows { list-style: none; margin: 0; padding: 0; border: 1px solid var(--border); border-radius: var(--radius-sm); }
+ul.rows li { display: flex; align-items: center; gap: 12px; padding: 10px 12px; border-bottom: 1px solid var(--border); }
+ul.rows li:last-child { border-bottom: 0; }
+ul.rows li > svg { flex: none; color: var(--muted); }
+ul.rows li.empty { justify-content: center; padding: 22px; }
+ul.rows .grow { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 3px; }
+ul.rows .grow .badge { margin-left: 4px; }
+.icon-btn.danger { color: var(--danger); }
+.icon-btn.danger:hover:not(:disabled) { background: var(--danger-soft); color: var(--danger); }
 
 /* Jauges RAM / vCPU des cartes d'instance */
 .gauges { display: grid; gap: 5px; margin: 2px 0 12px; }

@@ -114,6 +114,8 @@ const ICONS = {
   network: {"k": "line", "els": [["rect", {"x": "9", "y": "3", "width": "6", "height": "5", "rx": "1.2"}], ["rect", {"x": "3", "y": "16", "width": "6", "height": "5", "rx": "1.2"}], ["rect", {"x": "15", "y": "16", "width": "6", "height": "5", "rx": "1.2"}], ["path", {"d": "M12 8v4M6 16v-4h12v4"}]]},
   user: {"k": "line", "els": [["circle", {"cx": "12", "cy": "8", "r": "4"}], ["path", {"d": "M4.5 20.5c.8-3.7 3.9-6 7.5-6s6.7 2.3 7.5 6"}]]},
   users: {"k": "line", "els": [["circle", {"cx": "9", "cy": "8.5", "r": "3.5"}], ["path", {"d": "M2.5 20c.7-3.3 3.3-5.3 6.5-5.3s5.8 2 6.5 5.3M15.5 5.2a3.5 3.5 0 0 1 0 6.6M18 14.9c1.9.7 3.2 2.5 3.6 5.1"}]]},
+  key: {"k": "line", "els": [["circle", {"cx": "8", "cy": "15", "r": "4.5"}], ["path", {"d": "m11.2 11.8 8.3-8.3M16.5 6.5l2.5 2.5M14.5 8.5l2 2"}]]},
+  trash: {"k": "line", "els": [["path", {"d": "M4.5 6.5h15M9.5 6.5V4.5h5v2M6.5 6.5l.9 12.2c.1 1 .9 1.8 1.9 1.8h5.4c1 0 1.8-.8 1.9-1.8l.9-12.2M10 10.5v6M14 10.5v6"}]]},
   shield: {"k": "line", "els": [["path", {"d": "M12 3 5 5.8v5.4c0 4.3 2.9 8 7 9.8 4.1-1.8 7-5.5 7-9.8V5.8z"}], ["path", {"d": "m9 12 2.2 2.2L15.5 10"}]]},
   sun: {"k": "fill", "els": [["circle", {"cx": "12", "cy": "12", "r": "4.5"}], ["path", {"d": "M12 2.5v1.5M12 20v1.5M2.5 12H4M20 12h1.5M5.3 5.3l1.05 1.05M17.65 17.65l1.05 1.05M5.3 18.7l1.05-1.05M17.65 6.35l1.05-1.05", "stroke": "currentColor", "stroke-width": "2.5", "stroke-linecap": "round"}]]},
 };
@@ -238,12 +240,11 @@ const ROUTES = [
   { path: "/", label: "Instances", icon: "▣", view: viewInstances },
   { path: "/infra", label: "Infra", icon: "⬡", view: viewInfra },
   { path: "/recordings", label: "Sessions", icon: "◉", view: viewRecordings },
-  { path: "/tokens", label: "Jetons", icon: "⚿", view: viewTokens },
   { path: "/audit", label: "Journal", icon: "☰", view: viewAudit },
 ];
 
 // Anciennes pages devenues onglets des Paramètres (liens et favoris existants).
-const SETTINGS_PATHS = { "/account": "account", "/users": "users" };
+const SETTINGS_PATHS = { "/account": "account", "/tokens": "tokens", "/users": "users" };
 
 function go(path) {
   history.pushState({}, "", path);
@@ -1274,10 +1275,12 @@ function clientGuide(instance) {
     const c = MCP_CLIENTS.find((x) => x.id === pick.value) || MCP_CLIENTS[0];
     if (c.unsupported) { out.replaceChildren(h("div", { class: "banner warn" }, c.note)); return; }
     const steps = c.steps(mcpURL(instance), `laboxpilot-${instance}`, secret || TOKEN_PH);
-    out.replaceChildren(
-      steps.map((s) => typeof s === "string" ? h("p", {}, s) : cmdBox(s.code)),
+    // replaceChildren n'aplatit pas les tableaux et écrit « null » : liste à plat, sans vides.
+    out.replaceChildren(...[
+      ...steps.map((s) => typeof s === "string" ? h("p", {}, s) : cmdBox(s.code)),
       c.note ? h("p", { class: "muted" }, c.note) : null,
-      secret ? null : h("p", { class: "muted" }, `${TOKEN_PH} sera remplacé par le jeton une fois créé.`));
+      secret ? null : h("p", { class: "muted" }, `${TOKEN_PH} sera remplacé par le jeton une fois créé.`),
+    ].filter(Boolean));
   }
   pick.addEventListener("change", () => { localStorage.setItem("lbp.mcpClient", pick.value); draw(); });
   draw();
@@ -1323,34 +1326,7 @@ function secretBlock(instance, secret) {
     h("label", {}, "Jeton"), cmdBox(secret, "secret"), guide);
 }
 
-// --- Jetons -----------------------------------------------------------------------------------
-
-async function viewTokens(main) {
-  const body = h("div", { class: "card tablewrap" });
-  main.append(h("div", { class: "head" }, h("h1", {}, "Jetons d'accès MCP"), h("div", { class: "spacer" }),
-    h("button", { class: "primary", onclick: () => createTokenDialog(reload) }, "+ Nouveau jeton")),
-    h("p", { class: "muted" }, "Un jeton donne à un client MCP (Claude, Codex, Mistral, Gemini, VS Code…) l'accès à des instances précises. Il est stocké haché et ne peut pas gérer les jetons ni les comptes."),
-    body);
-  async function reload() {
-    const items = await api("GET", "/api/tokens");
-    if (!items.length) { body.replaceChildren(h("div", { class: "empty" }, "Aucun jeton.")); return; }
-    body.replaceChildren(h("table", {},
-      h("thead", {}, h("tr", {}, ["Nom", "Instances", "Créé par", "Expire", "Dernier usage", ""].map((x) => h("th", {}, x)))),
-      h("tbody", {}, items.map((t) => h("tr", {},
-        h("td", {}, h("strong", {}, t.name)),
-        h("td", {}, t.scope.map((s) => h("span", { class: "badge acc" }, s === "*" ? "toutes" : s), " ")),
-        h("td", {}, t.ownerName || ""),
-        h("td", {}, t.expires ? (new Date(t.expires) < new Date() ? h("span", { class: "badge bad" }, "expiré") : fmtDate(t.expires)) : "jamais"),
-        h("td", {}, ago(t.lastUsed)),
-        h("td", {}, h("button", { class: "small danger", onclick: async () => {
-          if (await confirmBox("Révoquer ce jeton ?", `« ${t.name} » cessera immédiatement de fonctionner.`, "Révoquer")) {
-            try { await api("DELETE", `/api/tokens/${t.id}`); toast("Jeton révoqué"); } catch (e) { toast(e.message); }
-            reload();
-          }
-        } }, "Révoquer")))))));
-  }
-  await reload();
-}
+// --- Jetons (onglet Jetons MCP des Paramètres) -------------------------------------------------
 
 async function createTokenDialog(done) {
   const insts = await api("GET", "/api/instances");
@@ -1703,12 +1679,13 @@ async function viewAudit(main) {
 }
 
 // --- Paramètres (roue crantée de la barre du haut) ---------------------------------------------
-/* Comme les Paramètres d'upandown et d'Excalicloud : fenêtre modale à onglets. Mon compte pour
-   tous ; Général (réglages du serveur, lecture seule) et Utilisateurs pour les administrateurs.
+/* Comme les Paramètres d'upandown et d'Excalicloud : fenêtre modale à onglets. Mon compte et
+   Jetons MCP pour tous ; Général (réglages du serveur, lecture seule) et Utilisateurs pour les administrateurs.
    Même mise en forme que la configuration d'instance (dialog.settings). */
 
 const SETTINGS_TABS = [
   { id: "account", label: "Mon compte", icon: "user" },
+  { id: "tokens", label: "Jetons MCP", icon: "key" },
   { id: "general", label: "Général", icon: "info", admin: true },
   { id: "users", label: "Utilisateurs", icon: "users", admin: true, badge: () => me.pending },
 ];
@@ -1774,6 +1751,42 @@ const SETTINGS_RENDER = {
       h("div", { class: "hint" }, "10 caractères minimum."),
       h("div", { class: "cfg-actions" }, h("button", { class: "primary", type: "submit" }, "Changer le mot de passe")))));
     return out;
+  },
+
+  // Jetons d'accès MCP, présentés comme les jetons et partages d'upandown : une ligne par jeton.
+  tokens(ctx) {
+    const list = h("ul", { class: "rows" }, h("li", { class: "muted empty" }, "Chargement…"));
+    async function reload() {
+      const items = await api("GET", "/api/tokens");
+      if (!items.length) { list.replaceChildren(h("li", { class: "muted empty" }, "Aucun jeton.")); return; }
+      list.replaceChildren(...items.map((t) => {
+        const expired = t.expires && new Date(t.expires) < new Date();
+        return h("li", {}, icon("key", 18),
+          h("div", { class: "grow" },
+            h("div", {}, h("strong", {}, t.name), " ",
+              t.scope.map((sc) => h("span", { class: "badge acc" }, sc === "*" ? "toutes les instances" : sc)),
+              expired ? h("span", { class: "badge bad" }, "expiré") : null),
+            h("small", { class: "muted" }, [
+              t.ownerName && !t.mine ? `créé par ${t.ownerName}` : null,
+              t.created ? `créé le ${fmtDate(t.created)}` : null,
+              t.expires ? (expired ? `expiré le ${fmtDate(t.expires)}` : `expire le ${fmtDate(t.expires)}`) : "sans expiration",
+              t.lastUsed ? `utilisé ${ago(t.lastUsed)}` : "jamais utilisé",
+            ].filter(Boolean).join(" · "))),
+          h("button", { class: "icon-btn danger", title: "Révoquer", "aria-label": `Révoquer ${t.name}`, onclick: async () => {
+            if (await confirmBox("Révoquer ce jeton ?", `« ${t.name} » cessera immédiatement de fonctionner.`, "Révoquer")) {
+              ctx.clear();
+              try { await api("DELETE", `/api/tokens/${t.id}`); ctx.notice("Jeton révoqué."); } catch (e) { ctx.error(e.message); }
+              reload();
+            }
+          } }, icon("trash", 18)));
+      }));
+    }
+    reload().catch((e) => ctx.error(e.message));
+    return h("div", {},
+      h("p", { class: "muted" }, "Un jeton donne à un client MCP (Claude, Codex, Mistral, Gemini, VS Code…) l'accès à des instances précises. "
+        + "Il est stocké haché, n'est affiché qu'une fois, et ne peut gérer ni les jetons ni les comptes."),
+      h("div", { class: "cfg-actions top" }, h("button", { class: "primary", onclick: () => createTokenDialog(reload) }, "+ Nouveau jeton")),
+      list);
   },
 
   general() {
