@@ -590,7 +590,7 @@ const INFRA = { PAD: 20, CP: 180, CW: 272, GAP: 26, PILL: 26, MAXPILLS: 3, CH: 1
 
 /* Réseaux supplémentaires (onglet Réseaux, docker network connect à chaud) : une barre par réseau
    sous les volumes de la rangée, reliée à chaque instance connectée. Le réseau propre d'une autre
-   instance (laboxpilot-<nom>) y figure aussi, relié à son instance propriétaire (trait pointillé). */
+   instance (laboxpilot-<nom>) y figure aussi ; le cadre de ce réseau prend alors la couleur de sa barre. */
 // Couleur stable par réseau supplémentaire : rang tiré d'un hachage du nom dans la palette
 // --xc0..--xc5 (style.css) ; en cas de collision dans le schéma, rang libre suivant.
 const XNET_COLORS = 6;
@@ -791,13 +791,11 @@ function infraRowLanes(root, r, x0, x1) {
       svgText(x0 + 44, y + 16, clip(`réseau ${ln.name}`, 40), "t-xnet"),
       svgText(x1 - 14, y + 16, clip((ln.owner ? `réseau de ${ln.owner}` : "réseau partagé")
         + (others.length ? ` · aussi : ${others.join(", ")}` : ""), 60), "t-s", { "text-anchor": "end" })));
-    for (const m of ln.members) {
+    for (const m of ln.members.filter((m) => !m.own)) { // propriétaire : cadre de même couleur, pas de lien
       const idx = r.items.indexOf(m.inst), x = x0 + idx * (CW + GAP), n = slot.get(m.inst.name) || 0;
       slot.set(m.inst.name, n + 1);
       const lx = x - 8 - n * 4, sy = r.CY + CH - 16 - n * 7; // dans l'intervalle entre colonnes
-      links.append(svg("g", { class: "xlink" + (m.own ? " own" : ""), "data-xc": ln.color }, svgTip(m.own
-        ? `${m.inst.name} : ${ln.name} est son propre réseau`
-        : `${m.inst.name} relié au réseau ${ln.name}`),
+      links.append(svg("g", { class: "xlink", "data-xc": ln.color }, svgTip(`${m.inst.name} relié au réseau ${ln.name}`),
       svg("path", { d: `M${x + 12} ${sy}H${lx}V${y}` }),
       svg("circle", { cx: lx, cy: y + 1, r: 3 })));
     }
@@ -811,10 +809,14 @@ function infraInstance(root, refs, i, x, r, snaps) {
   const running = i.status === "running";
   const g = svg("g", { class: "inst" + (running ? "" : " stopped") });
   root.append(g);
-  // Réseau bridge propre à l'instance.
-  g.append(svg("rect", { x, y: NY, width: CW, height: NB - NY, rx: 10, class: "net" }, svgTip(`Réseau bridge laboxpilot-${i.name} : isolé des autres instances, sortie Internet en NAT`)),
-    svgText(x + 12, NY + 20, clip(`réseau laboxpilot-${i.name}`, 30), "t-net"),
-    svgText(x + CW - 12, NY + 20, "bridge · NAT", "t-s", { "text-anchor": "end" }));
+  // Réseau bridge propre à l'instance. Rejoint par d'autres instances : il prend la couleur de sa
+  // barre de réseau supplémentaire (même réseau, deux représentations).
+  const shared = r.lanes.find((l) => l.name === `laboxpilot-${i.name}`);
+  const guests = shared ? shared.all.filter((n) => n !== i.name) : [];
+  g.append(svg("rect", { x, y: NY, width: CW, height: NB - NY, rx: 10, class: "net" + (shared ? " shared" : ""), "data-xc": shared ? shared.color : null },
+    svgTip(`Réseau bridge laboxpilot-${i.name} : ` + (shared ? `partagé avec ${guests.join(", ")} (barre de même couleur en bas)` : "isolé des autres instances") + ", sortie Internet en NAT")),
+    svgText(x + 12, NY + 20, clip(`réseau laboxpilot-${i.name}`, 30), "t-net" + (shared ? " t-xnet" : ""), shared ? { "data-xc": shared.color } : null),
+    svgText(x + CW - 12, NY + 20, shared ? clip(`+ ${guests.join(", ")}`, 16) : "bridge · NAT", "t-s", { "text-anchor": "end" }));
   // Lien docker exec (clignote à chaque appel MCP).
   const exec = svg("line", { x1: x + 28, y1: BUS, x2: x + 28, y2: CY, class: "lk exec", "marker-end": "url(#ia-arrow)" });
   g.append(exec);

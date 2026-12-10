@@ -469,7 +469,8 @@ svg.infra .xnet rect { fill: color-mix(in srgb, var(--xc) 12%, transparent); str
 svg.infra .xnet .t-xnet { font-size: 11.5px; font-weight: 600; fill: var(--xc); }
 svg.infra .xlink path { fill: none; stroke: var(--xc); stroke-width: 2; }
 svg.infra .xlink circle { fill: var(--xc); }
-svg.infra .xlink.own path { stroke-dasharray: 3 3; }
+svg.infra .net.shared { fill: color-mix(in srgb, var(--xc) 10%, transparent); stroke: var(--xc); stroke-width: 2; }
+svg.infra text.t-xnet { font-size: 11.5px; font-weight: 600; fill: var(--xc); }
 svg.infra .t-snap { font-size: 11.5px; font-weight: 600; fill: var(--accent); }
 svg.infra .ig-label { font-size: 11px; fill: var(--muted); }
 svg.infra .ig-val { font-size: 11px; font-variant-numeric: tabular-nums; }
