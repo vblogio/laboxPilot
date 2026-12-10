@@ -23,6 +23,7 @@ import (
 	"embed"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"io/fs"
 	"log/slog"
@@ -104,6 +105,8 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("DELETE /api/instances/{name}", s.deleteInstance)
 	mux.HandleFunc("POST /api/instances/{name}/root", s.setRoot)
 	mux.HandleFunc("PUT /api/instances/{name}/ports", s.setPorts)
+	mux.HandleFunc("PUT /api/instances/{name}/networks", s.setNetworks)
+	mux.HandleFunc("GET /api/networks", s.listNetworks)
 	mux.HandleFunc("GET /api/tokens", s.listTokens)
 	mux.HandleFunc("POST /api/tokens", s.createToken)
 	mux.HandleFunc("DELETE /api/tokens/{id}", s.revokeToken)
@@ -637,6 +640,98 @@ func (s *Server) setPorts(w http.ResponseWriter, r *http.Request) {
 		args["requested"] = req.Ports
 	}
 	s.Record(c, "ui:instance.ports", inst.Name, args, err)
+	if err != nil {
+		instanceErr(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, s.view(ctx, updated))
+}
+
+// networkView est un réseau géré que l'appelant peut relier à ses instances.
+type networkView struct {
+	instances.ManagedNetwork
+	Attached []string `json:"attached"` // instances visibles qui y sont reliées en réseau supplémentaire
+}
+
+// canUseNetwork : un administrateur peut relier une instance à tout réseau géré ;
+// un utilisateur, seulement au réseau isolé d'une de ses instances.
+func (s *Server) canUseNetwork(c Caller, n instances.ManagedNetwork) bool {
+	if c.Admin {
+		return true
+	}
+	if n.Instance == "" {
+		return false
+	}
+	o, ok := s.Instances.Get(n.Instance)
+	return ok && c.CanSee(o)
+}
+
+// listNetworks renvoie les réseaux gérés par laBoxPilot que l'appelant peut utiliser.
+func (s *Server) listNetworks(w http.ResponseWriter, r *http.Request) {
+	c, ok := s.need(w, r)
+	if !ok {
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
+	defer cancel()
+	nets, err := s.Instances.ManagedNetworks(ctx)
+	if err != nil {
+		instanceErr(w, err)
+		return
+	}
+	list := s.Instances.List()
+	out := []networkView{}
+	for _, n := range nets {
+		if !s.canUseNetwork(c, n) {
+			continue
+		}
+		v := networkView{ManagedNetwork: n, Attached: []string{}}
+		for _, i := range list {
+			if c.CanSee(i) && slices.Contains(i.Networks, n.Name) {
+				v.Attached = append(v.Attached, i.Name)
+			}
+		}
+		out = append(out, v)
+	}
+	writeJSON(w, http.StatusOK, out)
+}
+
+// setNetworks remplace les réseaux supplémentaires d'une instance (à chaud, sans
+// recréation). Un réseau ajouté doit être utilisable par l'appelant.
+func (s *Server) setNetworks(w http.ResponseWriter, r *http.Request) {
+	inst, c, ok := s.Instance(w, r)
+	if !ok {
+		return
+	}
+	var req struct {
+		Networks []string `json:"networks"`
+	}
+	if !decode(w, r, &req) {
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), time.Minute)
+	defer cancel()
+	nets, err := s.Instances.ManagedNetworks(ctx)
+	if err != nil {
+		instanceErr(w, err)
+		return
+	}
+	for _, n := range req.Networks {
+		if slices.Contains(inst.Networks, n) {
+			continue // déjà relié : le garder ou le retirer est toujours permis
+		}
+		k := slices.IndexFunc(nets, func(m instances.ManagedNetwork) bool { return m.Name == n })
+		if k < 0 || !s.canUseNetwork(c, nets[k]) {
+			writeErr(w, http.StatusForbidden, fmt.Sprintf("réseau %q non autorisé", n))
+			return
+		}
+	}
+	updated, err := s.Instances.SetNetworks(ctx, inst.Name, req.Networks)
+	args := map[string]any{"networks": updated.Networks}
+	if err != nil {
+		args["requested"] = req.Networks
+	}
+	s.Record(c, "ui:instance.networks", inst.Name, args, err)
 	if err != nil {
 		instanceErr(w, err)
 		return

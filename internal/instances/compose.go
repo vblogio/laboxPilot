@@ -36,7 +36,7 @@ func yflow(l []string) string {
 // Compose rend la configuration de l'instance sous la forme d'un fichier
 // docker compose équivalent, déduit de la même description que le conteneur
 // réellement créé (spec) : image, limites, capacités, options de sécurité,
-// utilisateur, volume, réseau et ports. Lecture seule : laBoxPilot ne
+// utilisateur, volume, réseaux et ports. Lecture seule : laBoxPilot ne
 // l'utilise pas pour créer l'instance.
 func (i Instance) Compose() string {
 	s := spec(&i)
@@ -79,6 +79,9 @@ func (i Instance) Compose() string {
 	}
 	w("    networks:")
 	w("      - net")
+	for k := range i.Networks {
+		w("      - extra%d", k+1)
+	}
 	if len(i.Ports) > 0 {
 		w("    ports:")
 		for _, p := range i.Ports {
@@ -109,5 +112,10 @@ func (i Instance) Compose() string {
 	w("  net:")
 	w("    name: %s", yq(NetworkName(i.Name)))
 	w("    driver: bridge")
+	for k, n := range i.Networks {
+		w("  extra%d:", k+1)
+		w("    name: %s", yq(n))
+		w("    external: true  # réseau supplémentaire géré par laBoxPilot")
+	}
 	return b.String()
 }

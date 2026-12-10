@@ -106,6 +106,17 @@ const ICONS = {
   settings: {"k": "fill", "els": [["path", {"d": "M12 3c.593 0 1.309.202 1.892.412.66.238.99.948.822 1.63l-.183.746c-.098.4.114.809.47 1.016.357.207.814.184 1.112-.102l.555-.531c.508-.486 1.287-.557 1.824-.104.473.4 1.006.92 1.302 1.433.297.514.48 1.235.59 1.845.124.69-.328 1.33-1.002 1.527l-.739.215c-.396.115-.643.5-.643.913 0 .412.246.797.642.913l.741.216c.674.197 1.125.835 1 1.526-.11.61-.292 1.331-.589 1.845-.296.514-.829 1.032-1.302 1.433-.537.453-1.316.383-1.824-.103l-.555-.532c-.298-.286-.754-.31-1.112-.103-.356.207-.569.616-.47 1.016l.183.747c.167.682-.161 1.393-.822 1.63-.583.21-1.3.412-1.892.412-.594 0-1.309-.201-1.892-.411-.66-.238-.99-.949-.822-1.631l.182-.748c.098-.4-.114-.809-.47-1.015-.358-.206-.814-.183-1.112.103l-.554.532c-.508.486-1.288.556-1.824.103-.473-.4-1.006-.92-1.302-1.433-.297-.514-.48-1.235-.59-1.845-.125-.69.327-1.33 1-1.526l.74-.216c.396-.115.644-.5.644-.913 0-.412-.248-.798-.644-.913l-.74-.215c-.673-.196-1.124-.836-1-1.527.11-.61.293-1.331.59-1.845.296-.514.829-1.032 1.302-1.433.537-.453 1.316-.382 1.824.104l.554.531c.298.285.754.309 1.112.102.356-.207.568-.615.47-1.016l-.182-.746c-.167-.682.161-1.392.822-1.63.583-.21 1.298-.412 1.891-.412m0 6a3 3 0 1 0 0 6 3 3 0 0 0 0-6", "fill-rule": "evenodd", "clip-rule": "evenodd"}]]},
   moon: {"k": "fill", "els": [["path", {"d": "M11 3.857c.79 0 1 1.185.464 1.764a5.5 5.5 0 0 0 7.77 7.772c.58-.536 1.766-.325 1.766.464.003 4.97-4.03 8-9 8a9 9 0 0 1-9-9c0-4.97 3.03-9 8-9"}]]},
   logout: {"k": "fill", "els": [["path", {"d": "M7.5 3c1.272 0 2.281.143 3.045.321 1.234.288 2.004 1.367 2.15 2.626q.069.582.131 1.346c.065.811-.634 1.47-1.443 1.38L11 8.634c-.884-.098-1.732.167-2.357.794-.626.623-.976 1.557-.976 2.539s.35 1.916.976 2.539c.625.626 1.473.891 2.357.794l.382-.041c.81-.089 1.512.568 1.448 1.382a38 38 0 0 1-.136 1.413c-.146 1.259-.916 2.338-2.15 2.626C9.78 20.857 8.772 21 7.5 21s-2.282-.143-3.045-.321c-1.234-.288-2.004-1.367-2.15-2.626C2.152 16.74 2 14.743 2 12s.152-4.74.305-6.053c.146-1.259.916-2.338 2.15-2.626C5.218 3.143 6.228 3 7.5 3m8.396 4.384a1 1 0 0 1 1.414 0l3.773 3.773a1 1 0 0 1 0 1.414l-3.773 3.773a1 1 0 0 1-1.414-1.414L17.824 13l-6.442.281L11 13.3a1.25 1.25 0 0 1-.943-.361c-.25-.25-.39-.603-.39-.972 0-.37.14-.722.39-.972s.59-.377.943-.361l.382.016 6.655.29-2.141-2.141a1 1 0 0 1 0-1.414"}]]},
+  // Onglets de la configuration d'instance : tracés au trait, dessinés pour laBoxPilot.
+  info: {"k": "line", "els": [["circle", {"cx": "12", "cy": "12", "r": "8.5"}], ["path", {"d": "M12 11v5.5M12 7.6v.1"}]]},
+  chip: {"k": "line", "els": [["rect", {"x": "6.5", "y": "6.5", "width": "11", "height": "11", "rx": "2"}], ["path", {"d": "M9.5 3v3.5M14.5 3v3.5M9.5 17.5V21M14.5 17.5V21M3 9.5h3.5M3 14.5h3.5M17.5 9.5H21M17.5 14.5H21"}]]},
+  disk: {"k": "line", "els": [["ellipse", {"cx": "12", "cy": "6", "rx": "7.5", "ry": "2.8"}], ["path", {"d": "M4.5 6v12c0 1.55 3.36 2.8 7.5 2.8s7.5-1.25 7.5-2.8V6M4.5 12c0 1.55 3.36 2.8 7.5 2.8s7.5-1.25 7.5-2.8"}]]},
+  plug: {"k": "line", "els": [["path", {"d": "M9 3v4.5M15 3v4.5M6.5 7.5h11v3a5.5 5.5 0 0 1-11 0zM12 16v5"}]]},
+  network: {"k": "line", "els": [["rect", {"x": "9", "y": "3", "width": "6", "height": "5", "rx": "1.2"}], ["rect", {"x": "3", "y": "16", "width": "6", "height": "5", "rx": "1.2"}], ["rect", {"x": "15", "y": "16", "width": "6", "height": "5", "rx": "1.2"}], ["path", {"d": "M12 8v4M6 16v-4h12v4"}]]},
+  user: {"k": "line", "els": [["circle", {"cx": "12", "cy": "8", "r": "4"}], ["path", {"d": "M4.5 20.5c.8-3.7 3.9-6 7.5-6s6.7 2.3 7.5 6"}]]},
+  users: {"k": "line", "els": [["circle", {"cx": "9", "cy": "8.5", "r": "3.5"}], ["path", {"d": "M2.5 20c.7-3.3 3.3-5.3 6.5-5.3s5.8 2 6.5 5.3M15.5 5.2a3.5 3.5 0 0 1 0 6.6M18 14.9c1.9.7 3.2 2.5 3.6 5.1"}]]},
+  key: {"k": "line", "els": [["circle", {"cx": "8", "cy": "15", "r": "4.5"}], ["path", {"d": "m11.2 11.8 8.3-8.3M16.5 6.5l2.5 2.5M14.5 8.5l2 2"}]]},
+  trash: {"k": "line", "els": [["path", {"d": "M4.5 6.5h15M9.5 6.5V4.5h5v2M6.5 6.5l.9 12.2c.1 1 .9 1.8 1.9 1.8h5.4c1 0 1.8-.8 1.9-1.8l.9-12.2M10 10.5v6M14 10.5v6"}]]},
+  shield: {"k": "line", "els": [["path", {"d": "M12 3 5 5.8v5.4c0 4.3 2.9 8 7 9.8 4.1-1.8 7-5.5 7-9.8V5.8z"}], ["path", {"d": "m9 12 2.2 2.2L15.5 10"}]]},
   sun: {"k": "fill", "els": [["circle", {"cx": "12", "cy": "12", "r": "4.5"}], ["path", {"d": "M12 2.5v1.5M12 20v1.5M2.5 12H4M20 12h1.5M5.3 5.3l1.05 1.05M17.65 17.65l1.05 1.05M5.3 18.7l1.05-1.05M17.65 6.35l1.05-1.05", "stroke": "currentColor", "stroke-width": "2.5", "stroke-linecap": "round"}]]},
 };
 
@@ -214,7 +225,10 @@ function topbar(route, app, side, scrim) {
     path,
     h("div", { class: "topbar-tools" },
       themeBtn,
-      h("button", { class: "icon-btn", onclick: () => go("/account"), "aria-label": "Paramètres", title: "Paramètres" }, icon("settings")),
+      h("button", { class: "icon-btn settings-btn", onclick: () => settingsDialog(),
+        "aria-label": me.pending ? `Paramètres (${me.pending} compte(s) à valider)` : "Paramètres",
+        title: me.pending ? `Paramètres : ${me.pending} compte(s) à valider` : "Paramètres" },
+        icon("settings"), me.pending ? h("span", { class: "dot-badge" }, me.pending) : null),
       whoami, logout));
 }
 
@@ -226,11 +240,11 @@ const ROUTES = [
   { path: "/", label: "Instances", icon: "▣", view: viewInstances },
   { path: "/infra", label: "Infra", icon: "⬡", view: viewInfra },
   { path: "/recordings", label: "Sessions", icon: "◉", view: viewRecordings },
-  { path: "/tokens", label: "Jetons", icon: "⚿", view: viewTokens },
   { path: "/audit", label: "Journal", icon: "☰", view: viewAudit },
-  { path: "/users", label: "Utilisateurs", icon: "☺", view: viewUsers, admin: true },
-  { path: "/account", label: "Compte", icon: "⚙", view: viewAccount },
 ];
+
+// Anciennes pages devenues onglets des Paramètres (liens et favoris existants).
+const SETTINGS_PATHS = { "/account": "account", "/tokens": "tokens", "/users": "users" };
 
 function go(path) {
   history.pushState({}, "", path);
@@ -267,19 +281,21 @@ async function render() {
     try { await loadMe(); } catch (e) { $app.replaceChildren(h("div", { class: "login" }, h("div", { class: "banner bad" }, e.message))); return; }
   }
   if (!me.user) { viewLogin(); return; }
+  const legacyTab = SETTINGS_PATHS[location.pathname];
+  if (legacyTab) history.replaceState({}, "", "/");
   const route = currentRoute();
   const main = h("div", { class: "main" });
   const side = h("aside", { class: "sidebar" },
     h("nav", {}, ROUTES.filter((r) => !r.admin || me.admin).map((r) =>
       h("a", { class: "nav" + (r.path === route.path ? " active" : ""), href: r.path, onclick: (e) => { e.preventDefault(); go(r.path); } },
-        h("span", {}, r.icon), r.label,
-        r.path === "/users" && me.pending ? h("span", { class: "badge warn" }, me.pending) : null))),
+        h("span", {}, r.icon), r.label))),
     h("div", { class: "spacer" }),
     me.version && me.version !== "dev" ? h("div", { class: "sidebar-foot muted hint" }, "v" + me.version) : null);
   const scrim = h("div", { class: "scrim hidden" });
   const app = h("div", { class: "app" + (sidebarHidden() ? " sidebar-hidden" : "") });
   app.append(topbar(route, app, side, scrim), h("div", { class: "layout" }, scrim, side, main));
   $app.replaceChildren(app);
+  if (legacyTab && !document.querySelector("dialog.settings[open]")) settingsDialog(legacyTab);
   try { await route.view(main); } catch (e) { main.replaceChildren(h("div", { class: "banner bad" }, e.message)); }
 }
 
@@ -337,19 +353,16 @@ function viewLogin() {
 async function viewInstances(main) {
   const list = h("div", { class: "grid" });
   const conn = h("span", { class: "conn", title: "Pastille d'activité de chaque instance : suivi en direct du journal" });
-  const panel = composePanel();
   main.append(h("div", { class: "head" }, h("h1", {}, "Instances"), h("div", { class: "spacer" }), conn,
-    h("button", { class: "primary", onclick: () => createInstanceDialog(reload) }, "+ Nouvelle instance")), beatLegend(),
-    h("div", { class: "inst-layout" + (panel.open ? "" : " compose-closed") }, list, panel.el));
+    h("button", { class: "primary", onclick: () => createInstanceDialog(reload) }, "+ Nouvelle instance")), beatLegend(), list);
 
   async function reload() {
     const items = await api("GET", "/api/instances");
-    panel.update(items);
     if (!items.length) {
       list.replaceChildren(h("div", { class: "card empty", style: null }, "Aucune instance. Créez-en une pour qu'un assistant dispose d'un poste de travail isolé."));
       return;
     }
-    list.replaceChildren(...items.map((i) => instanceCard(i, reload, panel)));
+    list.replaceChildren(...items.map((i) => instanceCard(i, reload)));
   }
   await reload();
   if (!main.isConnected) return; // vue quittée pendant le chargement
@@ -828,75 +841,33 @@ async function viewInfra(main) {
 }
 
 // --- docker-compose équivalent ----------------------------------------------------------------
-/* Panneau latéral de la vue Instances : pour chaque instance, le fichier docker compose
-   équivalent (généré côté serveur à partir de la même description que le conteneur créé),
-   en petits caractères, défilant, repliable. Le rafraîchissement ne touche qu'aux textes
-   qui changent, pour garder la position de défilement et les sections repliées. */
+/* À la demande, par le bouton « Compose » de chaque carte : le fichier docker compose
+   équivalent (généré côté serveur à partir de la même description que le conteneur créé). */
 
-const COMPOSE_KEY = "laboxpilot-compose";
-
-function composePanel() {
-  let open = true;
-  try { open = localStorage.getItem(COMPOSE_KEY) !== "closed"; } catch { /* stockage indisponible */ }
-  const body = h("div", { class: "compose-body" });
-  const secs = new Map(); // instance → { el, pre }
-  const toggle = h("button", { class: "small compose-toggle", onclick: () => setOpen(!open) });
-  const el = h("aside", { class: "compose-panel", "aria-label": "docker-compose équivalent" },
-    h("div", { class: "compose-head" }, toggle, h("span", { class: "compose-title" }, "docker-compose équivalent")), body);
-  function setOpen(v) {
-    open = v;
-    try { localStorage.setItem(COMPOSE_KEY, v ? "open" : "closed"); } catch { /* idem */ }
-    el.parentElement?.classList.toggle("compose-closed", !v);
-    paintToggle();
-  }
-  function paintToggle() {
-    toggle.textContent = open ? "⟩" : "⟨";
-    toggle.title = open ? "Replier le panneau compose" : "Afficher le docker-compose équivalent de chaque instance";
-    toggle.setAttribute("aria-expanded", String(open));
-  }
-  paintToggle();
-  function update(items) {
-    const names = new Set(items.map((i) => i.name));
-    for (const [n, s] of secs) if (!names.has(n)) { s.el.remove(); secs.delete(n); }
-    if (!items.length) { body.replaceChildren(h("p", { class: "muted" }, "Aucune instance.")); return; }
-    body.querySelector(":scope > p")?.remove();
-    for (const i of items) {
-      let s = secs.get(i.name);
-      if (!s) {
-        const pre = h("pre", { class: "compose" });
-        const det = h("details", { class: "compose-sec", open: true, "data-instance": i.name },
-          h("summary", {}, h("span", { class: "name" }, i.name),
-            h("button", { class: "small", title: "Copier ce docker-compose", onclick: (e) => { e.preventDefault(); copy(pre.textContent); } }, "Copier")),
-          pre);
-        s = { el: det, pre };
-        secs.set(i.name, s);
-      }
-      if (s.pre.textContent !== i.compose) s.pre.textContent = i.compose || "";
-      body.append(s.el); // ordre de la liste (déplace sans recréer)
-    }
-  }
-  // Ouvre le panneau sur l'instance et la met en évidence un instant.
-  function show(name) {
-    if (!open) setOpen(true);
-    const s = secs.get(name);
-    if (!s) return;
-    s.el.open = true;
-    body.scrollTo({ top: s.el.offsetTop, behavior: "smooth" }); // défile le panneau seul
-    s.el.classList.remove("hl"); void s.el.offsetWidth; s.el.classList.add("hl");
-  }
-  return { el, update, show, get open() { return open; } };
+function composeDialog(i) {
+  const pre = h("pre", { class: "compose" }, i.compose || "");
+  modal(`docker-compose équivalent : « ${i.name} »`, [
+    h("p", { class: "hint" }, "Généré à partir de la configuration réelle du conteneur. Lecture seule : laBoxPilot ne s'en sert pas pour créer l'instance."),
+    pre,
+  ], (d) => [
+    h("button", { onclick: () => copy(pre.textContent) }, "Copier"),
+    h("button", { class: "primary", onclick: () => d.close() }, "Fermer"),
+  ]).classList.add("compose-dialog");
 }
 
-function instanceCard(i, reload, panel) {
+function instanceCard(i, reload) {
   const act = (fn, msg) => async () => {
     try { await fn(); if (msg) toast(msg); } catch (e) { toast(e.message); }
     reload();
   };
   const running = i.status === "running";
+  const nets = i.networks || [];
   return h("div", { class: "card inst" },
     h("h3", {}, h("span", { class: "dot " + i.status }), i.name,
       h("span", { class: "badge " + (running ? "ok" : "warn") }, running ? "démarrée" : i.status === "exited" ? "arrêtée" : i.status),
-      beatEl(i.name)),
+      beatEl(i.name),
+      h("button", { class: "icon-btn cfg-btn", title: "Configuration de l'instance", "aria-label": `Configuration de ${i.name}`,
+        onclick: () => configDialog(i, reload) }, icon("settings", 18))),
     i.description ? h("p", { class: "muted" }, i.description) : null,
     h("div", { class: "meta" }, h("span", {}, i.distro), h("span", {}, `${i.pids} proc.`), i.owner ? null : h("span", {}, "créée en CLI")),
     gaugesEl(i),
@@ -907,13 +878,15 @@ function instanceCard(i, reload, panel) {
       class: "badge port" + (isWildcard(p.ip) ? " open" : ""),
       title: `Publié sur l'hôte : ${p.ip}:${p.host} → conteneur ${p.container}/${p.proto}` + (isWildcard(p.ip) ? " (toutes les interfaces)" : ""),
     }, `${hostAddr(p)} → ${p.container}/${p.proto}`))) : null,
+    nets.length ? h("div", { class: "meta nets" }, nets.map((n) => h("span", {
+      class: "badge net", title: `Relié en plus au réseau ${n}`,
+    }, "⇄ " + n))) : null,
     h("div", { class: "actions" },
       h("button", { class: "primary small", onclick: () => connectDialog(i) }, "Connecter un assistant"),
       me.console && running ? h("button", { class: "small", onclick: () => go(`/console/${i.name}`) }, "Console") : null,
       me.console && running && i.root ? h("button", { class: "small", onclick: () => go(`/console/${i.name}?root=1`) }, "Console root") : null,
-      me.admin ? h("button", { class: "small", onclick: () => toggleRoot(i, reload) }, i.root ? "Retirer root" : "Autoriser root") : null,
-      me.admin ? h("button", { class: "small", onclick: () => portsDialog(i, reload) }, "Ports") : null,
-      panel ? h("button", { class: "small", title: "Voir le docker-compose équivalent", onclick: () => panel.show(i.name) }, "Compose") : null,
+      h("button", { class: "small", title: "Voir le docker-compose équivalent", onclick: () => composeDialog(i) }, "Compose"),
+      h("button", { class: "small", title: "Ports, volume, réseaux, ressources, accès root", onclick: () => configDialog(i, reload) }, "Configuration"),
       running ? h("button", { class: "small", onclick: act(() => api("POST", `/api/instances/${i.name}/stop`), "Instance arrêtée") }, "Arrêter")
         : h("button", { class: "small", onclick: act(() => api("POST", `/api/instances/${i.name}/start`), "Instance démarrée") }, "Démarrer"),
       h("button", { class: "small danger", onclick: async () => {
@@ -924,21 +897,152 @@ function instanceCard(i, reload, panel) {
       } }, "Supprimer")));
 }
 
-// Active ou retire l'accès root (administrateurs). L'activation recrée le
-// conteneur s'il a été créé sans les capacités nécessaires.
-async function toggleRoot(i, reload) {
+// --- Configuration d'une instance (fenêtre modale à onglets) ----------------------------------
+/* Sur le modèle des Paramètres d'upandown et d'Excalicloud : en-tête, onglets à icône, corps
+   défilant. Chaque onglet applique ses changements lui-même ; la fenêtre reste ouverte et se
+   met à jour avec l'instance renvoyée par le serveur. */
+
+const CFG_TABS = [
+  { id: "general", label: "Général", icon: "info" },
+  { id: "resources", label: "Ressources", icon: "chip" },
+  { id: "work", label: "Volume /work", icon: "disk" },
+  { id: "ports", label: "Ports", icon: "plug" },
+  { id: "networks", label: "Réseaux", icon: "network" },
+  { id: "root", label: "Accès root", icon: "shield", admin: true },
+];
+
+function configDialog(i0, reload, tab = "general") {
+  let inst = i0;
+  const dlg = h("dialog", { class: "settings", "aria-label": `Configuration de ${inst.name}` });
+  const title = h("h2", {});
+  const nav = h("nav", { class: "tabs", role: "tablist" });
+  const msg = h("div", { class: "cfg-msg", hidden: true, onclick: () => { msg.hidden = true; } });
+  const body = h("div", { class: "settings-body" });
+  const ctx = {
+    get inst() { return inst; },
+    error(e) { msg.className = "cfg-msg error"; msg.textContent = e; msg.hidden = false; },
+    notice(t) { msg.className = "cfg-msg notice"; msg.textContent = t; msg.hidden = false; },
+    clear() { msg.hidden = true; },
+    // Instance renvoyée par le serveur après un changement : vue rafraîchie, cartes rechargées.
+    updated(v, t) { inst = v; reload(); paint(); if (t) ctx.notice(t); },
+  };
+  function paint() {
+    title.replaceChildren("Configuration de ", h("span", { class: "mono" }, inst.name));
+    nav.replaceChildren(...CFG_TABS.filter((t) => !t.admin || me.admin).map((t) => h("button", {
+      role: "tab", "aria-selected": String(tab === t.id), class: tab === t.id ? "on" : "",
+      onclick: () => { tab = t.id; ctx.clear(); paint(); },
+    }, icon(t.icon, 16), h("span", {}, t.label))));
+    body.replaceChildren(CFG_RENDER[tab](ctx));
+  }
+  dlg.append(
+    h("div", { class: "dh" }, title, h("button", { class: "icon-btn", onclick: () => dlg.close(), "aria-label": "Fermer", title: "Fermer (Échap)" }, "✕")),
+    nav, msg, body);
+  dlg.addEventListener("close", () => dlg.remove());
+  document.body.append(dlg);
+  paint();
+  dlg.showModal();
+  return dlg;
+}
+
+function kv(rows) {
+  return h("dl", { class: "kv" }, rows.filter(Boolean).map(([k, v]) => [h("dt", {}, k), h("dd", {}, v)]));
+}
+const cfgSection = (title, ...kids) => h("section", { class: "cfg-sec" }, h("h4", {}, title), kids);
+
+const CFG_RENDER = {
+  general(ctx) {
+    const i = ctx.inst, running = i.status === "running";
+    return h("div", {},
+      kv([
+        ["Nom", h("code", {}, i.name)],
+        ["Description", i.description || h("span", { class: "muted" }, "aucune")],
+        ["État", h("span", { class: "badge " + (running ? "ok" : "warn") }, running ? "démarrée" : i.status === "exited" ? "arrêtée" : i.status)],
+        ["Distribution", i.distro],
+        ["Image", h("code", {}, i.image)],
+        ["Conteneur", h("code", {}, `laboxpilot-${i.name}`)],
+        ["Propriétaire", i.owner ? h("code", {}, i.owner) : h("span", { class: "muted" }, "aucun (créée en CLI, administrateurs seulement)")],
+        ["Créée le", fmtDate(i.created)],
+        ["Point d'entrée MCP", h("code", { class: "wrap" }, mcpURL(i.name))],
+        ["Outils MCP", h("span", { class: "meta-badges" }, i.tools.map((t) => h("span", { class: "badge acc" }, t)))],
+      ]),
+      h("p", { class: "hint" }, "Conteneur durci : sans capacités (sauf accès root), no-new-privileges, utilisateur agent (uid 1000), fichiers dans /work."));
+  },
+
+  resources(ctx) {
+    const i = ctx.inst, L = me.limits, u = gauges.usage.get(i.name), running = i.status === "running";
+    const used = (v, fmt) => (running && v != null ? `${fmt(v)} utilisés` : running ? "mesure en cours" : "instance arrêtée");
+    const host = gauges.host;
+    return h("div", {},
+      kv([
+        ["Mémoire", [fmtMB(i.memoryMB), h("span", { class: "muted" }, ` · ${used(u && u.memMB, fmtMB)}`)]],
+        ["vCPU", [fmtCPU(i.cpus), h("span", { class: "muted" }, ` · ${used(u && u.cpus, fmtCPU)}`)]],
+        ["Processus max", String(i.pids)],
+        ["Minimums", `${fmtMB(L.minMemoryMB)}, ${fmtCPU(L.minCPUs)} vCPU`],
+        host ? ["Hôte Docker", `${fmtMB(host.memMB)}, ${host.cpus} vCPU`] : null,
+      ]),
+      h("p", { class: "hint" }, "Limites du conteneur (mem_limit, cpus, pids_limit) fixées à la création de l'instance. L'usage vient de la dernière mesure des jauges."));
+  },
+
+  work(ctx) {
+    const i = ctx.inst, w = workMount(i), bind = w.type === "bind";
+    return h("div", {},
+      kv([
+        ["Point de montage", h("code", {}, "/work")],
+        ["Type", bind ? "Dossier de l'hôte (bind)" : w.reused ? "Volume Docker repris" : "Volume Docker nommé"],
+        ["Source", h("code", { class: "wrap" }, w.source)],
+      ]),
+      h("p", { class: "hint" }, "Seul dossier accessible aux outils MCP. Il est conservé quand le conteneur est recréé (ports, accès root). "
+        + (bind ? "Un dossier de l'hôte n'est jamais effacé, même avec la purge à la suppression." : "La purge à la suppression de l'instance efface ce volume.")),
+      h("p", { class: "hint" }, "Le volume est choisi à la création de l'instance."));
+  },
+
+  ports(ctx) {
+    const i = ctx.inst;
+    if (!me.admin) {
+      return h("div", {},
+        (i.ports || []).length ? h("ul", { class: "plain" }, i.ports.map((p) => h("li", {}, h("code", {}, `${hostAddr(p)} → ${p.container}/${p.proto}`))))
+          : h("p", { class: "muted" }, "Aucun port publié sur l'hôte."),
+        h("p", { class: "hint" }, "La publication de ports est réservée aux administrateurs."));
+    }
+    return portsEditor(ctx);
+  },
+
+  networks(ctx) { return networksEditor(ctx); },
+
+  root(ctx) {
+    const i = ctx.inst;
+    const btn = h("button", { class: i.root ? "danger" : "primary", onclick: async () => {
+      btn.disabled = true;
+      try {
+        const v = await setRoot(i);
+        if (v) ctx.updated(v, v.root ? "Accès root autorisé." : "Accès root retiré.");
+      } catch (e) { ctx.error(e.message); }
+      btn.disabled = false;
+    } }, i.root ? "Retirer l'accès root" : "Autoriser l'accès root");
+    return h("div", {},
+      kv([
+        ["État", i.root ? h("span", { class: "badge bad" }, "autorisé") : h("span", { class: "badge" }, "refusé")],
+        ["Capacités du conteneur", i.rootCaps ? h("code", { class: "wrap" }, "CHOWN DAC_OVERRIDE FOWNER FSETID SETUID SETGID SETFCAP KILL AUDIT_WRITE") : "aucune"],
+      ]),
+      h("p", { class: "hint" }, "Commandes en root par la console root ou l'outil exec avec as_root, chacune journalisée. L'utilisateur agent reste sans privilèges "
+        + "et no-new-privileges reste en place (sudo et setuid n'élèvent pas les droits)."),
+      !i.root && !i.rootCaps ? h("p", { class: "warn-box" }, "L'activation recrée le conteneur : /work est conservé, le reste (paquets installés, /home/agent) repart de l'image, et les consoles ouvertes sont coupées.") : null,
+      h("div", { class: "cfg-actions" }, btn));
+  },
+};
+
+// Active ou retire l'accès root (administrateurs) après confirmation ; renvoie l'instance
+// mise à jour (null si annulé). L'activation recrée le conteneur s'il a été créé sans les
+// capacités nécessaires.
+async function setRoot(i) {
   const enable = !i.root;
   const text = enable
     ? (i.rootCaps
       ? "Les commandes en root (console root, exec avec as_root) seront de nouveau autorisées."
       : "Le conteneur va être recréé avec les capacités nécessaires à apt : /work est conservé, le reste (paquets installés, /home/agent) repart de l'image, et les consoles ouvertes sont coupées.")
     : "Les commandes en root seront refusées. Le conteneur n'est pas recréé : les paquets déjà installés restent.";
-  if (!(await confirmBox(enable ? `Autoriser root sur « ${i.name} » ?` : `Retirer root sur « ${i.name} » ?`, text, enable ? "Autoriser" : "Retirer"))) return;
-  try {
-    await api("POST", `/api/instances/${i.name}/root`, { enabled: enable });
-    toast(enable ? "Accès root autorisé" : "Accès root retiré");
-  } catch (e) { toast(e.message); }
-  reload();
+  if (!(await confirmBox(enable ? `Autoriser root sur « ${i.name} » ?` : `Retirer root sur « ${i.name} » ?`, text, enable ? "Autoriser" : "Retirer"))) return null;
+  return api("POST", `/api/instances/${i.name}/root`, { enabled: enable });
 }
 
 // --- Ports publiés sur l'hôte (administrateurs) ---------------------------------------------
@@ -947,10 +1051,10 @@ const PORT_DEFAULT_IP = "127.0.0.1";
 function isWildcard(ip) { return ip === "0.0.0.0" || ip === "::"; }
 function hostAddr(p) { return (p.ip.includes(":") ? `[${p.ip}]` : p.ip) + ":" + p.host; }
 
-// Édite la liste des ports publiés ; l'enregistrement recrée le conteneur.
-function portsDialog(i, reload) {
+// Onglet Ports : édite la liste des ports publiés ; l'enregistrement recrée le conteneur.
+function portsEditor(ctx) {
+  const i = ctx.inst;
   const rows = h("tbody", {});
-  const err = h("div", { class: "err" });
   const addRow = (p = {}) => {
     const ip = h("input", { value: p.ip || PORT_DEFAULT_IP, "aria-label": "Adresse d'écoute sur l'hôte", list: "port-ips" });
     const host = h("input", { type: "number", min: "1", max: "65535", value: p.host || "", placeholder: "8080", "aria-label": "Port hôte" });
@@ -967,7 +1071,16 @@ function portsDialog(i, reload) {
     if (!p.host) host.focus();
   };
   (i.ports || []).forEach(addRow);
-  const body = h("div", {},
+  const save = h("button", { class: "primary", onclick: async () => {
+    ctx.clear();
+    const ports = [...rows.children].map((tr) => tr._read());
+    if (ports.some((p) => !p.host || !p.container)) { ctx.error("Port hôte et port conteneur obligatoires."); return; }
+    save.disabled = true; save.textContent = "Recréation…";
+    try {
+      ctx.updated(await api("PUT", `/api/instances/${i.name}/ports`, { ports }), "Ports appliqués, conteneur recréé.");
+    } catch (e) { ctx.error(e.message); save.disabled = false; save.textContent = "Appliquer"; }
+  } }, "Appliquer");
+  return h("div", {},
     h("p", {}, "Ports du conteneur publiés sur l'hôte Docker (équivalent de docker run -p IP:HÔTE:CONTENEUR/proto)."),
     h("datalist", { id: "port-ips" }, ["127.0.0.1", "0.0.0.0", "::1", "::"].map((v) => h("option", { value: v }))),
     h("table", { class: "ports-edit" },
@@ -976,22 +1089,58 @@ function portsDialog(i, reload) {
     h("button", { class: "small", onclick: () => addRow() }, "+ Ajouter un port"),
     h("div", { class: "hint" }, `Adresse par défaut ${PORT_DEFAULT_IP} : le port n'est joignable que depuis l'hôte (tunnel SSH, reverse proxy local). `
       + "0.0.0.0 l'ouvre sur toutes les interfaces de l'hôte, sans passer par le reverse proxy ni l'authentification de laBoxPilot."),
-    h("p", { class: "warn-box" }, "Enregistrer recrée le conteneur : /work est conservé, le reste (paquets installés, /home/agent) repart de l'image, "
+    h("p", { class: "warn-box" }, "Appliquer recrée le conteneur : /work est conservé, le reste (paquets installés, /home/agent) repart de l'image, "
       + "et les consoles ouvertes sont coupées. Une instance arrêtée reste arrêtée."),
-    err);
-  modal(`Ports de « ${i.name} »`, body, (d) => {
-    const save = h("button", { class: "primary", onclick: async () => {
-      err.textContent = "";
-      const ports = [...rows.children].map((tr) => tr._read());
-      if (ports.some((p) => !p.host || !p.container)) { err.textContent = "Port hôte et port conteneur obligatoires."; return; }
-      save.disabled = true; save.textContent = "Recréation…";
-      try {
-        await api("PUT", `/api/instances/${i.name}/ports`, { ports });
-        d.close(); toast("Ports appliqués, conteneur recréé"); reload();
-      } catch (e) { err.textContent = e.message; save.disabled = false; save.textContent = "Appliquer"; }
-    } }, "Appliquer");
-    return [h("button", { onclick: () => d.close() }, "Annuler"), save];
-  });
+    h("div", { class: "cfg-actions" }, save));
+}
+
+// --- Réseaux supplémentaires -------------------------------------------------------------------
+/* Chaque instance a son réseau bridge isolé (laboxpilot-<nom>). L'onglet Réseaux la relie en plus
+   à d'autres réseaux gérés par laBoxPilot (réseau isolé d'une autre instance, ou autre réseau
+   portant le label laboxpilot.managed) : docker network connect / disconnect, à chaud, sans
+   recréation. Un utilisateur ne voit que les réseaux de ses instances. */
+
+function networksEditor(ctx) {
+  const i = ctx.inst, own = `laboxpilot-${i.name}`;
+  const list = h("div", { class: "net-list" }, h("p", { class: "muted" }, "Chargement des réseaux…"));
+  const checks = [];
+  const save = h("button", { class: "primary", disabled: true, onclick: async () => {
+    ctx.clear();
+    save.disabled = true; save.textContent = "Application…";
+    try {
+      const networks = checks.filter((c) => c.checked).map((c) => c.value);
+      ctx.updated(await api("PUT", `/api/instances/${i.name}/networks`, { networks }), "Réseaux appliqués.");
+    } catch (e) { ctx.error(e.message); save.disabled = false; save.textContent = "Appliquer"; }
+  } }, "Appliquer");
+  const current = new Set(i.networks || []);
+  const dirty = () => { save.disabled = !checks.some((c) => c.checked !== current.has(c.value)); };
+  api("GET", "/api/networks").then((nets) => {
+    const others = nets.filter((n) => n.name !== own);
+    for (const n of current) if (!others.some((o) => o.name === n)) others.push({ name: n, attached: [i.name], gone: true });
+    if (!others.length) {
+      list.replaceChildren(h("p", { class: "muted" }, "Aucun autre réseau géré par laBoxPilot n'est disponible."));
+      return;
+    }
+    list.replaceChildren(...others.map((n) => {
+      const cb = h("input", { type: "checkbox", value: n.name, checked: current.has(n.name), onchange: dirty });
+      checks.push(cb);
+      const peers = (n.attached || []).filter((a) => a !== i.name);
+      return h("label", { class: "net-row" }, cb,
+        h("span", { class: "net-main" }, h("code", {}, n.name),
+          h("span", { class: "hint" }, n.gone ? "réseau introuvable (retirer la coche pour le détacher)"
+            : n.instance ? `réseau isolé de l'instance ${n.instance}` : "réseau géré par laBoxPilot",
+            peers.length ? ` · aussi relié : ${peers.join(", ")}` : "")));
+    }));
+  }).catch((e) => list.replaceChildren(h("p", { class: "err" }, e.message)));
+  return h("div", {},
+    cfgSection("Réseau isolé",
+      h("div", { class: "net-row fixed" }, h("input", { type: "checkbox", checked: true, disabled: true, "aria-label": "Réseau isolé (toujours relié)" }),
+        h("span", { class: "net-main" }, h("code", {}, own), h("span", { class: "hint" }, "bridge dédié, sortie Internet en NAT ; toujours relié")))),
+    cfgSection("Réseaux supplémentaires", list,
+      h("p", { class: "hint" }, `Les instances d'un même réseau se joignent par le nom de leur conteneur (laboxpilot-<nom>, ici ${own}). `
+        + "Appliqué à chaud, sans recréer le conteneur : les consoles et /work ne sont pas touchés."),
+      h("p", { class: "warn-box" }, "Relier deux instances lève l'isolement réseau entre elles : tous leurs ports sont joignables l'une depuis l'autre."),
+      h("div", { class: "cfg-actions" }, save)));
 }
 
 function createInstanceDialog(done) {
@@ -1126,10 +1275,12 @@ function clientGuide(instance) {
     const c = MCP_CLIENTS.find((x) => x.id === pick.value) || MCP_CLIENTS[0];
     if (c.unsupported) { out.replaceChildren(h("div", { class: "banner warn" }, c.note)); return; }
     const steps = c.steps(mcpURL(instance), `laboxpilot-${instance}`, secret || TOKEN_PH);
-    out.replaceChildren(
-      steps.map((s) => typeof s === "string" ? h("p", {}, s) : cmdBox(s.code)),
+    // replaceChildren n'aplatit pas les tableaux et écrit « null » : liste à plat, sans vides.
+    out.replaceChildren(...[
+      ...steps.map((s) => typeof s === "string" ? h("p", {}, s) : cmdBox(s.code)),
       c.note ? h("p", { class: "muted" }, c.note) : null,
-      secret ? null : h("p", { class: "muted" }, `${TOKEN_PH} sera remplacé par le jeton une fois créé.`));
+      secret ? null : h("p", { class: "muted" }, `${TOKEN_PH} sera remplacé par le jeton une fois créé.`),
+    ].filter(Boolean));
   }
   pick.addEventListener("change", () => { localStorage.setItem("lbp.mcpClient", pick.value); draw(); });
   draw();
@@ -1175,34 +1326,7 @@ function secretBlock(instance, secret) {
     h("label", {}, "Jeton"), cmdBox(secret, "secret"), guide);
 }
 
-// --- Jetons -----------------------------------------------------------------------------------
-
-async function viewTokens(main) {
-  const body = h("div", { class: "card tablewrap" });
-  main.append(h("div", { class: "head" }, h("h1", {}, "Jetons d'accès MCP"), h("div", { class: "spacer" }),
-    h("button", { class: "primary", onclick: () => createTokenDialog(reload) }, "+ Nouveau jeton")),
-    h("p", { class: "muted" }, "Un jeton donne à un client MCP (Claude, Codex, Mistral, Gemini, VS Code…) l'accès à des instances précises. Il est stocké haché et ne peut pas gérer les jetons ni les comptes."),
-    body);
-  async function reload() {
-    const items = await api("GET", "/api/tokens");
-    if (!items.length) { body.replaceChildren(h("div", { class: "empty" }, "Aucun jeton.")); return; }
-    body.replaceChildren(h("table", {},
-      h("thead", {}, h("tr", {}, ["Nom", "Instances", "Créé par", "Expire", "Dernier usage", ""].map((x) => h("th", {}, x)))),
-      h("tbody", {}, items.map((t) => h("tr", {},
-        h("td", {}, h("strong", {}, t.name)),
-        h("td", {}, t.scope.map((s) => h("span", { class: "badge acc" }, s === "*" ? "toutes" : s), " ")),
-        h("td", {}, t.ownerName || ""),
-        h("td", {}, t.expires ? (new Date(t.expires) < new Date() ? h("span", { class: "badge bad" }, "expiré") : fmtDate(t.expires)) : "jamais"),
-        h("td", {}, ago(t.lastUsed)),
-        h("td", {}, h("button", { class: "small danger", onclick: async () => {
-          if (await confirmBox("Révoquer ce jeton ?", `« ${t.name} » cessera immédiatement de fonctionner.`, "Révoquer")) {
-            try { await api("DELETE", `/api/tokens/${t.id}`); toast("Jeton révoqué"); } catch (e) { toast(e.message); }
-            reload();
-          }
-        } }, "Révoquer")))))));
-  }
-  await reload();
-}
+// --- Jetons (onglet Jetons MCP des Paramètres) -------------------------------------------------
 
 async function createTokenDialog(done) {
   const insts = await api("GET", "/api/instances");
@@ -1554,42 +1678,175 @@ async function viewAudit(main) {
   }
 }
 
-// --- Utilisateurs (administrateur) -----------------------------------------------------------------
+// --- Paramètres (roue crantée de la barre du haut) ---------------------------------------------
+/* Comme les Paramètres d'upandown et d'Excalicloud : fenêtre modale à onglets. Mon compte et
+   Jetons MCP pour tous ; Général (réglages du serveur, lecture seule) et Utilisateurs pour les administrateurs.
+   Même mise en forme que la configuration d'instance (dialog.settings). */
 
-async function viewUsers(main) {
-  const body = h("div", { class: "card tablewrap" });
-  main.append(h("div", { class: "head" }, h("h1", {}, "Utilisateurs"), h("div", { class: "spacer" }),
-    h("button", { class: "primary", onclick: () => createUserDialog(reload) }, "+ Nouveau compte")), body);
-  async function reload() {
-    const users = await api("GET", "/api/admin/users");
-    body.replaceChildren(h("table", {},
-      h("thead", {}, h("tr", {}, ["Compte", "Origine", "Rôle", "État", "Dernière connexion", ""].map((x) => h("th", {}, x)))),
-      h("tbody", {}, users.map((u) => {
-        const self = u.id === me.user.id;
-        const patch = async (p) => { try { await api("PATCH", `/api/admin/users/${u.id}`, p); await loadMe(); } catch (e) { toast(e.message); } render(); };
-        const role = h("select", { disabled: self, onchange: () => patch({ role: role.value }) },
-          ["admin", "user"].map((r) => h("option", { value: r, selected: r === u.role }, r === "admin" ? "administrateur" : "utilisateur")));
-        return h("tr", {},
-          h("td", {}, h("strong", {}, u.name), h("div", { class: "muted" }, u.username || u.email || u.id)),
-          h("td", {}, u.provider === "oidc" ? "SSO" : "local"),
-          h("td", {}, role),
-          h("td", {}, h("span", { class: "badge " + (u.status === "active" ? "ok" : u.status === "pending" ? "warn" : "bad") },
-            { active: "actif", pending: "à valider", disabled: "désactivé" }[u.status] || u.status)),
-          h("td", {}, ago(u.lastLogin)),
-          h("td", {},
-            u.status === "pending" ? h("button", { class: "small primary", onclick: () => patch({ status: "active" }) }, "Valider") : null, " ",
-            !self && u.status === "active" ? h("button", { class: "small", onclick: () => patch({ status: "disabled" }) }, "Désactiver") : null,
-            !self && u.status === "disabled" ? h("button", { class: "small", onclick: () => patch({ status: "active" }) }, "Réactiver") : null, " ",
-            !self ? h("button", { class: "small danger", onclick: async () => {
-              if (await confirmBox("Supprimer ce compte ?", `« ${u.name} » et tous ses jetons seront supprimés. Ses instances restent (visibles des administrateurs).`, "Supprimer")) {
-                try { await api("DELETE", `/api/admin/users/${u.id}`); } catch (e) { toast(e.message); }
-                reload();
-              }
-            } }, "Supprimer") : null));
-      }))));
+const SETTINGS_TABS = [
+  { id: "account", label: "Mon compte", icon: "user" },
+  { id: "tokens", label: "Jetons MCP", icon: "key" },
+  { id: "general", label: "Général", icon: "info", admin: true },
+  { id: "users", label: "Utilisateurs", icon: "users", admin: true, badge: () => me.pending },
+];
+
+function settingsDialog(tab = "account") {
+  if (!SETTINGS_TABS.some((t) => t.id === tab && (!t.admin || me.admin))) tab = "account";
+  const dlg = h("dialog", { class: "settings", "aria-label": "Paramètres" });
+  const nav = h("nav", { class: "tabs", role: "tablist" });
+  const msg = h("div", { class: "cfg-msg", hidden: true, onclick: () => { msg.hidden = true; } });
+  const body = h("div", { class: "settings-body" });
+  let changed = false;
+  const ctx = {
+    error(e) { msg.className = "cfg-msg error"; msg.textContent = e; msg.hidden = false; },
+    notice(t) { msg.className = "cfg-msg notice"; msg.textContent = t; msg.hidden = false; },
+    clear() { msg.hidden = true; },
+    // Comptes modifiés : /api/me relu (compteur « à valider »), barre du haut redessinée à la fermeture.
+    async changed() { changed = true; try { await loadMe(); } catch { /* sans effet */ } paintNav(); },
+  };
+  function paintNav() {
+    nav.replaceChildren(...SETTINGS_TABS.filter((t) => !t.admin || me.admin).map((t) => {
+      const n = t.badge && t.badge();
+      return h("button", {
+        role: "tab", "aria-selected": String(tab === t.id), class: tab === t.id ? "on" : "",
+        onclick: () => { tab = t.id; ctx.clear(); paint(); },
+      }, icon(t.icon, 16), h("span", {}, t.label), n ? h("span", { class: "badge warn" }, n) : null);
+    }));
   }
-  await reload();
+  function paint() { paintNav(); body.replaceChildren(SETTINGS_RENDER[tab](ctx)); }
+  dlg.append(
+    h("div", { class: "dh" }, h("h2", {}, "Paramètres"),
+      h("button", { class: "icon-btn", onclick: () => dlg.close(), "aria-label": "Fermer", title: "Fermer (Échap)" }, "✕")),
+    nav, msg, body);
+  dlg.addEventListener("close", () => { dlg.remove(); if (changed) render(); });
+  document.body.append(dlg);
+  paint();
+  dlg.showModal();
+  return dlg;
 }
+
+const SETTINGS_RENDER = {
+  account(ctx) {
+    const u = me.user;
+    const conn = me.mode === "none" ? "Sans authentification intégrée" : u.provider === "oidc" ? `Fournisseur d'identité (${me.oidcName || "OIDC"})` : "Compte local";
+    const out = h("div", {},
+      kv([
+        ["Nom", u.name],
+        u.email ? ["Adresse e-mail", u.email] : null,
+        ["Identifiant", h("code", {}, u.id)],
+        ["Rôle", me.admin ? "Administrateur" : "Utilisateur"],
+        ["Connexion", conn],
+      ]));
+    if (!me.canChangePassword) {
+      if (u.provider === "oidc") out.append(h("p", { class: "hint" }, "Le nom, l'adresse et le mot de passe de ce compte sont gérés par le fournisseur d'identité."));
+      return out;
+    }
+    const cur = h("input", { type: "password", autocomplete: "current-password" });
+    const nw = h("input", { type: "password", autocomplete: "new-password", minlength: "10" });
+    out.append(cfgSection("Mot de passe", h("form", { onsubmit: async (e) => {
+      e.preventDefault(); ctx.clear();
+      try { await api("POST", "/api/account/password", { current: cur.value, new: nw.value }); cur.value = nw.value = ""; ctx.notice("Mot de passe modifié."); }
+      catch (ex) { ctx.error(ex.message); }
+    } }, h("label", {}, "Mot de passe actuel"), cur, h("label", {}, "Nouveau mot de passe"), nw,
+      h("div", { class: "hint" }, "10 caractères minimum."),
+      h("div", { class: "cfg-actions" }, h("button", { class: "primary", type: "submit" }, "Changer le mot de passe")))));
+    return out;
+  },
+
+  // Jetons d'accès MCP, présentés comme les jetons et partages d'upandown : une ligne par jeton.
+  tokens(ctx) {
+    const list = h("ul", { class: "rows" }, h("li", { class: "muted empty" }, "Chargement…"));
+    async function reload() {
+      const items = await api("GET", "/api/tokens");
+      if (!items.length) { list.replaceChildren(h("li", { class: "muted empty" }, "Aucun jeton.")); return; }
+      list.replaceChildren(...items.map((t) => {
+        const expired = t.expires && new Date(t.expires) < new Date();
+        return h("li", {}, icon("key", 18),
+          h("div", { class: "grow" },
+            h("div", {}, h("strong", {}, t.name), " ",
+              t.scope.map((sc) => h("span", { class: "badge acc" }, sc === "*" ? "toutes les instances" : sc)),
+              expired ? h("span", { class: "badge bad" }, "expiré") : null),
+            h("small", { class: "muted" }, [
+              t.ownerName && !t.mine ? `créé par ${t.ownerName}` : null,
+              t.created ? `créé le ${fmtDate(t.created)}` : null,
+              t.expires ? (expired ? `expiré le ${fmtDate(t.expires)}` : `expire le ${fmtDate(t.expires)}`) : "sans expiration",
+              t.lastUsed ? `utilisé ${ago(t.lastUsed)}` : "jamais utilisé",
+            ].filter(Boolean).join(" · "))),
+          h("button", { class: "icon-btn danger", title: "Révoquer", "aria-label": `Révoquer ${t.name}`, onclick: async () => {
+            if (await confirmBox("Révoquer ce jeton ?", `« ${t.name} » cessera immédiatement de fonctionner.`, "Révoquer")) {
+              ctx.clear();
+              try { await api("DELETE", `/api/tokens/${t.id}`); ctx.notice("Jeton révoqué."); } catch (e) { ctx.error(e.message); }
+              reload();
+            }
+          } }, icon("trash", 18)));
+      }));
+    }
+    reload().catch((e) => ctx.error(e.message));
+    return h("div", {},
+      h("p", { class: "muted" }, "Un jeton donne à un client MCP (Claude, Codex, Mistral, Gemini, VS Code…) l'accès à des instances précises. "
+        + "Il est stocké haché, n'est affiché qu'une fois, et ne peut gérer ni les jetons ni les comptes."),
+      h("div", { class: "cfg-actions top" }, h("button", { class: "primary", onclick: () => createTokenDialog(reload) }, "+ Nouveau jeton")),
+      list);
+  },
+
+  general() {
+    const L = me.limits;
+    const mode = { none: "aucune (réseau de confiance)", local: "comptes locaux", oidc: `OIDC (${me.oidcName || "SSO"})` }[me.mode] || me.mode;
+    const reg = { open: "ouvertes", approval: "sur validation d'un administrateur", closed: "fermées" }[me.registration] || me.registration;
+    return h("div", {},
+      kv([
+        ["Version", me.version || "?"],
+        ["URL publique", h("code", { class: "wrap" }, me.publicUrl || location.origin)],
+        ["Authentification", [mode, me.local && me.oidc ? " + comptes locaux" : ""]],
+        me.local ? ["Inscriptions", reg] : null,
+        ["Distributions", h("span", { class: "meta-badges" }, me.distros.map((d) => h("span", { class: "badge" }, d)))],
+        ["Outils MCP", h("span", { class: "meta-badges" }, me.tools.map((t) => h("span", { class: "badge acc" }, t)))],
+        ["Console web", me.console ? (me.recordInput ? "activée, frappes enregistrées" : "activée") : "désactivée"],
+        ["Ressources d'instance", `${fmtMB(L.minMemoryMB)} à ${fmtMB(L.maxMemoryMB)}, ${fmtCPU(L.minCPUs)} à ${fmtCPU(L.maxCPUs)} vCPU`],
+      ]),
+      h("p", { class: "hint" }, "Réglages du serveur, lus au démarrage depuis l'environnement (.env) : les modifier demande de redémarrer laBoxPilot."));
+  },
+
+  users(ctx) {
+    const box = h("div", { class: "tablewrap" }, h("p", { class: "muted" }, "Chargement…"));
+    async function reload() {
+      const users = await api("GET", "/api/admin/users");
+      box.replaceChildren(h("table", {},
+        h("thead", {}, h("tr", {}, ["Compte", "Origine", "Rôle", "État", "Dernière connexion", ""].map((x) => h("th", {}, x)))),
+        h("tbody", {}, users.map((u) => {
+          const self = u.id === me.user.id;
+          const patch = async (p) => {
+            ctx.clear();
+            try { await api("PATCH", `/api/admin/users/${u.id}`, p); await ctx.changed(); } catch (e) { ctx.error(e.message); }
+            reload();
+          };
+          const role = h("select", { disabled: self, onchange: () => patch({ role: role.value }) },
+            ["admin", "user"].map((r) => h("option", { value: r, selected: r === u.role }, r === "admin" ? "administrateur" : "utilisateur")));
+          return h("tr", {},
+            h("td", {}, h("strong", {}, u.name), h("div", { class: "muted" }, u.username || u.email || u.id)),
+            h("td", {}, u.provider === "oidc" ? "SSO" : "local"),
+            h("td", {}, role),
+            h("td", {}, h("span", { class: "badge " + (u.status === "active" ? "ok" : u.status === "pending" ? "warn" : "bad") },
+              { active: "actif", pending: "à valider", disabled: "désactivé" }[u.status] || u.status)),
+            h("td", {}, ago(u.lastLogin)),
+            h("td", { class: "row-actions" },
+              u.status === "pending" ? h("button", { class: "small primary", onclick: () => patch({ status: "active" }) }, "Valider") : null,
+              !self && u.status === "active" ? h("button", { class: "small", onclick: () => patch({ status: "disabled" }) }, "Désactiver") : null,
+              !self && u.status === "disabled" ? h("button", { class: "small", onclick: () => patch({ status: "active" }) }, "Réactiver") : null,
+              !self ? h("button", { class: "small danger", onclick: async () => {
+                if (await confirmBox("Supprimer ce compte ?", `« ${u.name} » et tous ses jetons seront supprimés. Ses instances restent (visibles des administrateurs).`, "Supprimer")) {
+                  try { await api("DELETE", `/api/admin/users/${u.id}`); await ctx.changed(); } catch (e) { ctx.error(e.message); }
+                  reload();
+                }
+              } }, "Supprimer") : null));
+        }))));
+    }
+    reload().catch((e) => ctx.error(e.message));
+    return h("div", {},
+      h("div", { class: "cfg-actions top" }, h("button", { class: "primary", onclick: () => createUserDialog(async () => { await ctx.changed(); reload(); }) }, "+ Nouveau compte")),
+      box);
+  },
+};
 
 function createUserDialog(done) {
   const user = h("input", { required: true, autocomplete: "off" }), name = h("input", {});
@@ -1604,25 +1861,6 @@ function createUserDialog(done) {
       d.close(); toast("Compte créé"); done();
     } catch (e) { err.textContent = e.message; }
   } }, "Créer")]);
-}
-
-// --- Compte -----------------------------------------------------------------------------------------
-
-async function viewAccount(main) {
-  main.append(h("div", { class: "head" }, h("h1", {}, "Compte")),
-    h("div", { class: "card" }, h("h2", {}, me.user.name),
-      h("p", { class: "muted" }, [me.user.email, me.user.provider === "oidc" ? "connecté par SSO" : "compte local", me.admin ? "administrateur" : "utilisateur"].filter(Boolean).join(" · "))));
-  if (!me.canChangePassword) return;
-  const cur = h("input", { type: "password", autocomplete: "current-password" });
-  const nw = h("input", { type: "password", autocomplete: "new-password" });
-  const err = h("div", { class: "err" });
-  main.append(h("form", { class: "card", onsubmit: async (e) => {
-    e.preventDefault(); err.textContent = "";
-    try { await api("POST", "/api/account/password", { current: cur.value, new: nw.value }); cur.value = nw.value = ""; toast("Mot de passe modifié"); }
-    catch (ex) { err.textContent = ex.message; }
-  } }, h("h2", {}, "Changer le mot de passe"), h("label", {}, "Mot de passe actuel"), cur,
-    h("label", {}, "Nouveau mot de passe"), nw, h("div", { class: "hint" }, "10 caractères minimum."), err,
-    h("div", {}, h("button", { class: "primary", type: "submit" }, "Modifier"))));
 }
 
 // --- Terminal : chargement d'xterm.js, console, sessions, lecteur, supervision ------------------

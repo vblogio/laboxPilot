@@ -315,32 +315,66 @@ table.ports-edit td.arrow { color: var(--muted); text-align: center; }
 table.ports-edit td.port-warn { font-size: 11.5px; color: var(--warn); line-height: 1.2; }
 .warn-box { background: var(--warn-soft); color: var(--fg); border-left: 3px solid var(--warn); padding: 8px 10px; border-radius: var(--radius-sm); font-size: 13px; }
 
-/* docker-compose équivalent : panneau latéral de la vue Instances */
-.inst-layout { display: grid; grid-template-columns: minmax(0, 1fr) 380px; gap: 14px; align-items: start; }
-.inst-layout.compose-closed { grid-template-columns: minmax(0, 1fr) 34px; }
-.compose-panel { position: sticky; top: 12px; max-height: calc(100vh - 90px); display: flex; flex-direction: column;
-  background: var(--panel); border: 1px solid var(--border); border-radius: var(--radius); box-shadow: var(--shadow); overflow: hidden; }
-.compose-head { display: flex; align-items: center; gap: 8px; padding: 6px 8px; border-bottom: 1px solid var(--border); }
-.compose-title { font-size: 12px; font-weight: 600; color: var(--muted); font-family: var(--mono); white-space: nowrap; }
-.compose-toggle { padding: 2px 8px; }
-.compose-body { overflow: auto; padding: 4px 8px 8px; scrollbar-width: thin; position: relative; }
-.compose-closed .compose-panel { max-height: none; }
-.compose-closed .compose-body, .compose-closed .compose-title { display: none; }
-.compose-closed .compose-head { border: 0; padding: 6px 2px; justify-content: center; }
-.compose-sec { border-bottom: 1px dashed var(--border); padding: 4px 0; border-radius: var(--radius-sm); }
-.compose-sec:last-child { border-bottom: 0; }
-.compose-sec summary { display: flex; align-items: center; gap: 8px; cursor: pointer; font-weight: 600; font-size: 12.5px; padding: 2px 0; }
-.compose-sec summary .name { flex: 1; }
-.compose-sec summary button { padding: 0 8px; font-size: 11px; }
-.compose-sec.hl { animation: compose-hl 1.2s ease-out; }
-@keyframes compose-hl { from { background: var(--accent-soft); } to { background: transparent; } }
-pre.compose { margin: 4px 0 6px; font-size: 10.5px; line-height: 1.35; color: var(--fg); background: var(--panel-2);
-  border: 1px solid var(--border); border-radius: var(--radius-sm); padding: 6px 8px; overflow-x: auto; white-space: pre; tab-size: 2; }
-@media (max-width: 1100px) {
-  .inst-layout, .inst-layout.compose-closed { grid-template-columns: minmax(0, 1fr); }
-  .compose-panel { position: static; max-height: 60vh; }
-}
-@media (prefers-reduced-motion: reduce) { .compose-sec.hl { animation: none; } }
+/* docker-compose équivalent : fenêtre ouverte par le bouton « Compose » de la carte */
+dialog.compose-dialog { width: min(760px, 94vw); }
+pre.compose { margin: 6px 0; font-size: 11.5px; line-height: 1.4; color: var(--fg); background: var(--panel-2);
+  border: 1px solid var(--border); border-radius: var(--radius-sm); padding: 10px 12px; overflow: auto; white-space: pre; tab-size: 2; max-height: calc(92vh - 200px); }
+
+/* Configuration d'instance : fenêtre à onglets, comme les Paramètres d'upandown / Excalicloud */
+.card.inst h3 .cfg-btn { width: 1.75rem; height: 1.75rem; margin-left: 2px; color: var(--muted); }
+.card.inst h3 .cfg-btn:hover:not(:disabled) { color: var(--accent); }
+dialog.settings { width: min(820px, 96vw); height: min(86vh, 660px); }
+dialog.settings[open] { display: flex; flex-direction: column; }
+dialog.settings .dh { padding: 14px 20px 0; }
+dialog.settings .dh h2 { font-size: 1.05rem; }
+dialog.settings .dh .mono { font-size: 1rem; }
+dialog.settings .tabs { flex: none; display: flex; gap: 2px; padding: 8px 20px 0; border-bottom: 1px solid var(--border); overflow-x: auto; scrollbar-width: thin; }
+dialog.settings .tabs button { height: 2.3rem; border: 0; border-bottom: 2px solid transparent; border-radius: 0; background: transparent; color: var(--muted); white-space: nowrap; }
+dialog.settings .tabs button:hover:not(:disabled) { background: var(--hover); color: var(--fg); }
+dialog.settings .tabs button.on { color: var(--accent); border-bottom-color: var(--accent); }
+dialog.settings .settings-body { flex: 1; min-height: 0; overflow: auto; padding: 10px 20px 20px; }
+.cfg-msg { flex: none; margin: 10px 20px 0; padding: 8px 12px; border-radius: var(--radius-sm); cursor: pointer; white-space: pre-line; }
+.cfg-msg.error { background: var(--danger-soft); color: var(--danger); }
+.cfg-msg.notice { background: var(--accent-soft); color: var(--fg); }
+.kv { display: grid; grid-template-columns: 11rem minmax(0, 1fr); gap: 7px 16px; margin: 8px 0 14px; }
+.kv dt { color: var(--muted); }
+.kv dd { margin: 0; min-width: 0; }
+code.wrap { word-break: break-all; }
+.meta-badges { display: inline-flex; flex-wrap: wrap; gap: 4px; }
+ul.plain { list-style: none; padding: 0; margin: 8px 0; display: flex; flex-direction: column; gap: 4px; }
+.cfg-sec h4 { margin: 14px 0 6px; font-size: 12px; text-transform: uppercase; letter-spacing: .05em; color: var(--muted); }
+.cfg-sec:first-child h4 { margin-top: 4px; }
+.cfg-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 12px; }
+.net-list { display: flex; flex-direction: column; gap: 4px; }
+label.net-row, .net-row { display: flex; align-items: flex-start; gap: 10px; margin: 0; padding: 8px 10px; font-weight: 400;
+  border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--panel-2); cursor: pointer; }
+label.net-row:hover { border-color: var(--accent); }
+.net-row.fixed { cursor: default; }
+.net-row input { margin-top: 3px; }
+.net-main { display: flex; flex-direction: column; gap: 1px; min-width: 0; }
+.net-main .hint { margin: 0; }
+.badge.net { font-family: var(--mono); font-weight: 500; background: var(--accent-soft); color: var(--accent); }
+@media (max-width: 640px) { .kv { grid-template-columns: minmax(0, 1fr); gap: 2px; } .kv dd { margin-bottom: 8px; } }
+
+/* Paramètres (roue crantée) : compteur des comptes à valider, onglet Utilisateurs */
+.settings-btn { position: relative; }
+.dot-badge { position: absolute; top: 1px; right: 0; min-width: 15px; height: 15px; padding: 0 4px; border-radius: 999px;
+  background: var(--warn); color: #fff; font: 700 10px/15px var(--font); text-align: center; }
+dialog.settings .tabs .badge { margin-left: 2px; }
+.cfg-actions.top { margin: 4px 0 10px; }
+td.row-actions { white-space: nowrap; }
+td.row-actions button + button { margin-left: 4px; }
+dialog.settings form label:first-child { margin-top: 4px; }
+/* Lignes à la manière d'upandown (onglet Jetons MCP) */
+ul.rows { list-style: none; margin: 0; padding: 0; border: 1px solid var(--border); border-radius: var(--radius-sm); }
+ul.rows li { display: flex; align-items: center; gap: 12px; padding: 10px 12px; border-bottom: 1px solid var(--border); }
+ul.rows li:last-child { border-bottom: 0; }
+ul.rows li > svg { flex: none; color: var(--muted); }
+ul.rows li.empty { justify-content: center; padding: 22px; }
+ul.rows .grow { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 3px; }
+ul.rows .grow .badge { margin-left: 4px; }
+.icon-btn.danger { color: var(--danger); }
+.icon-btn.danger:hover:not(:disabled) { background: var(--danger-soft); color: var(--danger); }
 
 /* Jauges RAM / vCPU des cartes d'instance */
 .gauges { display: grid; gap: 5px; margin: 2px 0 12px; }
