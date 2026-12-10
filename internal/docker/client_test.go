@@ -222,3 +222,13 @@ func TestStats(t *testing.T) {
 		t.Fatalf("statsFrom = %+v", s)
 	}
 }
+
+func TestInspectLabels(t *testing.T) {
+	c := NewWithTransport(rtFunc(func(r *http.Request) (*http.Response, error) {
+		return reply(200, `{"State":{"Running":true,"Status":"running"},"Config":{"User":"root","Labels":{"laboxpilot.packages":"bash python3"}}}`), nil
+	}))
+	info, err := c.Inspect(context.Background(), "x")
+	if err != nil || !info.Running || info.User != "root" || info.Labels["laboxpilot.packages"] != "bash python3" {
+		t.Fatalf("Inspect = %+v, %v", info, err)
+	}
+}

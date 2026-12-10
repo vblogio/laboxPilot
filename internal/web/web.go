@@ -369,14 +369,20 @@ type instanceView struct {
 	MCP    string   `json:"mcp"`   // chemin du point d'entrée MCP
 	// Compose : docker-compose équivalent (affichage seulement).
 	Compose string `json:"compose"`
+	// Déclarés par l'image du conteneur (labels) : paquets installés de base
+	// et systemctl de remplacement ; vides pour une image qui ne les pose pas.
+	Packages  []string `json:"packages,omitempty"`
+	Systemctl string   `json:"systemctl,omitempty"`
+	Boot      bool     `json:"boot,omitempty"` // services activés relancés au démarrage du conteneur
 }
 
 func (s *Server) view(ctx context.Context, i instances.Instance) instanceView {
-	st, err := s.Instances.Status(ctx, i.Name)
+	st, err := s.Instances.State(ctx, i.Name)
 	if err != nil {
-		st = "inconnu"
+		st.Status = "inconnu"
 	}
-	return instanceView{Instance: i, Status: st, Tools: i.EnabledTools(), MCP: "/mcp/" + i.Name, Compose: i.Compose()}
+	return instanceView{Instance: i, Status: st.Status, Tools: i.EnabledTools(), MCP: "/mcp/" + i.Name, Compose: i.Compose(),
+		Packages: st.Packages, Systemctl: st.Systemctl, Boot: st.Boot}
 }
 
 func (s *Server) listInstances(w http.ResponseWriter, r *http.Request) {

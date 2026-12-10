@@ -66,7 +66,8 @@ func (f *fakeEngine) ListVolumes(_ context.Context, prefix string) ([]string, er
 	return f.volumes, nil
 }
 func (f *fakeEngine) Inspect(_ context.Context, n string) (docker.Info, error) {
-	return docker.Info{Running: true, Status: "running"}, nil
+	return docker.Info{Running: true, Status: "running", User: f.specs[n].User, Labels: map[string]string{
+		PackagesLabel: "bash  python3 nodejs ", SystemctlLabel: "docker-systemctl-replacement 1.7.1097"}}, nil
 }
 
 var images = map[string]string{"debian": "laboxpilot/debian:13", "ubuntu": "laboxpilot/ubuntu:24.04"}
@@ -224,7 +225,7 @@ func TestRootOption(t *testing.T) {
 	if _, err := m.Create(ctx, "sans", "debian", Options{}); err != nil {
 		t.Fatal(err)
 	}
-	if s := eng.specs["laboxpilot-sans"]; len(s.CapAdd) != 0 || s.User != "agent" {
+	if s := eng.specs["laboxpilot-sans"]; len(s.CapAdd) != 0 || s.User != "agent" || !slices.Equal(s.Cmd, IdleCmd) {
 		t.Fatalf("spec par défaut = %+v", s)
 	}
 	// Création avec accès root : capacités, utilisateur par défaut inchangé.
@@ -232,7 +233,7 @@ func TestRootOption(t *testing.T) {
 	if err != nil || !inst.Root || !inst.RootCaps {
 		t.Fatalf("Create = %+v %v", inst, err)
 	}
-	if s := eng.specs["laboxpilot-avec"]; !slices.Equal(s.CapAdd, RootCaps) || s.User != "agent" {
+	if s := eng.specs["laboxpilot-avec"]; !slices.Equal(s.CapAdd, RootCaps) || s.User != "root" || !slices.Equal(s.Cmd, BootCmd) {
 		t.Fatalf("spec root = %+v", s)
 	}
 
@@ -511,5 +512,30 @@ func TestSetNetworks(t *testing.T) {
 	}
 	if i, _ := m.Get("a"); len(i.Networks) != 0 {
 		t.Fatalf("a : %+v", i)
+	}
+}
+
+func TestState(t *testing.T) {
+	eng := &fakeEngine{}
+	m, err := Open(t.TempDir(), eng, images)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := m.Create(context.Background(), "dev", "debian", Options{}); err != nil {
+		t.Fatal(err)
+	}
+	st, err := m.State(context.Background(), "dev")
+	if err != nil || st.Status != "running" || !slices.Equal(st.Packages, []string{"bash", "python3", "nodejs"}) ||
+		st.Systemctl != "docker-systemctl-replacement 1.7.1097" || st.Boot {
+		t.Fatalf("State = %+v, %v", st, err)
+	}
+	if _, err := m.Create(context.Background(), "srv", "debian", Options{Root: true}); err != nil {
+		t.Fatal(err)
+	}
+	if st, _ := m.State(context.Background(), "srv"); !st.Boot {
+		t.Fatalf("State root = %+v", st)
+	}
+	if _, err := m.State(context.Background(), "absente"); err != ErrNotFound {
+		t.Fatalf("err = %v", err)
 	}
 }
