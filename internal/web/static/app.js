@@ -116,6 +116,7 @@ const ICONS = {
   users: {"k": "line", "els": [["circle", {"cx": "9", "cy": "8.5", "r": "3.5"}], ["path", {"d": "M2.5 20c.7-3.3 3.3-5.3 6.5-5.3s5.8 2 6.5 5.3M15.5 5.2a3.5 3.5 0 0 1 0 6.6M18 14.9c1.9.7 3.2 2.5 3.6 5.1"}]]},
   key: {"k": "line", "els": [["circle", {"cx": "8", "cy": "15", "r": "4.5"}], ["path", {"d": "m11.2 11.8 8.3-8.3M16.5 6.5l2.5 2.5M14.5 8.5l2 2"}]]},
   trash: {"k": "line", "els": [["path", {"d": "M4.5 6.5h15M9.5 6.5V4.5h5v2M6.5 6.5l.9 12.2c.1 1 .9 1.8 1.9 1.8h5.4c1 0 1.8-.8 1.9-1.8l.9-12.2M10 10.5v6M14 10.5v6"}]]},
+  camera: {"k": "line", "els": [["path", {"d": "M4 8.5c0-1.1.9-2 2-2h2l1.5-2.5h5L16 6.5h2c1.1 0 2 .9 2 2V18c0 1.1-.9 2-2 2H6c-1.1 0-2-.9-2-2z"}], ["circle", {"cx": "12", "cy": "13", "r": "3.5"}]]},
   shield: {"k": "line", "els": [["path", {"d": "M12 3 5 5.8v5.4c0 4.3 2.9 8 7 9.8 4.1-1.8 7-5.5 7-9.8V5.8z"}], ["path", {"d": "m9 12 2.2 2.2L15.5 10"}]]},
   sun: {"k": "fill", "els": [["circle", {"cx": "12", "cy": "12", "r": "4.5"}], ["path", {"d": "M12 2.5v1.5M12 20v1.5M2.5 12H4M20 12h1.5M5.3 5.3l1.05 1.05M17.65 17.65l1.05 1.05M5.3 18.7l1.05-1.05M17.65 6.35l1.05-1.05", "stroke": "currentColor", "stroke-width": "2.5", "stroke-linecap": "round"}]]},
 };
@@ -908,6 +909,7 @@ const CFG_TABS = [
   { id: "work", label: "Volume /work", icon: "disk" },
   { id: "ports", label: "Ports", icon: "plug" },
   { id: "networks", label: "Réseaux", icon: "network" },
+  { id: "snapshots", label: "Snapshots", icon: "camera" },
   { id: "root", label: "Accès root", icon: "shield", admin: true },
 ];
 
@@ -925,6 +927,8 @@ function configDialog(i0, reload, tab = "general") {
     clear() { msg.hidden = true; },
     // Instance renvoyée par le serveur après un changement : vue rafraîchie, cartes rechargées.
     updated(v, t) { inst = v; reload(); paint(); if (t) ctx.notice(t); },
+    // Autre changement (instance clonée...) : cartes rechargées seulement.
+    refresh() { reload(); },
   };
   function paint() {
     title.replaceChildren("Configuration de ", h("span", { class: "mono" }, inst.name));
@@ -991,7 +995,7 @@ const CFG_RENDER = {
         ["Type", bind ? "Dossier de l'hôte (bind)" : w.reused ? "Volume Docker repris" : "Volume Docker nommé"],
         ["Source", h("code", { class: "wrap" }, w.source)],
       ]),
-      h("p", { class: "hint" }, "Seul dossier accessible aux outils MCP. Il est conservé quand le conteneur est recréé (ports, accès root). "
+      h("p", { class: "hint" }, "Seul dossier accessible aux outils MCP. Il est conservé quand le conteneur est recréé (ports, accès root, restauration), et n'est pas compris dans les snapshots. "
         + (bind ? "Un dossier de l'hôte n'est jamais effacé, même avec la purge à la suppression." : "La purge à la suppression de l'instance efface ce volume.")),
       h("p", { class: "hint" }, "Le volume est choisi à la création de l'instance."));
   },
@@ -1008,6 +1012,8 @@ const CFG_RENDER = {
   },
 
   networks(ctx) { return networksEditor(ctx); },
+
+  snapshots(ctx) { return snapshotsEditor(ctx); },
 
   root(ctx) {
     const i = ctx.inst;
@@ -1026,7 +1032,7 @@ const CFG_RENDER = {
       ]),
       h("p", { class: "hint" }, "Commandes en root par la console root ou l'outil exec avec as_root, chacune journalisée. L'utilisateur agent reste sans privilèges "
         + "et no-new-privileges reste en place (sudo et setuid n'élèvent pas les droits)."),
-      !i.root && !i.rootCaps ? h("p", { class: "warn-box" }, "L'activation recrée le conteneur : /work est conservé, le reste (paquets installés, /home/agent) repart de l'image, et les consoles ouvertes sont coupées.") : null,
+      !i.root && !i.rootCaps ? h("p", { class: "warn-box" }, "L'activation recrée le conteneur à partir d'un snapshot automatique : /work, paquets installés et /home/agent sont conservés ; les processus et les consoles ouvertes sont coupés.") : null,
       h("div", { class: "cfg-actions" }, btn));
   },
 };
@@ -1039,7 +1045,7 @@ async function setRoot(i) {
   const text = enable
     ? (i.rootCaps
       ? "Les commandes en root (console root, exec avec as_root) seront de nouveau autorisées."
-      : "Le conteneur va être recréé avec les capacités nécessaires à apt : /work est conservé, le reste (paquets installés, /home/agent) repart de l'image, et les consoles ouvertes sont coupées.")
+      : "Le conteneur va être recréé avec les capacités nécessaires à apt, à partir d'un snapshot automatique : /work, paquets installés et /home/agent sont conservés ; les processus et les consoles ouvertes sont coupés.")
     : "Les commandes en root seront refusées. Le conteneur n'est pas recréé : les paquets déjà installés restent.";
   if (!(await confirmBox(enable ? `Autoriser root sur « ${i.name} » ?` : `Retirer root sur « ${i.name} » ?`, text, enable ? "Autoriser" : "Retirer"))) return null;
   return api("POST", `/api/instances/${i.name}/root`, { enabled: enable });
@@ -1089,8 +1095,8 @@ function portsEditor(ctx) {
     h("button", { class: "small", onclick: () => addRow() }, "+ Ajouter un port"),
     h("div", { class: "hint" }, `Adresse par défaut ${PORT_DEFAULT_IP} : le port n'est joignable que depuis l'hôte (tunnel SSH, reverse proxy local). `
       + "0.0.0.0 l'ouvre sur toutes les interfaces de l'hôte, sans passer par le reverse proxy ni l'authentification de laBoxPilot."),
-    h("p", { class: "warn-box" }, "Appliquer recrée le conteneur : /work est conservé, le reste (paquets installés, /home/agent) repart de l'image, "
-      + "et les consoles ouvertes sont coupées. Une instance arrêtée reste arrêtée."),
+    h("p", { class: "warn-box" }, "Appliquer recrée le conteneur à partir d'un snapshot automatique : /work, paquets installés et /home/agent sont conservés ; "
+      + "les processus et les consoles ouvertes sont coupés. Une instance arrêtée reste arrêtée."),
     h("div", { class: "cfg-actions" }, save));
 }
 
@@ -1143,18 +1149,135 @@ function networksEditor(ctx) {
       h("div", { class: "cfg-actions" }, save)));
 }
 
-function createInstanceDialog(done) {
-  const name = h("input", { placeholder: "dev", required: true, pattern: "[a-z][a-z0-9-]{0,30}" });
-  const distro = h("select", {}, me.distros.map((d) => h("option", { value: d }, d)));
-  const desc = h("input", { placeholder: "À quoi sert cette instance (facultatif)" });
-  const mem = h("input", { type: "number", value: "2048", min: "256", step: "256" });
-  const cpus = h("input", { type: "number", value: "2", min: "0.1", step: "0.5" });
-  const pids = h("input", { type: "number", value: "512", min: "32", step: "32" });
-  const tools = me.tools.map((t) => h("input", { type: "checkbox", value: t, checked: me.defaultTools.includes(t) }));
+// --- Snapshots d'instance ------------------------------------------------------------------------
+/* docker commit de la couche inscriptible (paquets, /etc, /home/agent) en image
+   laboxpilot-snap/<instance>:<date>. /work (volume) et les processus ne sont pas compris.
+   Un snapshot automatique précède chaque recréation (ports, root, restauration). */
+
+function snapKind(s) {
+  return s.kind === "auto" ? h("span", { class: "badge", title: "Pris automatiquement avant une recréation du conteneur" }, "auto")
+    : h("span", { class: "badge acc" }, "manuel");
+}
+
+function snapshotsEditor(ctx) {
+  const i = ctx.inst;
+  const rows = h("tbody", {}, h("tr", {}, h("td", { colspan: "5", class: "muted" }, "Chargement des snapshots…")));
+  const count = h("span", { class: "muted" });
+  const note = h("input", { placeholder: "Note facultative (ex. avant mise à jour)", maxlength: "200", "aria-label": "Note du snapshot" });
+  const take = h("button", { class: "primary", onclick: async () => {
+    ctx.clear();
+    take.disabled = true; take.textContent = "Snapshot…";
+    try {
+      const sn = await api("POST", `/api/instances/${i.name}/snapshots`, { note: note.value });
+      note.value = "";
+      ctx.notice(`Snapshot ${sn.tag} pris.`);
+      await load();
+    } catch (e) { ctx.error(e.message); }
+    take.disabled = false; take.textContent = "Prendre un snapshot";
+  } }, "Prendre un snapshot");
+
+  async function restore(sn) {
+    const ok = await confirmBox(`Restaurer « ${sn.tag} » ?`,
+      `Le conteneur de ${i.name} va être recréé depuis ce snapshot, avec la configuration actuelle (ressources, ports, réseaux, /work). `
+      + "L'état courant est d'abord figé dans un snapshot automatique. /work n'est pas touché ; les processus et les consoles ouvertes sont coupés.", "Restaurer");
+    if (!ok) return;
+    ctx.clear();
+    ctx.notice("Restauration en cours…");
+    try {
+      ctx.updated(await api("POST", `/api/instances/${i.name}/restore`, { ref: sn.ref }), `Snapshot ${sn.tag} restauré.`);
+    } catch (e) { ctx.error(e.message); }
+  }
+  async function remove(sn) {
+    if (!(await confirmBox(`Supprimer « ${sn.tag} » ?`, "L'image du snapshot est supprimée de l'hôte Docker. Irréversible.", "Supprimer"))) return;
+    ctx.clear();
+    try {
+      await api("DELETE", `/api/snapshots?ref=${encodeURIComponent(sn.ref)}`);
+      ctx.notice(`Snapshot ${sn.tag} supprimé.`);
+      await load();
+    } catch (e) { ctx.error(e.message); }
+  }
+
+  async function load() {
+    let r;
+    try { r = await api("GET", `/api/instances/${i.name}/snapshots`); } catch (e) {
+      rows.replaceChildren(h("tr", {}, h("td", { colspan: "5", class: "err" }, e.message)));
+      return;
+    }
+    const list = r.snapshots || [];
+    count.textContent = `${list.length} / ${r.max} gardés`;
+    if (!list.length) {
+      rows.replaceChildren(h("tr", {}, h("td", { colspan: "5", class: "muted" }, "Aucun snapshot.")));
+      return;
+    }
+    rows.replaceChildren(...list.map((sn) => {
+      const current = (sn.usedBy || []).includes(i.name);
+      const others = (sn.usedBy || []).filter((n) => n !== i.name);
+      return h("tr", { class: current ? "current" : "" },
+        h("td", {}, h("div", {}, fmtDate(sn.created)), h("code", { class: "muted small-code" }, sn.tag)),
+        h("td", {}, snapKind(sn), current ? [" ", h("span", { class: "badge ok", title: "Le conteneur actuel tourne sur ce snapshot" }, "en cours")] : null),
+        h("td", { class: "snap-note" }, sn.note || h("span", { class: "muted" }, "—"),
+          others.length ? h("div", { class: "hint" }, `base de : ${others.join(", ")}`) : null),
+        h("td", { class: "num" }, sn.size >= 0 ? fmtSize(sn.size) : "?"),
+        h("td", { class: "snap-actions" },
+          h("button", { class: "small", disabled: current, title: current ? "Déjà en cours" : "Recréer le conteneur depuis ce snapshot", onclick: () => restore(sn) }, "Restaurer"),
+          h("button", { class: "small", title: "Créer une nouvelle instance à partir de ce snapshot", onclick: () => createInstanceDialog(() => { ctx.refresh(); ctx.notice("Instance créée à partir du snapshot."); load(); }, { snapshot: sn, from: i }) }, "Cloner"),
+          h("button", { class: "small icon-only", disabled: (sn.usedBy || []).length > 0, "aria-label": "Supprimer ce snapshot",
+            title: (sn.usedBy || []).length ? `Utilisé par ${sn.usedBy.join(", ")}` : "Supprimer", onclick: () => remove(sn) }, icon("trash", 14))));
+    }));
+  }
+  load();
+
+  return h("div", {},
+    cfgSection("Nouveau snapshot",
+      h("div", { class: "snap-take" }, note, take),
+      h("p", { class: "hint" }, "Fige le système de fichiers du conteneur (paquets installés, /etc, /home/agent) dans une image locale. "
+        + "Non compris : /work (volume déjà persistant) et l'état d'exécution (processus, mémoire). Le conteneur est mis en pause quelques secondes.")),
+    cfgSection("Snapshots", h("div", { class: "snap-count" }, count),
+      h("table", { class: "snaps" },
+        h("thead", {}, h("tr", {}, h("th", {}, "Date"), h("th", {}, "Type"), h("th", {}, "Note"), h("th", { class: "num" }, "Couche"), h("th", {}))),
+        rows),
+      h("p", { class: "hint" }, "Un snapshot automatique est pris avant chaque recréation du conteneur (ports, accès root, restauration) : les paquets installés ne sont plus perdus. "
+        + "Au-delà du maximum, les snapshots automatiques les plus anciens sont supprimés ; les manuels jamais. "
+        + "Les snapshots restent après la suppression de l'instance (sauf purge) et permettent de la recréer depuis « Nouvelle instance »."),
+      h("p", { class: "hint" }, "Couche : place ajoutée par le snapshot sur l'hôte Docker (les couches précédentes sont partagées).")));
+}
+
+// preset.snapshot : snapshot de départ (clonage) ; preset.from : instance dont reprendre ressources et outils.
+function createInstanceDialog(done, preset = {}) {
+  const from = preset.from;
+  const name = h("input", { placeholder: from ? `${from.name}-copie` : "dev", required: true, pattern: "[a-z][a-z0-9-]{0,30}" });
+  // Source : une distribution (image de base) ou un snapshot (y compris d'une instance supprimée).
+  const snapLabel = (sn) => `${sn.instance} · ${fmtDate(sn.created)}${sn.note ? " · " + sn.note : ""} (${sn.distro || "?"})`;
+  const snapGroup = h("optgroup", { label: "Snapshots" });
+  const distro = h("select", { "aria-label": "Source" }, me.distros.map((d) => h("option", { value: "d:" + d }, d)), snapGroup);
+  if (preset.snapshot) {
+    snapGroup.append(h("option", { value: "s:" + preset.snapshot.ref }, snapLabel(preset.snapshot)));
+    distro.value = "s:" + preset.snapshot.ref;
+  }
+  const srcHint = h("div", { class: "hint" });
+  const paintSrc = () => {
+    srcHint.textContent = distro.value.startsWith("s:")
+      ? "Le système de fichiers du snapshot (paquets installés, /home/agent) est repris ; /work est choisi ci-dessous, il n'est pas dans le snapshot."
+      : "Image de base de la distribution.";
+  };
+  distro.addEventListener("change", paintSrc);
+  paintSrc();
+  api("GET", "/api/snapshots").then((r) => {
+    const keep = distro.value;
+    const list = (r.snapshots || []).filter((sn) => !preset.snapshot || sn.ref !== preset.snapshot.ref);
+    snapGroup.append(...list.map((sn) => h("option", { value: "s:" + sn.ref }, snapLabel(sn))));
+    snapGroup.hidden = !snapGroup.children.length;
+    distro.value = keep;
+  }).catch(() => { snapGroup.hidden = !snapGroup.children.length; });
+  const desc = h("input", { placeholder: "À quoi sert cette instance (facultatif)", value: from ? from.description || "" : "" });
+  const mem = h("input", { type: "number", value: String(from ? from.memoryMB : 2048), min: "256", step: "256" });
+  const cpus = h("input", { type: "number", value: String(from ? from.cpus : 2), min: "0.1", step: "0.5" });
+  const pids = h("input", { type: "number", value: String(from ? from.pids : 512), min: "32", step: "32" });
+  const tools = me.tools.map((t) => h("input", { type: "checkbox", value: t, checked: (from ? from.tools : me.defaultTools).includes(t) }));
   const root = me.admin ? h("input", { type: "checkbox" }) : null;
   const err = h("div", { class: "err" });
   // Volume de travail : nouveau volume (tous) ; reprise d'un volume libre ou dossier de l'hôte (admins).
-  const wkName = h("code", {}, "laboxpilot-dev-work");
+  const wkName = h("code", {}, from ? "laboxpilot-<nom>-work" : "laboxpilot-dev-work");
   const syncName = () => { wkName.textContent = `laboxpilot-${name.value.trim() || "<nom>"}-work`; };
   name.addEventListener("input", syncName);
   const wkKind = h("select", { "aria-label": "Volume de travail" }, h("option", { value: "new" }, "Nouveau volume"));
@@ -1183,7 +1306,7 @@ function createInstanceDialog(done) {
     : wkKind.value === "bind" ? { type: "bind", source: wkSub.value.trim() } : undefined;
   const body = h("div", {},
     h("label", {}, "Nom"), name, h("div", { class: "hint" }, "Minuscules, chiffres et tirets."),
-    h("label", {}, "Distribution"), distro,
+    h("label", {}, "Source"), distro, srcHint,
     h("label", {}, "Description"), desc,
     h("div", { class: "row2" }, h("div", {}, h("label", {}, "Mémoire (Mo)"), mem), h("div", {}, h("label", {}, "CPU"), cpus), h("div", {}, h("label", {}, "Processus max"), pids)),
     h("label", {}, "Volume de travail (/work)"), me.admin ? wkKind : null, wkNew, wkReuse, wkBind,
@@ -1194,13 +1317,16 @@ function createInstanceDialog(done) {
       h("div", { class: "hint" }, "Désactivé par défaut. Ajoute au conteneur les capacités nécessaires à apt (CHOWN, DAC_OVERRIDE, FOWNER, SETUID, SETGID…) ; "
         + "l'utilisateur agent reste sans privilèges, root passe par la console root ou exec avec as_root, chaque usage est journalisé.")] : null,
     err);
-  modal("Nouvelle instance", body, (d) => {
+  modal(preset.snapshot ? `Nouvelle instance depuis ${preset.snapshot.instance}` : "Nouvelle instance", body, (d) => {
     const go_ = h("button", { class: "primary", onclick: async () => {
       err.textContent = "";
       go_.disabled = true; go_.textContent = "Création…";
       try {
+        const src = distro.value;
         await api("POST", "/api/instances", {
-          name: name.value.trim(), distro: distro.value, description: desc.value,
+          name: name.value.trim(), description: desc.value,
+          distro: src.startsWith("d:") ? src.slice(2) : undefined,
+          snapshot: src.startsWith("s:") ? src.slice(2) : undefined,
           memoryMB: +mem.value, cpus: +cpus.value, pids: +pids.value,
           tools: tools.filter((c) => c.checked).map((c) => c.value),
           root: !!(root && root.checked),
