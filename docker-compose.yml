@@ -18,6 +18,8 @@ services:
       IMAGE_UBUNTU: ${IMAGE_UBUNTU:-laboxpilot/ubuntu:24.04}
       # Racine (chemin de l'hôte Docker) des dossiers montables sur /work à la création ; vide : désactivé.
       WORK_ROOT: ${WORK_ROOT:-}
+      # Snapshots d'instance gardés par instance (les automatiques les plus anciens sont purgés).
+      SNAPSHOT_MAX: ${SNAPSHOT_MAX:-5}
       # Interface web : authentification (local, oidc, both, none), inscriptions, administrateur initial.
       AUTH_MODE: ${AUTH_MODE:-local}
       REGISTRATION: ${REGISTRATION:-closed}
@@ -73,6 +75,8 @@ services:
     environment:
       CONTAINERS: 1
       INFO: 1 # GET /info en lecture : CPU et mémoire de l'hôte (jauges)
+      COMMIT: 1 # POST /commit : snapshots d'instance (docker commit)
+      IMAGES: 1 # /images : liste et suppression des snapshots
       NETWORKS: 1
       VOLUMES: 1
       EXEC: 1

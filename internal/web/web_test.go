@@ -26,6 +26,7 @@ import (
 type fakeEngine struct {
 	mu      sync.Mutex
 	running map[string]bool
+	images  []docker.Image
 }
 
 func (f *fakeEngine) CreateNetwork(context.Context, string, map[string]string) error { return nil }

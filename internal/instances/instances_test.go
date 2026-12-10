@@ -18,6 +18,7 @@ type fakeEngine struct {
 	volumes   []string
 	networks  []docker.Network
 	connErr   error
+	fakeImages
 }
 
 func (f *fakeEngine) ListNetworks(_ context.Context, k, v string) ([]docker.Network, error) {
@@ -244,7 +245,7 @@ func TestRootOption(t *testing.T) {
 		t.Fatalf("SetRoot(true) = %+v %v %v", inst, recreated, err)
 	}
 	want := []string{"ctr-laboxpilot-sans", "ctr+laboxpilot-sans", "start laboxpilot-sans"}
-	if !slices.Equal(eng.calls, want) || !slices.Equal(eng.specs["laboxpilot-sans"].CapAdd, RootCaps) {
+	if !slices.Equal(afterCommit(t, eng.calls), want) || !slices.Equal(eng.specs["laboxpilot-sans"].CapAdd, RootCaps) {
 		t.Fatalf("appels = %v, spec = %+v", eng.calls, eng.specs["laboxpilot-sans"])
 	}
 	// Désactivation : rien n'est recréé, les capacités restent mais root est refusé.
@@ -300,7 +301,7 @@ func TestSetPorts(t *testing.T) {
 	if !slices.Equal(inst.Ports, want) {
 		t.Fatalf("ports = %+v", inst.Ports)
 	}
-	if !slices.Equal(eng.calls, []string{"ctr-laboxpilot-web", "ctr+laboxpilot-web", "start laboxpilot-web"}) {
+	if !slices.Equal(afterCommit(t, eng.calls), []string{"ctr-laboxpilot-web", "ctr+laboxpilot-web", "start laboxpilot-web"}) {
 		t.Fatalf("appels = %v", eng.calls)
 	}
 	if got := eng.specs["laboxpilot-web"].Ports; len(got) != 2 || got[1].Host != 8080 || got[1].IP != "127.0.0.1" {

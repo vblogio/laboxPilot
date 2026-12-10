@@ -102,7 +102,7 @@ type Instance struct {
 	Description string   `json:"description,omitempty"`
 	Owner       string   `json:"owner,omitempty"` // identifiant du compte propriétaire ; vide : administrateurs seulement
 	Distro      string   `json:"distro"`
-	Image       string   `json:"image"`
+	Image       string   `json:"image"` // image du conteneur : celle de la distribution, ou un snapshot (laboxpilot-snap/...)
 	MemoryMB    int      `json:"memoryMB"`
 	CPUs        float64  `json:"cpus"`
 	Pids        int64    `json:"pids"`
@@ -288,6 +288,7 @@ type Engine interface {
 	ListNetworks(ctx context.Context, key, value string) ([]docker.Network, error)
 	ConnectNetwork(ctx context.Context, network, container string) error
 	DisconnectNetwork(ctx context.Context, network, container string) error
+	Snapshotter
 }
 
 // ManagedLabel marque les réseaux, volumes et conteneurs créés par laBoxPilot ;
@@ -314,6 +315,9 @@ type Options struct {
 	// sous-dossier relatif de WORK_ROOT (doit exister, propriétaire uid 1000).
 	// Reprise de volume et bind : à réserver aux administrateurs côté interface.
 	Work *WorkMount
+	// Snapshot : image de snapshot (laboxpilot-snap/...) dont part l'instance
+	// (clonage) ; la distribution est alors celle du snapshot.
+	Snapshot string
 }
 
 // Manager gère la liste des instances.
@@ -326,6 +330,8 @@ type Manager struct {
 	now    func() time.Time
 	// workRoot : racine des dossiers de l'hôte montables sur /work (WORK_ROOT) ; vide : bind interdit.
 	workRoot string
+	// maxSnap : snapshots gardés par instance (SNAPSHOT_MAX) ; 0 : DefaultMaxSnapshots.
+	maxSnap int
 }
 
 // SetWorkRoot autorise les montages de sous-dossiers de dir (chemin absolu sur
@@ -516,7 +522,7 @@ func (m *Manager) Create(ctx context.Context, name, distro string, o Options) (I
 		return Instance{}, invalid("nom %q (minuscules, chiffres et tirets, 1 à 31 caractères, commence par une lettre)", name)
 	}
 	image, ok := m.images[distro]
-	if !ok {
+	if !ok && o.Snapshot == "" {
 		return Instance{}, invalid("distribution %q inconnue (disponibles : %v)", distro, m.Distros())
 	}
 	if o.MemoryMB == 0 {
@@ -553,6 +559,13 @@ func (m *Manager) Create(ctx context.Context, name, distro string, o Options) (I
 	work, err := m.resolveWork(name, o.Work)
 	if err != nil {
 		return Instance{}, err
+	}
+	if o.Snapshot != "" {
+		s, err := m.findSnapshot(ctx, o.Snapshot)
+		if err != nil {
+			return Instance{}, err
+		}
+		image, distro = s.Ref, s.Distro
 	}
 	inst := &Instance{
 		Name: name, Description: o.Description, Owner: o.Owner, Distro: distro, Image: image,
@@ -696,9 +709,15 @@ func (m *Manager) SetPorts(ctx context.Context, name string, ports []Port) (inst
 	}
 	prev, next := *i, *i
 	next.Ports = ports
-	if err := m.recreate(ctx, &prev, &next, running); err != nil {
+	if _, err := m.snapshotBefore(ctx, &prev, &next, "avant changement des ports"); err != nil {
 		return prev, false, err
 	}
+	i.Image = prev.Image // conteneur figé : le garder même si la recréation échoue
+	if err := m.recreate(ctx, &prev, &next, running); err != nil {
+		_ = m.save()
+		return prev, false, err
+	}
+	m.prune(ctx, name)
 	*i = next
 	if err := m.save(); err != nil {
 		return *i, true, err
@@ -725,8 +744,14 @@ func (m *Manager) SetRoot(ctx context.Context, name string, enabled bool) (inst 
 	if enabled && !i.RootCaps {
 		next := *i
 		next.Root, next.RootCaps = true, true
+		if _, err := m.snapshotBefore(ctx, &prev, &next, "avant activation de l'accès root"); err != nil {
+			return *i, false, err
+		}
+		i.Image = prev.Image // conteneur figé : le garder même si la recréation échoue
+		defer m.prune(ctx, name)
 		cn := ContainerName(name)
 		if err := m.eng.RemoveContainer(ctx, cn, true); err != nil {
+			_ = m.save()
 			return prev, false, err
 		}
 		if err := m.createContainer(ctx, &next); err != nil {
@@ -736,6 +761,7 @@ func (m *Manager) SetRoot(ctx context.Context, name string, enabled bool) (inst 
 			if rerr := m.createContainer(bg, &prev); rerr == nil {
 				_ = m.eng.StartContainer(bg, cn)
 			}
+			_ = m.save()
 			return prev, false, err
 		}
 		// Le conteneur porte désormais RootCaps : l'enregistrer même si le démarrage échoue.
@@ -856,6 +882,11 @@ func (m *Manager) Remove(ctx context.Context, name string, purge bool) error {
 		if err := m.eng.RemoveVolume(ctx, w.Source); err != nil {
 			return err
 		}
+	}
+	// Purge : aussi les snapshots (sauf ceux dont partent d'autres instances).
+	// Sans purge, ils restent et permettent de recréer l'instance.
+	if purge {
+		m.removeSnapshots(ctx, name)
 	}
 	m.list = slices.DeleteFunc(m.list, func(i *Instance) bool { return i.Name == name })
 	return m.save()
