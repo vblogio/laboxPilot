@@ -95,8 +95,11 @@ type Instance struct {
 	// Ports publiés vers l'hôte ; modifiés par un administrateur (recréation du conteneur).
 	Ports []Port `json:"ports,omitempty"`
 	// Work : ce qui est monté sur /work ; vide : volume nommé VolumeName(Name).
-	Work    *WorkMount `json:"work,omitempty"`
-	Created time.Time  `json:"created"`
+	Work *WorkMount `json:"work,omitempty"`
+	// Networks : réseaux gérés par laBoxPilot auxquels l'instance est reliée en
+	// plus de son réseau isolé (NetworkName(Name)), sans recréation du conteneur.
+	Networks []string  `json:"networks,omitempty"`
+	Created  time.Time `json:"created"`
 }
 
 // WorkMount décrit le volume de travail monté sur /work (seul chemin accessible
@@ -261,7 +264,20 @@ type Engine interface {
 	RemoveContainer(ctx context.Context, name string, force bool) error
 	Inspect(ctx context.Context, name string) (docker.Info, error)
 	ListVolumes(ctx context.Context, prefix string) ([]string, error)
+	ListNetworks(ctx context.Context, key, value string) ([]docker.Network, error)
+	ConnectNetwork(ctx context.Context, network, container string) error
+	DisconnectNetwork(ctx context.Context, network, container string) error
 }
+
+// ManagedLabel marque les réseaux, volumes et conteneurs créés par laBoxPilot ;
+// InstanceLabel donne l'instance propriétaire.
+const (
+	ManagedLabel  = "laboxpilot.managed"
+	InstanceLabel = "laboxpilot.instance"
+)
+
+// MaxNetworks borne le nombre de réseaux supplémentaires par instance.
+const MaxNetworks = 8
 
 // Options de création ; les valeurs nulles prennent les défauts.
 type Options struct {
@@ -536,8 +552,8 @@ func (m *Manager) Create(ctx context.Context, name, distro string, o Options) (I
 			_ = m.eng.RemoveVolume(bg, VolumeName(name))
 		}
 	}
-	if _, err := m.eng.CreateContainer(ctx, ContainerName(name), spec(inst)); err != nil {
-		rollback(false)
+	if err := m.createContainer(ctx, inst); err != nil {
+		rollback(true)
 		if isNoSuchImage(err) {
 			return Instance{}, fmt.Errorf("%w : %s n'existe pas sur l'hôte Docker. Les images se construisent "+
 				"au déploiement (docker compose up -d), ou à la main : docker compose build image-debian image-ubuntu", ErrImageMissing, image)
@@ -576,6 +592,22 @@ func spec(i *Instance) docker.Spec {
 	return s
 }
 
+// createContainer crée le conteneur de i puis le relie à ses réseaux
+// supplémentaires (Docker ne prend qu'un réseau à la création selon la
+// version de l'API). Le conteneur créé reste en place en cas d'erreur.
+func (m *Manager) createContainer(ctx context.Context, i *Instance) error {
+	cn := ContainerName(i.Name)
+	if _, err := m.eng.CreateContainer(ctx, cn, spec(i)); err != nil {
+		return err
+	}
+	for _, n := range i.Networks {
+		if err := m.eng.ConnectNetwork(ctx, n, cn); err != nil {
+			return fmt.Errorf("réseau %s : %w", n, err)
+		}
+	}
+	return nil
+}
+
 // recreate remplace le conteneur de l'instance par un conteneur décrit par
 // next, en remettant le conteneur d'origine (prev) si la création ou le
 // démarrage échoue. start : démarrer le nouveau conteneur. À appeler verrou tenu.
@@ -587,11 +619,11 @@ func (m *Manager) recreate(ctx context.Context, prev, next *Instance, start bool
 	restore := func() {
 		bg := context.WithoutCancel(ctx)
 		_ = m.eng.RemoveContainer(bg, cn, true)
-		if _, rerr := m.eng.CreateContainer(bg, cn, spec(prev)); rerr == nil && start {
+		if rerr := m.createContainer(bg, prev); rerr == nil && start {
 			_ = m.eng.StartContainer(bg, cn)
 		}
 	}
-	if _, err := m.eng.CreateContainer(ctx, cn, spec(next)); err != nil {
+	if err := m.createContainer(ctx, next); err != nil {
 		restore()
 		return err
 	}
@@ -675,10 +707,11 @@ func (m *Manager) SetRoot(ctx context.Context, name string, enabled bool) (inst 
 		if err := m.eng.RemoveContainer(ctx, cn, true); err != nil {
 			return prev, false, err
 		}
-		if _, err := m.eng.CreateContainer(ctx, cn, spec(&next)); err != nil {
+		if err := m.createContainer(ctx, &next); err != nil {
 			// Remettre le conteneur d'origine pour ne pas laisser l'instance sans conteneur.
 			bg := context.WithoutCancel(ctx)
-			if _, rerr := m.eng.CreateContainer(bg, cn, spec(&prev)); rerr == nil {
+			_ = m.eng.RemoveContainer(bg, cn, true)
+			if rerr := m.createContainer(bg, &prev); rerr == nil {
 				_ = m.eng.StartContainer(bg, cn)
 			}
 			return prev, false, err
@@ -754,7 +787,28 @@ func (m *Manager) Remove(ctx context.Context, name string, purge bool) error {
 	if err := m.eng.RemoveContainer(ctx, ContainerName(name), true); err != nil {
 		return err
 	}
-	if err := m.eng.RemoveNetwork(ctx, NetworkName(name)); err != nil {
+	// Les autres instances reliées au réseau isolé de celle-ci en sont détachées
+	// (Docker refuse de supprimer un réseau qui a encore des conteneurs).
+	own := NetworkName(name)
+	detached := false
+	for _, o := range m.list {
+		if o.Name != name && slices.Contains(o.Networks, own) {
+			if err := m.eng.DisconnectNetwork(ctx, own, ContainerName(o.Name)); err != nil {
+				return err
+			}
+			o.Networks = slices.DeleteFunc(o.Networks, func(n string) bool { return n == own })
+			if len(o.Networks) == 0 {
+				o.Networks = nil
+			}
+			detached = true
+		}
+	}
+	if detached {
+		if err := m.save(); err != nil {
+			return err
+		}
+	}
+	if err := m.eng.RemoveNetwork(ctx, own); err != nil {
 		return err
 	}
 	// Purge : le volume nommé seulement ; un dossier de l'hôte n'est jamais effacé.
@@ -765,4 +819,104 @@ func (m *Manager) Remove(ctx context.Context, name string, purge bool) error {
 	}
 	m.list = slices.DeleteFunc(m.list, func(i *Instance) bool { return i.Name == name })
 	return m.save()
+}
+
+// ManagedNetwork est un réseau géré par laBoxPilot (label laboxpilot.managed).
+type ManagedNetwork struct {
+	Name     string `json:"name"`
+	Instance string `json:"instance,omitempty"` // instance dont c'est le réseau isolé ; vide : autre réseau géré
+}
+
+// ManagedNetworks renvoie les réseaux Docker gérés par laBoxPilot, par nom.
+func (m *Manager) ManagedNetworks(ctx context.Context) ([]ManagedNetwork, error) {
+	nets, err := m.eng.ListNetworks(ctx, ManagedLabel, "true")
+	if err != nil {
+		return nil, err
+	}
+	out := make([]ManagedNetwork, 0, len(nets))
+	for _, n := range nets {
+		out = append(out, ManagedNetwork{Name: n.Name, Instance: n.Labels[InstanceLabel]})
+	}
+	sort.Slice(out, func(a, b int) bool { return out[a].Name < out[b].Name })
+	return out, nil
+}
+
+// SetNetworks remplace les réseaux supplémentaires de l'instance (en plus de
+// son réseau isolé) : chacun doit être un réseau géré par laBoxPilot. Les
+// changements sont appliqués à chaud (docker network connect / disconnect),
+// sans recréer le conteneur. En cas d'échec, ce qui a été appliqué est défait.
+func (m *Manager) SetNetworks(ctx context.Context, name string, nets []string) (Instance, error) {
+	want := []string{}
+	for _, n := range nets {
+		n = strings.TrimSpace(n)
+		if n != "" && !slices.Contains(want, n) {
+			want = append(want, n)
+		}
+	}
+	sort.Strings(want)
+	if len(want) > MaxNetworks {
+		return Instance{}, invalid("%d réseaux supplémentaires au plus", MaxNetworks)
+	}
+	if slices.Contains(want, NetworkName(name)) {
+		return Instance{}, invalid("%s est déjà le réseau isolé de l'instance", NetworkName(name))
+	}
+	managed, err := m.ManagedNetworks(ctx)
+	if err != nil {
+		return Instance{}, err
+	}
+	known := map[string]bool{}
+	for _, n := range managed {
+		known[n.Name] = true
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if err := m.must(name); err != nil {
+		return Instance{}, err
+	}
+	i := m.find(name)
+	for _, n := range want {
+		if !known[n] && !slices.Contains(i.Networks, n) {
+			return *i, invalid("réseau %q : pas un réseau géré par laBoxPilot", n)
+		}
+	}
+	cn := ContainerName(name)
+	var added, removed []string
+	undo := func() {
+		bg := context.WithoutCancel(ctx)
+		for _, n := range added {
+			_ = m.eng.DisconnectNetwork(bg, n, cn)
+		}
+		for _, n := range removed {
+			_ = m.eng.ConnectNetwork(bg, n, cn)
+		}
+	}
+	for _, n := range i.Networks {
+		if !slices.Contains(want, n) {
+			if err := m.eng.DisconnectNetwork(ctx, n, cn); err != nil {
+				undo()
+				return *i, fmt.Errorf("réseau %s : %w", n, err)
+			}
+			removed = append(removed, n)
+		}
+	}
+	for _, n := range want {
+		if !slices.Contains(i.Networks, n) {
+			if err := m.eng.ConnectNetwork(ctx, n, cn); err != nil {
+				undo()
+				return *i, fmt.Errorf("réseau %s : %w", n, err)
+			}
+			added = append(added, n)
+		}
+	}
+	prev := i.Networks
+	i.Networks = want
+	if len(want) == 0 {
+		i.Networks = nil
+	}
+	if err := m.save(); err != nil {
+		undo()
+		i.Networks = prev
+		return *i, err
+	}
+	return *i, nil
 }
