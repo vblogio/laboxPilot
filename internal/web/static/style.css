@@ -459,3 +459,20 @@ svg.infra .ig-min { stroke: var(--fg); stroke-width: 1.5; }
 .infra-legend .lg.port { border-color: var(--ok); }
 .infra-legend .lg.wild { border-color: var(--warn); border-top-width: 6px; border-radius: 3px; }
 .infra-legend .lg.work { border-top-width: 3px; }
+
+/* Snapshots d'instance (onglet de la configuration) */
+.snap-take { display: flex; gap: 8px; align-items: center; }
+.snap-take input { flex: 1; min-width: 0; }
+.snap-take button { white-space: nowrap; }
+.snap-count { font-size: 12.5px; margin: -2px 0 4px; }
+table.snaps { margin: 4px 0 8px; }
+table.snaps th { padding: 4px 6px; font-weight: 600; }
+table.snaps td { padding: 6px; vertical-align: middle; }
+table.snaps .num { text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; }
+table.snaps tr.current td { background: color-mix(in srgb, var(--ok) 7%, transparent); }
+table.snaps .small-code { font-size: 11px; }
+table.snaps td.snap-note { word-break: break-word; }
+table.snaps td.snap-actions { white-space: nowrap; text-align: right; }
+table.snaps td.snap-actions button + button { margin-left: 4px; }
+button.icon-only { display: inline-flex; align-items: center; justify-content: center; vertical-align: middle; }
+table.snaps td:first-child { white-space: nowrap; }

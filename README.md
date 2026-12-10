@@ -88,7 +88,7 @@ Les outils de fichiers sont confinés à `/work` ; `exec` ne l'est pas : c'est u
 - **Journal d'activité** (interface, menu Journal) : affichage repris de LogStream (une ligne par événement, badges UI/MCP et résultat, mots-clés colorés : erreurs, root, jetons, commandes sensibles, outils MCP, chemins `/work`), densité normale ou compacte, filtre texte et « erreurs seulement ». Suivi en direct comme `tail -f` par Server-Sent Events (`GET /api/audit/stream`) : un instantané puis chaque nouvel événement, sans rafraîchir ; la connexion est renouvelée toutes les 10 minutes (session revérifiée). Un reverse proxy ne doit pas mettre la réponse en tampon (Traefik ne le fait pas ; nginx : en-tête `X-Accel-Buffering: no` déjà envoyé).
 - **Jauges RAM / vCPU** (interface, cartes des Instances) : la barre représente l'allocation de l'instance, le remplissage l'usage réel mesuré par Docker (`GET /containers/{id}/stats`, toutes les 5 s tant que la vue est affichée, instances démarrées seulement ; mémoire hors cache inactif, comme `docker stats`), le trait « min » le minimum autorisé (256 Mo, 0,1 vCPU). Ambre au-delà de 80 %, rouge au-delà de 95 %. Info-bulle : allocation en multiple du minimum et part de l'hôte, lue par `GET /info` (`INFO: 1` sur docker-socket-proxy, lecture seule ; sans elle, la part de l'hôte n'est pas affichée).
 - **Paramètres** (roue crantée de la barre du haut) : fenêtre modale à onglets comme upandown : Mon compte (profil, mot de passe des comptes locaux), Jetons MCP (création, révocation), Général et Utilisateurs (administrateurs ; compteur des comptes à valider sur la roue). Compte, Jetons et Utilisateurs ne sont plus dans le menu latéral ; `/account`, `/tokens` et `/users` ouvrent les Paramètres.
-- **Configuration d'instance** (interface, bouton « Configuration » ou roue dentée de la carte) : fenêtre modale à onglets, sur le modèle des Paramètres d'upandown / Excalicloud : Général, Ressources, Volume /work, Ports, Réseaux, Accès root (administrateurs). Chaque onglet applique ses changements ; la fenêtre reste ouverte et se met à jour.
+- **Configuration d'instance** (interface, bouton « Configuration » ou roue dentée de la carte) : fenêtre modale à onglets, sur le modèle des Paramètres d'upandown / Excalicloud : Général, Ressources, Volume /work, Ports, Réseaux, Snapshots, Accès root (administrateurs). Chaque onglet applique ses changements ; la fenêtre reste ouverte et se met à jour.
 - **docker-compose équivalent** (interface, bouton « Compose » de la carte) : fenêtre qui donne le fichier `docker compose` équivalent de l'instance (image, limites, `cap_drop`/`cap_add`, `security_opt`, utilisateur, volume, réseaux, ports), avec « Copier ». Il est généré côté serveur à partir de la même description que le conteneur réellement créé. Lecture seule : laBoxPilot n'utilise pas compose pour créer les instances.
 - **Pastille d'activité** (interface, cartes des Instances) : chaque instance porte une pastille éteinte au repos, qui s'allume environ 100 ms à chaque appel MCP d'un assistant, en vert (succès), ambre (sortie non nulle), rouge (erreur) ou violet (`as_root`) ; légende en tête de la vue. Info-bulle : dernier appel, résultat, heure, jeton, durée. Même flux SSE que le journal, donc mêmes droits ; l'appel est signalé à sa fin (l'audit est écrit après l'appel), ce qui ne se voit que pour les commandes longues. Les actions de l'interface n'allument pas la pastille.
 - **Conteneur du serveur** : distroless, non-root, système de fichiers en lecture seule, `cap_drop: [ALL]`.
@@ -99,9 +99,9 @@ Désactivé par défaut, autorisé par un **administrateur** (case « Accès roo
 
 - **Comment** : la commande est lancée en root par `docker exec -u root` (console « Console root », ou `exec` avec `as_root: true`). Pas de `sudo` dans les images : `no-new-privileges` l'empêcherait de toute façon et reste actif.
 - **Capacités** : le conteneur reçoit `CHOWN DAC_OVERRIDE FOWNER FSETID SETUID SETGID SETFCAP KILL AUDIT_WRITE` (le minimum pour apt/dpkg). L'utilisateur `agent` n'en hérite pas ; seules les commandes root les utilisent. Toujours pas de `--privileged`, ni `SYS_ADMIN`, ni `NET_ADMIN`.
-- **Recréation** : Docker ne modifie pas les capacités d'un conteneur existant. Autoriser root sur une instance créée sans le recrée : `/work` est conservé, le reste (paquets, `/home/agent`) repart de l'image. Retirer root ne recrée rien (les paquets restent, les commandes root sont refusées).
+- **Recréation** : Docker ne modifie pas les capacités d'un conteneur existant. Autoriser root sur une instance créée sans le recrée, à partir d'un snapshot automatique de son état : `/work`, paquets et `/home/agent` sont conservés (voir « Snapshots »). Retirer root ne recrée rien (les paquets restent, les commandes root sont refusées).
 - **Réseau** : apt sort vers les dépôts par le réseau de l'instance (bridge avec NAT, non `internal`). Si l'hôte filtre la sortie des instances, autoriser au moins les miroirs Debian/Ubuntu (HTTP 80/HTTPS 443) et le DNS.
-- **Paquets non persistants** : ce qui est installé hors de `/work` disparaît si le conteneur est recréé. Pour un outil durable, l'ajouter à l'image (`EXTRA_PACKAGES`).
+- **Paquets** : ce qui est installé hors de `/work` vit dans la couche inscriptible du conteneur. Il survit aux recréations (snapshot automatique) mais disparaît avec l'instance, sauf snapshot gardé. Pour un outil commun à toutes les instances, l'ajouter à l'image (`EXTRA_PACKAGES`).
 - **Audit** : `ui:instance.root` (activation, recréation), `ui:console.open` avec `user: root`, `exec` avec `as_root: true`.
 
 ### Ports publiés sur l'hôte (option)
@@ -109,7 +109,7 @@ Désactivé par défaut, autorisé par un **administrateur** (case « Accès roo
 Réservé aux **administrateurs** (onglet « Ports » de la configuration d'instance, `PUT /api/instances/<nom>/ports`, ou `instance ports <nom> ...`). Chaque port est l'équivalent de `docker run -p IP:HÔTE:CONTENEUR/proto`.
 
 - **Adresse par défaut `127.0.0.1`** : le port n'est joignable que depuis l'hôte (tunnel SSH, reverse proxy local). `0.0.0.0` (ou `::`) l'ouvre sur toutes les interfaces, sans passer par le reverse proxy ni l'authentification de laBoxPilot ; la carte le signale en ambre.
-- **Recréation** : Docker ne modifie pas les publications d'un conteneur existant. Changer la liste recrée le conteneur : `/work` est conservé, le reste (paquets, `/home/agent`) repart de l'image, les consoles ouvertes sont coupées. Une instance arrêtée reste arrêtée.
+- **Recréation** : Docker ne modifie pas les publications d'un conteneur existant. Changer la liste recrée le conteneur à partir d'un snapshot automatique de son état : `/work`, paquets et `/home/agent` sont conservés, les processus et les consoles ouvertes sont coupés. Une instance arrêtée reste arrêtée.
 - **Conflits** : un port hôte déjà publié par une autre instance (même protocole, même adresse, ou l'une des deux en `0.0.0.0`) est refusé avant toute recréation. Un port pris hors laBoxPilot fait échouer le démarrage : l'ancien conteneur est alors remis, la liste n'est pas modifiée.
 - **Limites** : 32 ports par instance, tcp ou udp, 1 à 65535.
 - **Audit** : `ui:instance.ports` (liste appliquée au format `IP:HÔTE:CONTENEUR/proto`, recréation).
@@ -123,6 +123,20 @@ Chaque instance a son réseau bridge isolé `laboxpilot-<nom>`. L'onglet « Rés
 - **Résolution** : sur un même réseau, les instances se joignent par le nom de leur conteneur (`laboxpilot-<nom>`). Relier deux instances lève l'isolement réseau entre elles.
 - **Suppression** : supprimer une instance détache d'abord de son réseau les instances qui y étaient reliées.
 - **Limites** : 8 réseaux supplémentaires par instance. **Audit** : `ui:instance.networks`.
+
+### Snapshots d'instance
+
+Onglet « Snapshots » de la configuration d'instance. Un snapshot est un `docker commit` de la couche inscriptible du conteneur (paquets installés, `/etc`, `/home/agent`...) en une image locale `laboxpilot-snap/<instance>:<AAAAMMJJ-HHMMSS>` (labels `laboxpilot.snapshot`, `laboxpilot.instance`, `laboxpilot.owner`, `laboxpilot.distro`, note facultative). Le conteneur est mis en pause le temps du commit.
+
+- **Non compris** : `/work` (volume, déjà persistant, à sauvegarder à part) et l'état d'exécution (processus, mémoire). Les services se relancent au démarrage du conteneur.
+- **Automatique** avant chaque recréation (ports, activation de root, restauration) : le nouveau conteneur part de ce snapshot, rien n'est perdu. Si le commit échoue, la recréation n'a pas lieu.
+- **Restaurer** : recrée le conteneur depuis le snapshot avec la configuration actuelle de l'instance (ressources, ports, réseaux, `/work`, root), après un snapshot automatique de l'état courant. Le conteneur redémarre s'il tournait.
+- **Nouvelle instance depuis un snapshot** (clonage) : bouton « Cloner » de l'onglet, ou champ « Source » de « Nouvelle instance ». La distribution est celle du snapshot ; le reste (nom, ressources, `/work`, root) se choisit comme pour une création. Les snapshots restent après la suppression d'une instance (sauf `--purge`) : c'est le moyen de la recréer.
+- **Rétention** : `SNAPSHOT_MAX` (défaut 5) par instance. Au-delà, les snapshots automatiques les plus anciens non utilisés sont supprimés ; les manuels ne le sont jamais (création refusée quand la limite est atteinte sans auto supprimable). Un snapshot sur lequel tourne une instance ne peut pas être supprimé.
+- **Droits** : le propriétaire de l'instance et les administrateurs. Un snapshot d'instance supprimée reste visible de son propriétaire.
+- **Place et couches** : chaque snapshot ajoute une couche à l'image (une restauration ou une recréation empile sur la précédente). Taille de la couche affichée dans l'onglet. Docker limite une image à environ 125 couches.
+- **Proxy Docker** : `COMMIT: 1` et `IMAGES: 1` sur docker-socket-proxy. `IMAGES` ouvre aussi la construction et le téléchargement d'images au serveur laBoxPilot (même limite « par route » que ci-dessous).
+- **Audit** : `ui:snapshot.create`, `ui:snapshot.restore`, `ui:snapshot.delete`, `ui:instance.create` avec `snapshot`.
 
 ### Volume de travail (/work)
 
@@ -183,6 +197,7 @@ Bibliothèque standard de Go uniquement, aucune dépendance. Le client Docker (`
 | `CONSOLE_DETACHED_TIMEOUT` / `CONSOLE_IDLE_TIMEOUT` | `1h` / `4h` | une console survit à la fermeture de l'onglet ; elle est fermée après ce délai sans onglet attaché, ou sans saisie (`0` = jamais) |
 | `SESSION_SECRET` / `SESSION_TTL` | généré dans `DATA_DIR` / `24h` | signature et durée des sessions |
 | `OIDC_ISSUER`, `OIDC_CLIENT_ID`, `OIDC_CLIENT_SECRET` (ou `_FILE`), `OIDC_REDIRECT_URL` | vide | fournisseur OIDC ; aussi `OIDC_SCOPES`, `OIDC_ALLOWED_GROUPS`, `OIDC_ADMIN_GROUPS`, `OIDC_ADMIN_EMAILS`, `OIDC_GROUPS_CLAIM`, `OIDC_NAME`, `OIDC_LOGOUT` |
+| `SNAPSHOT_MAX` | `5` | snapshots gardés par instance (les automatiques les plus anciens sont purgés au-delà) |
 | `IMAGE_DEBIAN` / `IMAGE_UBUNTU` | `laboxpilot/debian:13` / `laboxpilot/ubuntu:24.04` | images des instances |
 | `MAX_BODY_MB` / `MAX_OUTPUT_KB` | `8` / `256` | taille d'une requête, sortie conservée par commande |
 
