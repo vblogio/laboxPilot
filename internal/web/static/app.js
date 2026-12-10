@@ -106,6 +106,13 @@ const ICONS = {
   settings: {"k": "fill", "els": [["path", {"d": "M12 3c.593 0 1.309.202 1.892.412.66.238.99.948.822 1.63l-.183.746c-.098.4.114.809.47 1.016.357.207.814.184 1.112-.102l.555-.531c.508-.486 1.287-.557 1.824-.104.473.4 1.006.92 1.302 1.433.297.514.48 1.235.59 1.845.124.69-.328 1.33-1.002 1.527l-.739.215c-.396.115-.643.5-.643.913 0 .412.246.797.642.913l.741.216c.674.197 1.125.835 1 1.526-.11.61-.292 1.331-.589 1.845-.296.514-.829 1.032-1.302 1.433-.537.453-1.316.383-1.824-.103l-.555-.532c-.298-.286-.754-.31-1.112-.103-.356.207-.569.616-.47 1.016l.183.747c.167.682-.161 1.393-.822 1.63-.583.21-1.3.412-1.892.412-.594 0-1.309-.201-1.892-.411-.66-.238-.99-.949-.822-1.631l.182-.748c.098-.4-.114-.809-.47-1.015-.358-.206-.814-.183-1.112.103l-.554.532c-.508.486-1.288.556-1.824.103-.473-.4-1.006-.92-1.302-1.433-.297-.514-.48-1.235-.59-1.845-.125-.69.327-1.33 1-1.526l.74-.216c.396-.115.644-.5.644-.913 0-.412-.248-.798-.644-.913l-.74-.215c-.673-.196-1.124-.836-1-1.527.11-.61.293-1.331.59-1.845.296-.514.829-1.032 1.302-1.433.537-.453 1.316-.382 1.824.104l.554.531c.298.285.754.309 1.112.102.356-.207.568-.615.47-1.016l-.182-.746c-.167-.682.161-1.392.822-1.63.583-.21 1.298-.412 1.891-.412m0 6a3 3 0 1 0 0 6 3 3 0 0 0 0-6", "fill-rule": "evenodd", "clip-rule": "evenodd"}]]},
   moon: {"k": "fill", "els": [["path", {"d": "M11 3.857c.79 0 1 1.185.464 1.764a5.5 5.5 0 0 0 7.77 7.772c.58-.536 1.766-.325 1.766.464.003 4.97-4.03 8-9 8a9 9 0 0 1-9-9c0-4.97 3.03-9 8-9"}]]},
   logout: {"k": "fill", "els": [["path", {"d": "M7.5 3c1.272 0 2.281.143 3.045.321 1.234.288 2.004 1.367 2.15 2.626q.069.582.131 1.346c.065.811-.634 1.47-1.443 1.38L11 8.634c-.884-.098-1.732.167-2.357.794-.626.623-.976 1.557-.976 2.539s.35 1.916.976 2.539c.625.626 1.473.891 2.357.794l.382-.041c.81-.089 1.512.568 1.448 1.382a38 38 0 0 1-.136 1.413c-.146 1.259-.916 2.338-2.15 2.626C9.78 20.857 8.772 21 7.5 21s-2.282-.143-3.045-.321c-1.234-.288-2.004-1.367-2.15-2.626C2.152 16.74 2 14.743 2 12s.152-4.74.305-6.053c.146-1.259.916-2.338 2.15-2.626C5.218 3.143 6.228 3 7.5 3m8.396 4.384a1 1 0 0 1 1.414 0l3.773 3.773a1 1 0 0 1 0 1.414l-3.773 3.773a1 1 0 0 1-1.414-1.414L17.824 13l-6.442.281L11 13.3a1.25 1.25 0 0 1-.943-.361c-.25-.25-.39-.603-.39-.972 0-.37.14-.722.39-.972s.59-.377.943-.361l.382.016 6.655.29-2.141-2.141a1 1 0 0 1 0-1.414"}]]},
+  // Onglets de la configuration d'instance : tracés au trait, dessinés pour laBoxPilot.
+  info: {"k": "line", "els": [["circle", {"cx": "12", "cy": "12", "r": "8.5"}], ["path", {"d": "M12 11v5.5M12 7.6v.1"}]]},
+  chip: {"k": "line", "els": [["rect", {"x": "6.5", "y": "6.5", "width": "11", "height": "11", "rx": "2"}], ["path", {"d": "M9.5 3v3.5M14.5 3v3.5M9.5 17.5V21M14.5 17.5V21M3 9.5h3.5M3 14.5h3.5M17.5 9.5H21M17.5 14.5H21"}]]},
+  disk: {"k": "line", "els": [["ellipse", {"cx": "12", "cy": "6", "rx": "7.5", "ry": "2.8"}], ["path", {"d": "M4.5 6v12c0 1.55 3.36 2.8 7.5 2.8s7.5-1.25 7.5-2.8V6M4.5 12c0 1.55 3.36 2.8 7.5 2.8s7.5-1.25 7.5-2.8"}]]},
+  plug: {"k": "line", "els": [["path", {"d": "M9 3v4.5M15 3v4.5M6.5 7.5h11v3a5.5 5.5 0 0 1-11 0zM12 16v5"}]]},
+  network: {"k": "line", "els": [["rect", {"x": "9", "y": "3", "width": "6", "height": "5", "rx": "1.2"}], ["rect", {"x": "3", "y": "16", "width": "6", "height": "5", "rx": "1.2"}], ["rect", {"x": "15", "y": "16", "width": "6", "height": "5", "rx": "1.2"}], ["path", {"d": "M12 8v4M6 16v-4h12v4"}]]},
+  shield: {"k": "line", "els": [["path", {"d": "M12 3 5 5.8v5.4c0 4.3 2.9 8 7 9.8 4.1-1.8 7-5.5 7-9.8V5.8z"}], ["path", {"d": "m9 12 2.2 2.2L15.5 10"}]]},
   sun: {"k": "fill", "els": [["circle", {"cx": "12", "cy": "12", "r": "4.5"}], ["path", {"d": "M12 2.5v1.5M12 20v1.5M2.5 12H4M20 12h1.5M5.3 5.3l1.05 1.05M17.65 17.65l1.05 1.05M5.3 18.7l1.05-1.05M17.65 6.35l1.05-1.05", "stroke": "currentColor", "stroke-width": "2.5", "stroke-linecap": "round"}]]},
 };
 
@@ -337,19 +344,16 @@ function viewLogin() {
 async function viewInstances(main) {
   const list = h("div", { class: "grid" });
   const conn = h("span", { class: "conn", title: "Pastille d'activité de chaque instance : suivi en direct du journal" });
-  const panel = composePanel();
   main.append(h("div", { class: "head" }, h("h1", {}, "Instances"), h("div", { class: "spacer" }), conn,
-    h("button", { class: "primary", onclick: () => createInstanceDialog(reload) }, "+ Nouvelle instance")), beatLegend(),
-    h("div", { class: "inst-layout" + (panel.open ? "" : " compose-closed") }, list, panel.el));
+    h("button", { class: "primary", onclick: () => createInstanceDialog(reload) }, "+ Nouvelle instance")), beatLegend(), list);
 
   async function reload() {
     const items = await api("GET", "/api/instances");
-    panel.update(items);
     if (!items.length) {
       list.replaceChildren(h("div", { class: "card empty", style: null }, "Aucune instance. Créez-en une pour qu'un assistant dispose d'un poste de travail isolé."));
       return;
     }
-    list.replaceChildren(...items.map((i) => instanceCard(i, reload, panel)));
+    list.replaceChildren(...items.map((i) => instanceCard(i, reload)));
   }
   await reload();
   if (!main.isConnected) return; // vue quittée pendant le chargement
@@ -828,75 +832,33 @@ async function viewInfra(main) {
 }
 
 // --- docker-compose équivalent ----------------------------------------------------------------
-/* Panneau latéral de la vue Instances : pour chaque instance, le fichier docker compose
-   équivalent (généré côté serveur à partir de la même description que le conteneur créé),
-   en petits caractères, défilant, repliable. Le rafraîchissement ne touche qu'aux textes
-   qui changent, pour garder la position de défilement et les sections repliées. */
+/* À la demande, par le bouton « Compose » de chaque carte : le fichier docker compose
+   équivalent (généré côté serveur à partir de la même description que le conteneur créé). */
 
-const COMPOSE_KEY = "laboxpilot-compose";
-
-function composePanel() {
-  let open = true;
-  try { open = localStorage.getItem(COMPOSE_KEY) !== "closed"; } catch { /* stockage indisponible */ }
-  const body = h("div", { class: "compose-body" });
-  const secs = new Map(); // instance → { el, pre }
-  const toggle = h("button", { class: "small compose-toggle", onclick: () => setOpen(!open) });
-  const el = h("aside", { class: "compose-panel", "aria-label": "docker-compose équivalent" },
-    h("div", { class: "compose-head" }, toggle, h("span", { class: "compose-title" }, "docker-compose équivalent")), body);
-  function setOpen(v) {
-    open = v;
-    try { localStorage.setItem(COMPOSE_KEY, v ? "open" : "closed"); } catch { /* idem */ }
-    el.parentElement?.classList.toggle("compose-closed", !v);
-    paintToggle();
-  }
-  function paintToggle() {
-    toggle.textContent = open ? "⟩" : "⟨";
-    toggle.title = open ? "Replier le panneau compose" : "Afficher le docker-compose équivalent de chaque instance";
-    toggle.setAttribute("aria-expanded", String(open));
-  }
-  paintToggle();
-  function update(items) {
-    const names = new Set(items.map((i) => i.name));
-    for (const [n, s] of secs) if (!names.has(n)) { s.el.remove(); secs.delete(n); }
-    if (!items.length) { body.replaceChildren(h("p", { class: "muted" }, "Aucune instance.")); return; }
-    body.querySelector(":scope > p")?.remove();
-    for (const i of items) {
-      let s = secs.get(i.name);
-      if (!s) {
-        const pre = h("pre", { class: "compose" });
-        const det = h("details", { class: "compose-sec", open: true, "data-instance": i.name },
-          h("summary", {}, h("span", { class: "name" }, i.name),
-            h("button", { class: "small", title: "Copier ce docker-compose", onclick: (e) => { e.preventDefault(); copy(pre.textContent); } }, "Copier")),
-          pre);
-        s = { el: det, pre };
-        secs.set(i.name, s);
-      }
-      if (s.pre.textContent !== i.compose) s.pre.textContent = i.compose || "";
-      body.append(s.el); // ordre de la liste (déplace sans recréer)
-    }
-  }
-  // Ouvre le panneau sur l'instance et la met en évidence un instant.
-  function show(name) {
-    if (!open) setOpen(true);
-    const s = secs.get(name);
-    if (!s) return;
-    s.el.open = true;
-    body.scrollTo({ top: s.el.offsetTop, behavior: "smooth" }); // défile le panneau seul
-    s.el.classList.remove("hl"); void s.el.offsetWidth; s.el.classList.add("hl");
-  }
-  return { el, update, show, get open() { return open; } };
+function composeDialog(i) {
+  const pre = h("pre", { class: "compose" }, i.compose || "");
+  modal(`docker-compose équivalent : « ${i.name} »`, [
+    h("p", { class: "hint" }, "Généré à partir de la configuration réelle du conteneur. Lecture seule : laBoxPilot ne s'en sert pas pour créer l'instance."),
+    pre,
+  ], (d) => [
+    h("button", { onclick: () => copy(pre.textContent) }, "Copier"),
+    h("button", { class: "primary", onclick: () => d.close() }, "Fermer"),
+  ]).classList.add("compose-dialog");
 }
 
-function instanceCard(i, reload, panel) {
+function instanceCard(i, reload) {
   const act = (fn, msg) => async () => {
     try { await fn(); if (msg) toast(msg); } catch (e) { toast(e.message); }
     reload();
   };
   const running = i.status === "running";
+  const nets = i.networks || [];
   return h("div", { class: "card inst" },
     h("h3", {}, h("span", { class: "dot " + i.status }), i.name,
       h("span", { class: "badge " + (running ? "ok" : "warn") }, running ? "démarrée" : i.status === "exited" ? "arrêtée" : i.status),
-      beatEl(i.name)),
+      beatEl(i.name),
+      h("button", { class: "icon-btn cfg-btn", title: "Configuration de l'instance", "aria-label": `Configuration de ${i.name}`,
+        onclick: () => configDialog(i, reload) }, icon("settings", 18))),
     i.description ? h("p", { class: "muted" }, i.description) : null,
     h("div", { class: "meta" }, h("span", {}, i.distro), h("span", {}, `${i.pids} proc.`), i.owner ? null : h("span", {}, "créée en CLI")),
     gaugesEl(i),
@@ -907,13 +869,15 @@ function instanceCard(i, reload, panel) {
       class: "badge port" + (isWildcard(p.ip) ? " open" : ""),
       title: `Publié sur l'hôte : ${p.ip}:${p.host} → conteneur ${p.container}/${p.proto}` + (isWildcard(p.ip) ? " (toutes les interfaces)" : ""),
     }, `${hostAddr(p)} → ${p.container}/${p.proto}`))) : null,
+    nets.length ? h("div", { class: "meta nets" }, nets.map((n) => h("span", {
+      class: "badge net", title: `Relié en plus au réseau ${n}`,
+    }, "⇄ " + n))) : null,
     h("div", { class: "actions" },
       h("button", { class: "primary small", onclick: () => connectDialog(i) }, "Connecter un assistant"),
       me.console && running ? h("button", { class: "small", onclick: () => go(`/console/${i.name}`) }, "Console") : null,
       me.console && running && i.root ? h("button", { class: "small", onclick: () => go(`/console/${i.name}?root=1`) }, "Console root") : null,
-      me.admin ? h("button", { class: "small", onclick: () => toggleRoot(i, reload) }, i.root ? "Retirer root" : "Autoriser root") : null,
-      me.admin ? h("button", { class: "small", onclick: () => portsDialog(i, reload) }, "Ports") : null,
-      panel ? h("button", { class: "small", title: "Voir le docker-compose équivalent", onclick: () => panel.show(i.name) }, "Compose") : null,
+      h("button", { class: "small", title: "Voir le docker-compose équivalent", onclick: () => composeDialog(i) }, "Compose"),
+      h("button", { class: "small", title: "Ports, volume, réseaux, ressources, accès root", onclick: () => configDialog(i, reload) }, "Configuration"),
       running ? h("button", { class: "small", onclick: act(() => api("POST", `/api/instances/${i.name}/stop`), "Instance arrêtée") }, "Arrêter")
         : h("button", { class: "small", onclick: act(() => api("POST", `/api/instances/${i.name}/start`), "Instance démarrée") }, "Démarrer"),
       h("button", { class: "small danger", onclick: async () => {
