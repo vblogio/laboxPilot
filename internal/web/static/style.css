@@ -356,6 +356,16 @@ label.net-row:hover { border-color: var(--accent); }
 .badge.net { font-family: var(--mono); font-weight: 500; background: var(--accent-soft); color: var(--accent); }
 @media (max-width: 640px) { .kv { grid-template-columns: minmax(0, 1fr); gap: 2px; } .kv dd { margin-bottom: 8px; } }
 
+/* Paramètres (roue crantée) : compteur des comptes à valider, onglet Utilisateurs */
+.settings-btn { position: relative; }
+.dot-badge { position: absolute; top: 1px; right: 0; min-width: 15px; height: 15px; padding: 0 4px; border-radius: 999px;
+  background: var(--warn); color: #fff; font: 700 10px/15px var(--font); text-align: center; }
+dialog.settings .tabs .badge { margin-left: 2px; }
+.cfg-actions.top { margin: 4px 0 10px; }
+td.row-actions { white-space: nowrap; }
+td.row-actions button + button { margin-left: 4px; }
+dialog.settings form label:first-child { margin-top: 4px; }
+
 /* Jauges RAM / vCPU des cartes d'instance */
 .gauges { display: grid; gap: 5px; margin: 2px 0 12px; }
 .g-row { display: grid; grid-template-columns: 38px minmax(60px, 1fr) auto; align-items: center; gap: 8px; font-size: 12px; }

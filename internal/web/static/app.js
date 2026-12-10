@@ -112,6 +112,8 @@ const ICONS = {
   disk: {"k": "line", "els": [["ellipse", {"cx": "12", "cy": "6", "rx": "7.5", "ry": "2.8"}], ["path", {"d": "M4.5 6v12c0 1.55 3.36 2.8 7.5 2.8s7.5-1.25 7.5-2.8V6M4.5 12c0 1.55 3.36 2.8 7.5 2.8s7.5-1.25 7.5-2.8"}]]},
   plug: {"k": "line", "els": [["path", {"d": "M9 3v4.5M15 3v4.5M6.5 7.5h11v3a5.5 5.5 0 0 1-11 0zM12 16v5"}]]},
   network: {"k": "line", "els": [["rect", {"x": "9", "y": "3", "width": "6", "height": "5", "rx": "1.2"}], ["rect", {"x": "3", "y": "16", "width": "6", "height": "5", "rx": "1.2"}], ["rect", {"x": "15", "y": "16", "width": "6", "height": "5", "rx": "1.2"}], ["path", {"d": "M12 8v4M6 16v-4h12v4"}]]},
+  user: {"k": "line", "els": [["circle", {"cx": "12", "cy": "8", "r": "4"}], ["path", {"d": "M4.5 20.5c.8-3.7 3.9-6 7.5-6s6.7 2.3 7.5 6"}]]},
+  users: {"k": "line", "els": [["circle", {"cx": "9", "cy": "8.5", "r": "3.5"}], ["path", {"d": "M2.5 20c.7-3.3 3.3-5.3 6.5-5.3s5.8 2 6.5 5.3M15.5 5.2a3.5 3.5 0 0 1 0 6.6M18 14.9c1.9.7 3.2 2.5 3.6 5.1"}]]},
   shield: {"k": "line", "els": [["path", {"d": "M12 3 5 5.8v5.4c0 4.3 2.9 8 7 9.8 4.1-1.8 7-5.5 7-9.8V5.8z"}], ["path", {"d": "m9 12 2.2 2.2L15.5 10"}]]},
   sun: {"k": "fill", "els": [["circle", {"cx": "12", "cy": "12", "r": "4.5"}], ["path", {"d": "M12 2.5v1.5M12 20v1.5M2.5 12H4M20 12h1.5M5.3 5.3l1.05 1.05M17.65 17.65l1.05 1.05M5.3 18.7l1.05-1.05M17.65 6.35l1.05-1.05", "stroke": "currentColor", "stroke-width": "2.5", "stroke-linecap": "round"}]]},
 };
@@ -221,7 +223,10 @@ function topbar(route, app, side, scrim) {
     path,
     h("div", { class: "topbar-tools" },
       themeBtn,
-      h("button", { class: "icon-btn", onclick: () => go("/account"), "aria-label": "Paramètres", title: "Paramètres" }, icon("settings")),
+      h("button", { class: "icon-btn settings-btn", onclick: () => settingsDialog(),
+        "aria-label": me.pending ? `Paramètres (${me.pending} compte(s) à valider)` : "Paramètres",
+        title: me.pending ? `Paramètres : ${me.pending} compte(s) à valider` : "Paramètres" },
+        icon("settings"), me.pending ? h("span", { class: "dot-badge" }, me.pending) : null),
       whoami, logout));
 }
 
@@ -235,9 +240,10 @@ const ROUTES = [
   { path: "/recordings", label: "Sessions", icon: "◉", view: viewRecordings },
   { path: "/tokens", label: "Jetons", icon: "⚿", view: viewTokens },
   { path: "/audit", label: "Journal", icon: "☰", view: viewAudit },
-  { path: "/users", label: "Utilisateurs", icon: "☺", view: viewUsers, admin: true },
-  { path: "/account", label: "Compte", icon: "⚙", view: viewAccount },
 ];
+
+// Anciennes pages devenues onglets des Paramètres (liens et favoris existants).
+const SETTINGS_PATHS = { "/account": "account", "/users": "users" };
 
 function go(path) {
   history.pushState({}, "", path);
@@ -274,19 +280,21 @@ async function render() {
     try { await loadMe(); } catch (e) { $app.replaceChildren(h("div", { class: "login" }, h("div", { class: "banner bad" }, e.message))); return; }
   }
   if (!me.user) { viewLogin(); return; }
+  const legacyTab = SETTINGS_PATHS[location.pathname];
+  if (legacyTab) history.replaceState({}, "", "/");
   const route = currentRoute();
   const main = h("div", { class: "main" });
   const side = h("aside", { class: "sidebar" },
     h("nav", {}, ROUTES.filter((r) => !r.admin || me.admin).map((r) =>
       h("a", { class: "nav" + (r.path === route.path ? " active" : ""), href: r.path, onclick: (e) => { e.preventDefault(); go(r.path); } },
-        h("span", {}, r.icon), r.label,
-        r.path === "/users" && me.pending ? h("span", { class: "badge warn" }, me.pending) : null))),
+        h("span", {}, r.icon), r.label))),
     h("div", { class: "spacer" }),
     me.version && me.version !== "dev" ? h("div", { class: "sidebar-foot muted hint" }, "v" + me.version) : null);
   const scrim = h("div", { class: "scrim hidden" });
   const app = h("div", { class: "app" + (sidebarHidden() ? " sidebar-hidden" : "") });
   app.append(topbar(route, app, side, scrim), h("div", { class: "layout" }, scrim, side, main));
   $app.replaceChildren(app);
+  if (legacyTab && !document.querySelector("dialog.settings[open]")) settingsDialog(legacyTab);
   try { await route.view(main); } catch (e) { main.replaceChildren(h("div", { class: "banner bad" }, e.message)); }
 }
 
@@ -1694,42 +1702,138 @@ async function viewAudit(main) {
   }
 }
 
-// --- Utilisateurs (administrateur) -----------------------------------------------------------------
+// --- Paramètres (roue crantée de la barre du haut) ---------------------------------------------
+/* Comme les Paramètres d'upandown et d'Excalicloud : fenêtre modale à onglets. Mon compte pour
+   tous ; Général (réglages du serveur, lecture seule) et Utilisateurs pour les administrateurs.
+   Même mise en forme que la configuration d'instance (dialog.settings). */
 
-async function viewUsers(main) {
-  const body = h("div", { class: "card tablewrap" });
-  main.append(h("div", { class: "head" }, h("h1", {}, "Utilisateurs"), h("div", { class: "spacer" }),
-    h("button", { class: "primary", onclick: () => createUserDialog(reload) }, "+ Nouveau compte")), body);
-  async function reload() {
-    const users = await api("GET", "/api/admin/users");
-    body.replaceChildren(h("table", {},
-      h("thead", {}, h("tr", {}, ["Compte", "Origine", "Rôle", "État", "Dernière connexion", ""].map((x) => h("th", {}, x)))),
-      h("tbody", {}, users.map((u) => {
-        const self = u.id === me.user.id;
-        const patch = async (p) => { try { await api("PATCH", `/api/admin/users/${u.id}`, p); await loadMe(); } catch (e) { toast(e.message); } render(); };
-        const role = h("select", { disabled: self, onchange: () => patch({ role: role.value }) },
-          ["admin", "user"].map((r) => h("option", { value: r, selected: r === u.role }, r === "admin" ? "administrateur" : "utilisateur")));
-        return h("tr", {},
-          h("td", {}, h("strong", {}, u.name), h("div", { class: "muted" }, u.username || u.email || u.id)),
-          h("td", {}, u.provider === "oidc" ? "SSO" : "local"),
-          h("td", {}, role),
-          h("td", {}, h("span", { class: "badge " + (u.status === "active" ? "ok" : u.status === "pending" ? "warn" : "bad") },
-            { active: "actif", pending: "à valider", disabled: "désactivé" }[u.status] || u.status)),
-          h("td", {}, ago(u.lastLogin)),
-          h("td", {},
-            u.status === "pending" ? h("button", { class: "small primary", onclick: () => patch({ status: "active" }) }, "Valider") : null, " ",
-            !self && u.status === "active" ? h("button", { class: "small", onclick: () => patch({ status: "disabled" }) }, "Désactiver") : null,
-            !self && u.status === "disabled" ? h("button", { class: "small", onclick: () => patch({ status: "active" }) }, "Réactiver") : null, " ",
-            !self ? h("button", { class: "small danger", onclick: async () => {
-              if (await confirmBox("Supprimer ce compte ?", `« ${u.name} » et tous ses jetons seront supprimés. Ses instances restent (visibles des administrateurs).`, "Supprimer")) {
-                try { await api("DELETE", `/api/admin/users/${u.id}`); } catch (e) { toast(e.message); }
-                reload();
-              }
-            } }, "Supprimer") : null));
-      }))));
+const SETTINGS_TABS = [
+  { id: "account", label: "Mon compte", icon: "user" },
+  { id: "general", label: "Général", icon: "info", admin: true },
+  { id: "users", label: "Utilisateurs", icon: "users", admin: true, badge: () => me.pending },
+];
+
+function settingsDialog(tab = "account") {
+  if (!SETTINGS_TABS.some((t) => t.id === tab && (!t.admin || me.admin))) tab = "account";
+  const dlg = h("dialog", { class: "settings", "aria-label": "Paramètres" });
+  const nav = h("nav", { class: "tabs", role: "tablist" });
+  const msg = h("div", { class: "cfg-msg", hidden: true, onclick: () => { msg.hidden = true; } });
+  const body = h("div", { class: "settings-body" });
+  let changed = false;
+  const ctx = {
+    error(e) { msg.className = "cfg-msg error"; msg.textContent = e; msg.hidden = false; },
+    notice(t) { msg.className = "cfg-msg notice"; msg.textContent = t; msg.hidden = false; },
+    clear() { msg.hidden = true; },
+    // Comptes modifiés : /api/me relu (compteur « à valider »), barre du haut redessinée à la fermeture.
+    async changed() { changed = true; try { await loadMe(); } catch { /* sans effet */ } paintNav(); },
+  };
+  function paintNav() {
+    nav.replaceChildren(...SETTINGS_TABS.filter((t) => !t.admin || me.admin).map((t) => {
+      const n = t.badge && t.badge();
+      return h("button", {
+        role: "tab", "aria-selected": String(tab === t.id), class: tab === t.id ? "on" : "",
+        onclick: () => { tab = t.id; ctx.clear(); paint(); },
+      }, icon(t.icon, 16), h("span", {}, t.label), n ? h("span", { class: "badge warn" }, n) : null);
+    }));
   }
-  await reload();
+  function paint() { paintNav(); body.replaceChildren(SETTINGS_RENDER[tab](ctx)); }
+  dlg.append(
+    h("div", { class: "dh" }, h("h2", {}, "Paramètres"),
+      h("button", { class: "icon-btn", onclick: () => dlg.close(), "aria-label": "Fermer", title: "Fermer (Échap)" }, "✕")),
+    nav, msg, body);
+  dlg.addEventListener("close", () => { dlg.remove(); if (changed) render(); });
+  document.body.append(dlg);
+  paint();
+  dlg.showModal();
+  return dlg;
 }
+
+const SETTINGS_RENDER = {
+  account(ctx) {
+    const u = me.user;
+    const conn = me.mode === "none" ? "Sans authentification intégrée" : u.provider === "oidc" ? `Fournisseur d'identité (${me.oidcName || "OIDC"})` : "Compte local";
+    const out = h("div", {},
+      kv([
+        ["Nom", u.name],
+        u.email ? ["Adresse e-mail", u.email] : null,
+        ["Identifiant", h("code", {}, u.id)],
+        ["Rôle", me.admin ? "Administrateur" : "Utilisateur"],
+        ["Connexion", conn],
+      ]));
+    if (!me.canChangePassword) {
+      if (u.provider === "oidc") out.append(h("p", { class: "hint" }, "Le nom, l'adresse et le mot de passe de ce compte sont gérés par le fournisseur d'identité."));
+      return out;
+    }
+    const cur = h("input", { type: "password", autocomplete: "current-password" });
+    const nw = h("input", { type: "password", autocomplete: "new-password", minlength: "10" });
+    out.append(cfgSection("Mot de passe", h("form", { onsubmit: async (e) => {
+      e.preventDefault(); ctx.clear();
+      try { await api("POST", "/api/account/password", { current: cur.value, new: nw.value }); cur.value = nw.value = ""; ctx.notice("Mot de passe modifié."); }
+      catch (ex) { ctx.error(ex.message); }
+    } }, h("label", {}, "Mot de passe actuel"), cur, h("label", {}, "Nouveau mot de passe"), nw,
+      h("div", { class: "hint" }, "10 caractères minimum."),
+      h("div", { class: "cfg-actions" }, h("button", { class: "primary", type: "submit" }, "Changer le mot de passe")))));
+    return out;
+  },
+
+  general() {
+    const L = me.limits;
+    const mode = { none: "aucune (réseau de confiance)", local: "comptes locaux", oidc: `OIDC (${me.oidcName || "SSO"})` }[me.mode] || me.mode;
+    const reg = { open: "ouvertes", approval: "sur validation d'un administrateur", closed: "fermées" }[me.registration] || me.registration;
+    return h("div", {},
+      kv([
+        ["Version", me.version || "?"],
+        ["URL publique", h("code", { class: "wrap" }, me.publicUrl || location.origin)],
+        ["Authentification", [mode, me.local && me.oidc ? " + comptes locaux" : ""]],
+        me.local ? ["Inscriptions", reg] : null,
+        ["Distributions", h("span", { class: "meta-badges" }, me.distros.map((d) => h("span", { class: "badge" }, d)))],
+        ["Outils MCP", h("span", { class: "meta-badges" }, me.tools.map((t) => h("span", { class: "badge acc" }, t)))],
+        ["Console web", me.console ? (me.recordInput ? "activée, frappes enregistrées" : "activée") : "désactivée"],
+        ["Ressources d'instance", `${fmtMB(L.minMemoryMB)} à ${fmtMB(L.maxMemoryMB)}, ${fmtCPU(L.minCPUs)} à ${fmtCPU(L.maxCPUs)} vCPU`],
+      ]),
+      h("p", { class: "hint" }, "Réglages du serveur, lus au démarrage depuis l'environnement (.env) : les modifier demande de redémarrer laBoxPilot."));
+  },
+
+  users(ctx) {
+    const box = h("div", { class: "tablewrap" }, h("p", { class: "muted" }, "Chargement…"));
+    async function reload() {
+      const users = await api("GET", "/api/admin/users");
+      box.replaceChildren(h("table", {},
+        h("thead", {}, h("tr", {}, ["Compte", "Origine", "Rôle", "État", "Dernière connexion", ""].map((x) => h("th", {}, x)))),
+        h("tbody", {}, users.map((u) => {
+          const self = u.id === me.user.id;
+          const patch = async (p) => {
+            ctx.clear();
+            try { await api("PATCH", `/api/admin/users/${u.id}`, p); await ctx.changed(); } catch (e) { ctx.error(e.message); }
+            reload();
+          };
+          const role = h("select", { disabled: self, onchange: () => patch({ role: role.value }) },
+            ["admin", "user"].map((r) => h("option", { value: r, selected: r === u.role }, r === "admin" ? "administrateur" : "utilisateur")));
+          return h("tr", {},
+            h("td", {}, h("strong", {}, u.name), h("div", { class: "muted" }, u.username || u.email || u.id)),
+            h("td", {}, u.provider === "oidc" ? "SSO" : "local"),
+            h("td", {}, role),
+            h("td", {}, h("span", { class: "badge " + (u.status === "active" ? "ok" : u.status === "pending" ? "warn" : "bad") },
+              { active: "actif", pending: "à valider", disabled: "désactivé" }[u.status] || u.status)),
+            h("td", {}, ago(u.lastLogin)),
+            h("td", { class: "row-actions" },
+              u.status === "pending" ? h("button", { class: "small primary", onclick: () => patch({ status: "active" }) }, "Valider") : null,
+              !self && u.status === "active" ? h("button", { class: "small", onclick: () => patch({ status: "disabled" }) }, "Désactiver") : null,
+              !self && u.status === "disabled" ? h("button", { class: "small", onclick: () => patch({ status: "active" }) }, "Réactiver") : null,
+              !self ? h("button", { class: "small danger", onclick: async () => {
+                if (await confirmBox("Supprimer ce compte ?", `« ${u.name} » et tous ses jetons seront supprimés. Ses instances restent (visibles des administrateurs).`, "Supprimer")) {
+                  try { await api("DELETE", `/api/admin/users/${u.id}`); await ctx.changed(); } catch (e) { ctx.error(e.message); }
+                  reload();
+                }
+              } }, "Supprimer") : null));
+        }))));
+    }
+    reload().catch((e) => ctx.error(e.message));
+    return h("div", {},
+      h("div", { class: "cfg-actions top" }, h("button", { class: "primary", onclick: () => createUserDialog(async () => { await ctx.changed(); reload(); }) }, "+ Nouveau compte")),
+      box);
+  },
+};
 
 function createUserDialog(done) {
   const user = h("input", { required: true, autocomplete: "off" }), name = h("input", {});
@@ -1744,25 +1848,6 @@ function createUserDialog(done) {
       d.close(); toast("Compte créé"); done();
     } catch (e) { err.textContent = e.message; }
   } }, "Créer")]);
-}
-
-// --- Compte -----------------------------------------------------------------------------------------
-
-async function viewAccount(main) {
-  main.append(h("div", { class: "head" }, h("h1", {}, "Compte")),
-    h("div", { class: "card" }, h("h2", {}, me.user.name),
-      h("p", { class: "muted" }, [me.user.email, me.user.provider === "oidc" ? "connecté par SSO" : "compte local", me.admin ? "administrateur" : "utilisateur"].filter(Boolean).join(" · "))));
-  if (!me.canChangePassword) return;
-  const cur = h("input", { type: "password", autocomplete: "current-password" });
-  const nw = h("input", { type: "password", autocomplete: "new-password" });
-  const err = h("div", { class: "err" });
-  main.append(h("form", { class: "card", onsubmit: async (e) => {
-    e.preventDefault(); err.textContent = "";
-    try { await api("POST", "/api/account/password", { current: cur.value, new: nw.value }); cur.value = nw.value = ""; toast("Mot de passe modifié"); }
-    catch (ex) { err.textContent = ex.message; }
-  } }, h("h2", {}, "Changer le mot de passe"), h("label", {}, "Mot de passe actuel"), cur,
-    h("label", {}, "Nouveau mot de passe"), nw, h("div", { class: "hint" }, "10 caractères minimum."), err,
-    h("div", {}, h("button", { class: "primary", type: "submit" }, "Modifier"))));
 }
 
 // --- Terminal : chargement d'xterm.js, console, sessions, lecteur, supervision ------------------
