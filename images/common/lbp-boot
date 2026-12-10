@@ -1,0 +1,21 @@
+#!/bin/sh
+# Processus principal des instances laBoxPilot (sous l'init du conteneur, tini).
+# En root (instance avec accès root) : démarre les services activés
+# (« systemctl enable ») via le systemctl de remplacement, puis attend ;
+# à l'arrêt du conteneur, arrête proprement ces services.
+# Hors root, ou sans systemctl de remplacement : se contente d'attendre.
+if [ "$(id -u)" != 0 ] || ! grep -q Draheim /usr/bin/systemctl 2>/dev/null; then
+	exec sleep infinity
+fi
+sleep infinity &
+pid=$!
+stop() {
+	echo "lbp-boot : arrêt des services"
+	systemctl halt >/dev/null 2>&1
+	kill "$pid" 2>/dev/null
+	exit 0
+}
+trap stop TERM INT
+echo "lbp-boot : démarrage des services activés"
+systemctl default
+wait "$pid"

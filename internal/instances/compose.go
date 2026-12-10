@@ -21,8 +21,13 @@ func yq(s string) string {
 	if plainYAML.MatchString(s) && !yamlReserved[strings.ToLower(s)] {
 		return s
 	}
-	b, _ := json.Marshal(s)
-	return string(b)
+	// Chaîne YAML entre guillemets doubles (syntaxe compatible JSON), sans
+	// l'échappement HTML de json.Marshal (& < > restent lisibles).
+	var b strings.Builder
+	enc := json.NewEncoder(&b)
+	enc.SetEscapeHTML(false)
+	_ = enc.Encode(s)
+	return strings.TrimSuffix(b.String(), "\n")
 }
 
 func yflow(l []string) string {
@@ -48,7 +53,11 @@ func (i Instance) Compose() string {
 	w("    image: %s", yq(s.Image))
 	w("    container_name: %s", yq(ContainerName(i.Name)))
 	w("    hostname: %s", yq(s.Hostname))
-	w("    user: %s  # uid %d", yq(s.User), UID)
+	if s.User == RootUser {
+		w("    user: %s  # lbp-boot : services activés (systemctl) ; consoles et MCP en agent sauf root", yq(s.User))
+	} else {
+		w("    user: %s  # uid %d", yq(s.User), UID)
+	}
 	w("    working_dir: %s", yq(WorkPath))
 	w("    command: %s", yflow(s.Cmd))
 	w("    init: true")

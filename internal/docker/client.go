@@ -343,6 +343,8 @@ func (c *Client) RemoveContainer(ctx context.Context, name string, force bool) e
 type Info struct {
 	Running bool
 	Status  string
+	User    string            // utilisateur du processus principal
+	Labels  map[string]string // labels du conteneur, ceux de son image compris
 }
 
 // Inspect renvoie l'état d'un conteneur ; IsNotFound si absent.
@@ -352,11 +354,15 @@ func (c *Client) Inspect(ctx context.Context, name string) (Info, error) {
 			Running bool   `json:"Running"`
 			Status  string `json:"Status"`
 		} `json:"State"`
+		Config struct {
+			User   string            `json:"User"`
+			Labels map[string]string `json:"Labels"`
+		} `json:"Config"`
 	}
 	if err := c.call(ctx, http.MethodGet, "/containers/"+url.PathEscape(name)+"/json", nil, nil, &out); err != nil {
 		return Info{}, err
 	}
-	return Info{Running: out.State.Running, Status: out.State.Status}, nil
+	return Info{Running: out.State.Running, Status: out.State.Status, User: out.Config.User, Labels: out.Config.Labels}, nil
 }
 
 // ExecOpts décrit une commande à lancer dans un conteneur (sans TTY).

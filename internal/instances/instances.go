@@ -52,11 +52,32 @@ const (
 
 // RootCaps sont les capacités rendues au conteneur quand l'accès root est
 // activé : le minimum pour apt/dpkg (propriétaires et droits des fichiers,
-// bascule vers l'utilisateur _apt, setcap des paquets comme iputils-ping).
-// Elles ne servent qu'aux commandes lancées en root : l'utilisateur « agent »
-// n'en hérite pas, et no-new-privileges reste en place (sudo et les binaires
-// setuid n'élèvent pas les droits).
-var RootCaps = []string{"CHOWN", "DAC_OVERRIDE", "FOWNER", "FSETID", "SETUID", "SETGID", "SETFCAP", "KILL", "AUDIT_WRITE"}
+// bascule vers l'utilisateur _apt, setcap des paquets comme iputils-ping),
+// plus SYS_CHROOT pour les démons qui s'isolent par chroot (séparation de
+// privilèges de sshd). Toutes font partie des capacités par défaut de Docker.
+// Elles ne servent qu'aux processus root (commandes root, services démarrés
+// par systemctl) : l'utilisateur « agent » n'en hérite pas, et
+// no-new-privileges reste en place (sudo et les binaires setuid n'élèvent pas
+// les droits).
+var RootCaps = []string{"CHOWN", "DAC_OVERRIDE", "FOWNER", "FSETID", "SETUID", "SETGID", "SETFCAP", "KILL", "AUDIT_WRITE", "SYS_CHROOT"}
+
+// Processus principal du conteneur. Sans accès root : une simple attente, en
+// agent. Avec accès root (RootCaps) : lbp-boot, en root, démarre au lancement
+// du conteneur les services activés par « systemctl enable » (systemctl de
+// remplacement des images) et les arrête proprement à l'arrêt. Une image qui
+// n'a pas lbp-boot (image antérieure, image personnalisée) retombe sur
+// l'attente.
+var (
+	IdleCmd = []string{"sleep", "infinity"}
+	BootCmd = []string{"/bin/sh", "-c", "[ -x /usr/local/sbin/lbp-boot ] && exec /usr/local/sbin/lbp-boot; exec sleep infinity"}
+)
+
+// Labels posés par les images d'instances (images/*/Dockerfile) et repris par
+// le conteneur : paquets installés de base, systemctl de remplacement.
+const (
+	PackagesLabel  = "laboxpilot.packages"
+	SystemctlLabel = "laboxpilot.systemctl"
+)
 
 // Bornes des ressources d'une instance.
 const (
@@ -591,13 +612,14 @@ func (m *Manager) Create(ctx context.Context, name, distro string, o Options) (I
 func spec(i *Instance) docker.Spec {
 	s := docker.Spec{
 		Image: i.Image, Hostname: i.Name, User: User,
-		Cmd: []string{"sleep", "infinity"}, Env: []string{"LANG=C.UTF-8"},
+		Cmd: IdleCmd, Env: []string{"LANG=C.UTF-8"},
 		Binds:   []string{i.WorkMount().Source + ":" + WorkPath},
 		Labels:  map[string]string{"laboxpilot.managed": "true", "laboxpilot.instance": i.Name},
 		Network: NetworkName(i.Name), MemoryBytes: int64(i.MemoryMB) << 20, NanoCPUs: int64(i.CPUs * 1e9), PidsLimit: i.Pids,
 	}
 	if i.RootCaps {
 		s.CapAdd = slices.Clone(RootCaps)
+		s.User, s.Cmd = RootUser, BootCmd
 	}
 	for _, p := range i.Ports {
 		s.Ports = append(s.Ports, docker.PortBinding{IP: p.IP, Host: p.Host, Container: p.Container, Proto: p.Proto})
@@ -789,17 +811,35 @@ func (m *Manager) Stop(ctx context.Context, name string) error {
 
 // Status renvoie l'état Docker de l'instance : running, exited, missing...
 func (m *Manager) Status(ctx context.Context, name string) (string, error) {
+	st, err := m.State(ctx, name)
+	return st.Status, err
+}
+
+// State décrit le conteneur d'une instance tel que Docker le voit.
+type State struct {
+	Status    string   // running, exited, missing...
+	Packages  []string // paquets installés de base (label de l'image)
+	Systemctl string   // systemctl de remplacement et sa version (label de l'image)
+	// Boot : le processus principal tourne en root (lbp-boot), donc les
+	// services activés repartent au démarrage. Faux pour un conteneur créé
+	// avant lbp-boot, même avec l'accès root : il faut le recréer.
+	Boot bool
+}
+
+// State renvoie l'état Docker de l'instance et ce que déclare son image
+// (labels repris par le conteneur, donc ceux de l'image qui l'a créé).
+func (m *Manager) State(ctx context.Context, name string) (State, error) {
 	if _, ok := m.Get(name); !ok {
-		return "", ErrNotFound
+		return State{}, ErrNotFound
 	}
 	info, err := m.eng.Inspect(ctx, ContainerName(name))
 	if docker.IsNotFound(err) {
-		return "missing", nil
+		return State{Status: "missing"}, nil
 	}
 	if err != nil {
-		return "", err
+		return State{}, err
 	}
-	return info.Status, nil
+	return State{Status: info.Status, Packages: strings.Fields(info.Labels[PackagesLabel]), Systemctl: info.Labels[SystemctlLabel], Boot: info.User == RootUser}, nil
 }
 
 // Remove supprime l'instance, son conteneur et son réseau ; avec purge, aussi

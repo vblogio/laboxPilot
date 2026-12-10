@@ -968,8 +968,18 @@ const CFG_RENDER = {
         ["Créée le", fmtDate(i.created)],
         ["Point d'entrée MCP", h("code", { class: "wrap" }, mcpURL(i.name))],
         ["Outils MCP", h("span", { class: "meta-badges" }, i.tools.map((t) => h("span", { class: "badge acc" }, t)))],
+        ["Services", i.systemctl ? [h("code", {}, "systemctl"), h("span", { class: "muted" }, ` · ${i.systemctl}`)]
+          : h("span", { class: "muted" }, i.status === "running" || i.status === "exited" ? "pas de systemctl de remplacement dans l'image" : "inconnu")],
+        ["Paquets de base", (i.packages || []).length
+          ? h("span", { class: "meta-badges" }, i.packages.map((p) => h("span", { class: "badge" }, p)))
+          : h("span", { class: "muted" }, "non déclarés par l'image")],
       ]),
-      h("p", { class: "hint" }, "Conteneur durci : sans capacités (sauf accès root), no-new-privileges, utilisateur agent (uid 1000), fichiers dans /work."));
+      h("p", { class: "hint" }, "Conteneur durci : sans capacités (sauf accès root), no-new-privileges, utilisateur agent (uid 1000), fichiers dans /work."),
+      i.systemctl ? h("p", { class: "hint" }, !i.rootCaps
+        ? "Services : « systemctl » demande l'accès root (installation et démarrage des services des paquets)."
+        : "Services : « systemctl start | stop | enable <service> » en root lit les unit files des paquets (pas de vrai systemd). "
+          + (i.boot ? "Les services activés (enable) sont relancés à chaque démarrage du conteneur et arrêtés proprement à son arrêt."
+            : "Ce conteneur a été créé avant la relance automatique : les services activés ne repartent pas au démarrage tant qu'il n'est pas recréé (changement de ports, par exemple).")) : null);
   },
 
   resources(ctx) {
