@@ -99,9 +99,9 @@ Désactivé par défaut, autorisé par un **administrateur** (case « Accès roo
 
 - **Comment** : la commande est lancée en root par `docker exec -u root` (console « Console root », ou `exec` avec `as_root: true`). Pas de `sudo` dans les images : `no-new-privileges` l'empêcherait de toute façon et reste actif.
 - **Capacités** : le conteneur reçoit `CHOWN DAC_OVERRIDE FOWNER FSETID SETUID SETGID SETFCAP KILL AUDIT_WRITE` (le minimum pour apt/dpkg). L'utilisateur `agent` n'en hérite pas ; seules les commandes root les utilisent. Toujours pas de `--privileged`, ni `SYS_ADMIN`, ni `NET_ADMIN`.
-- **Recréation** : Docker ne modifie pas les capacités d'un conteneur existant. Autoriser root sur une instance créée sans le recrée, à partir d'un snapshot automatique de son état : `/work`, paquets et `/home/agent` sont conservés (voir « Snapshots »). Retirer root ne recrée rien (les paquets restent, les commandes root sont refusées).
+- **Recréation** : Docker ne modifie pas les capacités d'un conteneur existant. Autoriser root sur une instance créée sans le recrée : `/work` est conservé, le reste (paquets, `/home/agent`) repart de l'image. Retirer root ne recrée rien (les paquets restent, les commandes root sont refusées).
 - **Réseau** : apt sort vers les dépôts par le réseau de l'instance (bridge avec NAT, non `internal`). Si l'hôte filtre la sortie des instances, autoriser au moins les miroirs Debian/Ubuntu (HTTP 80/HTTPS 443) et le DNS.
-- **Paquets** : ce qui est installé hors de `/work` vit dans la couche inscriptible du conteneur. Il survit aux recréations (snapshot automatique) mais disparaît avec l'instance, sauf snapshot gardé. Pour un outil commun à toutes les instances, l'ajouter à l'image (`EXTRA_PACKAGES`).
+- **Paquets non persistants** : ce qui est installé hors de `/work` disparaît si le conteneur est recréé. Pour un outil durable, l'ajouter à l'image (`EXTRA_PACKAGES`).
 - **Audit** : `ui:instance.root` (activation, recréation), `ui:console.open` avec `user: root`, `exec` avec `as_root: true`.
 
 ### Ports publiés sur l'hôte (option)
