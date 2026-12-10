@@ -87,7 +87,8 @@ Les outils de fichiers sont confinés à `/work` ; `exec` ne l'est pas : c'est u
 - **Journal d'audit** (`data/audit/audit.jsonl`, 0600) : un appel d'outil par ligne, chaînée à la précédente par SHA-256. Le contenu des fichiers écrits n'y figure jamais, les commandes y sont tronquées à 500 caractères. `laboxpilot audit verify` détecte une modification, une suppression ou une insertion. Le serveur refuse de démarrer sur un journal altéré.
 - **Journal d'activité** (interface, menu Journal) : affichage repris de LogStream (une ligne par événement, badges UI/MCP et résultat, mots-clés colorés : erreurs, root, jetons, commandes sensibles, outils MCP, chemins `/work`), densité normale ou compacte, filtre texte et « erreurs seulement ». Suivi en direct comme `tail -f` par Server-Sent Events (`GET /api/audit/stream`) : un instantané puis chaque nouvel événement, sans rafraîchir ; la connexion est renouvelée toutes les 10 minutes (session revérifiée). Un reverse proxy ne doit pas mettre la réponse en tampon (Traefik ne le fait pas ; nginx : en-tête `X-Accel-Buffering: no` déjà envoyé).
 - **Jauges RAM / vCPU** (interface, cartes des Instances) : la barre représente l'allocation de l'instance, le remplissage l'usage réel mesuré par Docker (`GET /containers/{id}/stats`, toutes les 5 s tant que la vue est affichée, instances démarrées seulement ; mémoire hors cache inactif, comme `docker stats`), le trait « min » le minimum autorisé (256 Mo, 0,1 vCPU). Ambre au-delà de 80 %, rouge au-delà de 95 %. Info-bulle : allocation en multiple du minimum et part de l'hôte, lue par `GET /info` (`INFO: 1` sur docker-socket-proxy, lecture seule ; sans elle, la part de l'hôte n'est pas affichée).
-- **docker-compose équivalent** (interface, vue Instances) : panneau latéral repliable, en petits caractères et défilant, qui donne pour chaque instance le fichier `docker compose` équivalent (image, limites, `cap_drop`/`cap_add`, `security_opt`, utilisateur, volume, réseau, ports). Il est généré côté serveur à partir de la même description que le conteneur réellement créé ; bouton « Compose » sur la carte pour y aller, « Copier » par instance. Lecture seule : laBoxPilot n'utilise pas compose pour créer les instances.
+- **Configuration d'instance** (interface, bouton « Configuration » ou roue dentée de la carte) : fenêtre modale à onglets, sur le modèle des Paramètres d'upandown / Excalicloud : Général, Ressources, Volume /work, Ports, Réseaux, Accès root (administrateurs). Chaque onglet applique ses changements ; la fenêtre reste ouverte et se met à jour.
+- **docker-compose équivalent** (interface, bouton « Compose » de la carte) : fenêtre qui donne le fichier `docker compose` équivalent de l'instance (image, limites, `cap_drop`/`cap_add`, `security_opt`, utilisateur, volume, réseaux, ports), avec « Copier ». Il est généré côté serveur à partir de la même description que le conteneur réellement créé. Lecture seule : laBoxPilot n'utilise pas compose pour créer les instances.
 - **Pastille d'activité** (interface, cartes des Instances) : chaque instance porte une pastille éteinte au repos, qui s'allume environ 100 ms à chaque appel MCP d'un assistant, en vert (succès), ambre (sortie non nulle), rouge (erreur) ou violet (`as_root`) ; légende en tête de la vue. Info-bulle : dernier appel, résultat, heure, jeton, durée. Même flux SSE que le journal, donc mêmes droits ; l'appel est signalé à sa fin (l'audit est écrit après l'appel), ce qui ne se voit que pour les commandes longues. Les actions de l'interface n'allument pas la pastille.
 - **Conteneur du serveur** : distroless, non-root, système de fichiers en lecture seule, `cap_drop: [ALL]`.
 
@@ -104,13 +105,23 @@ Désactivé par défaut, autorisé par un **administrateur** (case « Accès roo
 
 ### Ports publiés sur l'hôte (option)
 
-Réservé aux **administrateurs** (bouton « Ports » sur la carte, `PUT /api/instances/<nom>/ports`, ou `instance ports <nom> ...`). Chaque port est l'équivalent de `docker run -p IP:HÔTE:CONTENEUR/proto`.
+Réservé aux **administrateurs** (onglet « Ports » de la configuration d'instance, `PUT /api/instances/<nom>/ports`, ou `instance ports <nom> ...`). Chaque port est l'équivalent de `docker run -p IP:HÔTE:CONTENEUR/proto`.
 
 - **Adresse par défaut `127.0.0.1`** : le port n'est joignable que depuis l'hôte (tunnel SSH, reverse proxy local). `0.0.0.0` (ou `::`) l'ouvre sur toutes les interfaces, sans passer par le reverse proxy ni l'authentification de laBoxPilot ; la carte le signale en ambre.
 - **Recréation** : Docker ne modifie pas les publications d'un conteneur existant. Changer la liste recrée le conteneur : `/work` est conservé, le reste (paquets, `/home/agent`) repart de l'image, les consoles ouvertes sont coupées. Une instance arrêtée reste arrêtée.
 - **Conflits** : un port hôte déjà publié par une autre instance (même protocole, même adresse, ou l'une des deux en `0.0.0.0`) est refusé avant toute recréation. Un port pris hors laBoxPilot fait échouer le démarrage : l'ancien conteneur est alors remis, la liste n'est pas modifiée.
 - **Limites** : 32 ports par instance, tcp ou udp, 1 à 65535.
 - **Audit** : `ui:instance.ports` (liste appliquée au format `IP:HÔTE:CONTENEUR/proto`, recréation).
+
+### Réseaux supplémentaires (option)
+
+Chaque instance a son réseau bridge isolé `laboxpilot-<nom>`. L'onglet « Réseaux » de la configuration la relie **en plus** à d'autres réseaux gérés par laBoxPilot (label `laboxpilot.managed=true` : réseau isolé d'une autre instance, ou autre réseau portant ce label). `GET /api/networks`, `PUT /api/instances/<nom>/networks`.
+
+- **À chaud** : `docker network connect` / `disconnect`, sans recréer le conteneur. Les réseaux sont enregistrés et rebranchés quand le conteneur est recréé (ports, accès root).
+- **Droits** : un utilisateur ne peut relier une instance qu'aux réseaux isolés de ses propres instances ; un administrateur, à tout réseau géré. Aucun réseau hors laBoxPilot (`bridge`, `host`, réseau Traefik...).
+- **Résolution** : sur un même réseau, les instances se joignent par le nom de leur conteneur (`laboxpilot-<nom>`). Relier deux instances lève l'isolement réseau entre elles.
+- **Suppression** : supprimer une instance détache d'abord de son réseau les instances qui y étaient reliées.
+- **Limites** : 8 réseaux supplémentaires par instance. **Audit** : `ui:instance.networks`.
 
 ### Volume de travail (/work)
 
