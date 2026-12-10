@@ -58,6 +58,18 @@ func (f *fakeEngine) RemoveContainer(_ context.Context, name string, _ bool) err
 func (f *fakeEngine) ListVolumes(context.Context, string) ([]string, error) {
 	return []string{"laboxpilot-ancienne-work", "laboxpilot-web-work", "laboxpilot-data", "autre-work"}, nil
 }
+func (f *fakeEngine) ListNetworks(context.Context, string, string) ([]docker.Network, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	out := []docker.Network{{Name: "laboxpilot-partage", Labels: map[string]string{"laboxpilot.managed": "true"}}}
+	for c := range f.running {
+		n := strings.TrimPrefix(c, "laboxpilot-")
+		out = append(out, docker.Network{Name: c, Labels: map[string]string{"laboxpilot.managed": "true", "laboxpilot.instance": n}})
+	}
+	return out, nil
+}
+func (f *fakeEngine) ConnectNetwork(context.Context, string, string) error    { return nil }
+func (f *fakeEngine) DisconnectNetwork(context.Context, string, string) error { return nil }
 func (f *fakeEngine) Inspect(_ context.Context, name string) (docker.Info, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -449,5 +461,51 @@ func TestVolumeDeTravail(t *testing.T) {
 	json.Unmarshal(admin.want(201, "POST", "/api/instances", bind), &v)
 	if v.Work == nil || v.Work.Type != "bind" || v.Work.Source != "/srv/labox/projets/lie" {
 		t.Fatalf("bind : %+v", v)
+	}
+}
+
+func TestReseauxSupplementaires(t *testing.T) {
+	ts, _ := setup(t)
+	admin := newClient(t, ts.URL)
+	admin.want(201, "POST", "/auth/local/register", map[string]string{"username": "alice", "name": "Alice", "password": "motdepasse-alice"})
+	admin.want(201, "POST", "/api/admin/users", map[string]string{"username": "bob", "name": "Bob", "password": "motdepasse-bob-1"})
+	bob := login(t, ts.URL, "bob", "motdepasse-bob-1")
+	bob.want(201, "POST", "/api/instances", map[string]any{"name": "front", "distro": "debian"})
+	bob.want(201, "POST", "/api/instances", map[string]any{"name": "back", "distro": "debian"})
+	admin.want(201, "POST", "/api/instances", map[string]any{"name": "web", "distro": "debian"})
+
+	// Bob ne voit que les réseaux isolés de ses instances.
+	var nets []networkView
+	json.Unmarshal(bob.want(200, "GET", "/api/networks", nil), &nets)
+	if len(nets) != 2 || nets[0].Name != "laboxpilot-back" || nets[1].Name != "laboxpilot-front" {
+		t.Fatalf("réseaux de bob : %+v", nets)
+	}
+	nets = nil
+	json.Unmarshal(admin.want(200, "GET", "/api/networks", nil), &nets)
+	if len(nets) != 4 {
+		t.Fatalf("réseaux de l'admin : %+v", nets)
+	}
+
+	bob.want(403, "PUT", "/api/instances/front/networks", map[string]any{"networks": []string{"laboxpilot-web"}})
+	bob.want(403, "PUT", "/api/instances/front/networks", map[string]any{"networks": []string{"laboxpilot-partage"}})
+	bob.want(403, "PUT", "/api/instances/front/networks", map[string]any{"networks": []string{"bridge"}})
+	bob.want(400, "PUT", "/api/instances/front/networks", map[string]any{"networks": []string{"laboxpilot-front"}})
+	var v instanceView
+	json.Unmarshal(bob.want(200, "PUT", "/api/instances/front/networks", map[string]any{"networks": []string{"laboxpilot-back"}}), &v)
+	if len(v.Networks) != 1 || v.Networks[0] != "laboxpilot-back" || !strings.Contains(v.Compose, "name: laboxpilot-back") {
+		t.Fatalf("front : %+v", v)
+	}
+	nets = nil
+	json.Unmarshal(bob.want(200, "GET", "/api/networks", nil), &nets)
+	if len(nets[0].Attached) != 1 || nets[0].Attached[0] != "front" {
+		t.Fatalf("rattachements : %+v", nets)
+	}
+	// L'admin relie web au réseau partagé ; la suppression de back détache front.
+	admin.want(200, "PUT", "/api/instances/web/networks", map[string]any{"networks": []string{"laboxpilot-partage"}})
+	bob.want(204, "DELETE", "/api/instances/back", nil)
+	var list []instanceView
+	json.Unmarshal(bob.want(200, "GET", "/api/instances", nil), &list)
+	if len(list) != 1 || len(list[0].Networks) != 0 {
+		t.Fatalf("après suppression de back : %+v", list)
 	}
 }

@@ -16,6 +16,20 @@ type fakeEngine struct {
 	failStart bool
 	createErr error
 	volumes   []string
+	networks  []docker.Network
+	connErr   error
+}
+
+func (f *fakeEngine) ListNetworks(_ context.Context, k, v string) ([]docker.Network, error) {
+	return f.networks, nil
+}
+func (f *fakeEngine) ConnectNetwork(_ context.Context, n, c string) error {
+	f.rec("conn " + n + " " + c)
+	return f.connErr
+}
+func (f *fakeEngine) DisconnectNetwork(_ context.Context, n, c string) error {
+	f.rec("disc " + n + " " + c)
+	return nil
 }
 
 func (f *fakeEngine) rec(s string) { f.calls = append(f.calls, s) }
@@ -444,5 +458,58 @@ func TestWorkMount(t *testing.T) {
 	eng.calls = nil
 	if err := m.Remove(ctx, "b", true); err != nil || !slices.Contains(eng.calls, "vol-laboxpilot-old-work") {
 		t.Fatalf("purge volume repris : %v %v", err, eng.calls)
+	}
+}
+
+func TestSetNetworks(t *testing.T) {
+	eng := &fakeEngine{networks: []docker.Network{
+		{Name: "laboxpilot-a", Labels: map[string]string{ManagedLabel: "true", InstanceLabel: "a"}},
+		{Name: "laboxpilot-b", Labels: map[string]string{ManagedLabel: "true", InstanceLabel: "b"}},
+	}}
+	m, _ := Open(t.TempDir(), eng, images)
+	ctx := context.Background()
+	m.Create(ctx, "a", "debian", Options{})
+	m.Create(ctx, "b", "debian", Options{})
+	if _, err := m.SetNetworks(ctx, "a", []string{"bridge"}); !errors.Is(err, ErrInvalid) {
+		t.Fatalf("réseau non géré : %v", err)
+	}
+	if _, err := m.SetNetworks(ctx, "a", []string{"laboxpilot-a"}); !errors.Is(err, ErrInvalid) {
+		t.Fatalf("propre réseau : %v", err)
+	}
+	eng.calls = nil
+	inst, err := m.SetNetworks(ctx, "a", []string{"laboxpilot-b", " laboxpilot-b"})
+	if err != nil || !slices.Equal(inst.Networks, []string{"laboxpilot-b"}) || !slices.Equal(eng.calls, []string{"conn laboxpilot-b laboxpilot-a"}) {
+		t.Fatalf("ajout : %+v %v %v", inst, err, eng.calls)
+	}
+	// Recréation (ports) : le conteneur est relié de nouveau au réseau supplémentaire.
+	eng.calls = nil
+	if _, _, err := m.SetPorts(ctx, "a", []Port{{Host: 8080, Container: 80}}); err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Contains(eng.calls, "conn laboxpilot-b laboxpilot-a") {
+		t.Fatalf("recréation sans réseau supplémentaire : %v", eng.calls)
+	}
+	if c := inst.Compose(); !strings.Contains(c, "  extra1:\n    name: laboxpilot-b\n    external: true") {
+		t.Fatalf("compose :\n%s", c)
+	}
+	// Échec de connexion : rien n'est enregistré.
+	eng.connErr = errors.New("refus")
+	if _, err := m.SetNetworks(ctx, "b", []string{"laboxpilot-a"}); err == nil {
+		t.Fatal("erreur attendue")
+	}
+	if i, _ := m.Get("b"); len(i.Networks) != 0 {
+		t.Fatalf("b : %+v", i)
+	}
+	eng.connErr = nil
+	// Supprimer b détache a de son réseau avant de le supprimer.
+	eng.calls = nil
+	if err := m.Remove(ctx, "b", false); err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(eng.calls, []string{"ctr-laboxpilot-b", "disc laboxpilot-b laboxpilot-a", "net-laboxpilot-b"}) {
+		t.Fatalf("appels : %v", eng.calls)
+	}
+	if i, _ := m.Get("a"); len(i.Networks) != 0 {
+		t.Fatalf("a : %+v", i)
 	}
 }
