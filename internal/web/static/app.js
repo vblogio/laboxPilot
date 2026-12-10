@@ -109,7 +109,7 @@ const ICONS = {
   // Onglets de la configuration d'instance : tracés au trait, dessinés pour laBoxPilot.
   info: {"k": "line", "els": [["circle", {"cx": "12", "cy": "12", "r": "8.5"}], ["path", {"d": "M12 11v5.5M12 7.6v.1"}]]},
   chip: {"k": "line", "els": [["rect", {"x": "6.5", "y": "6.5", "width": "11", "height": "11", "rx": "2"}], ["path", {"d": "M9.5 3v3.5M14.5 3v3.5M9.5 17.5V21M14.5 17.5V21M3 9.5h3.5M3 14.5h3.5M17.5 9.5H21M17.5 14.5H21"}]]},
-  ram: {"k": "line", "els": [["rect", {"x": "2.5", "y": "7", "width": "19", "height": "9", "rx": "1.5"}], ["path", {"d": "M6.5 10v2.5M10 10v2.5M14 10v2.5M17.5 10v2.5M5 16v2.5M8.5 16v2.5M12 16v2.5M15.5 16v2.5M19 16v2.5"}]]},
+  ram: {"k": "line", "els": [["rect", {"x": "2.5", "y": "5.5", "width": "19", "height": "10", "rx": "1.5"}], ["path", {"d": "M6.5 9v3M10 9v3M14 9v3M17.5 9v3M5 15.5v3M8.5 15.5v3M12 15.5v3M15.5 15.5v3M19 15.5v3"}]]},
   disk: {"k": "line", "els": [["ellipse", {"cx": "12", "cy": "6", "rx": "7.5", "ry": "2.8"}], ["path", {"d": "M4.5 6v12c0 1.55 3.36 2.8 7.5 2.8s7.5-1.25 7.5-2.8V6M4.5 12c0 1.55 3.36 2.8 7.5 2.8s7.5-1.25 7.5-2.8"}]]},
   plug: {"k": "line", "els": [["path", {"d": "M9 3v4.5M15 3v4.5M6.5 7.5h11v3a5.5 5.5 0 0 1-11 0zM12 16v5"}]]},
   network: {"k": "line", "els": [["rect", {"x": "9", "y": "3", "width": "6", "height": "5", "rx": "1.2"}], ["rect", {"x": "3", "y": "16", "width": "6", "height": "5", "rx": "1.2"}], ["rect", {"x": "15", "y": "16", "width": "6", "height": "5", "rx": "1.2"}], ["path", {"d": "M12 8v4M6 16v-4h12v4"}]]},
@@ -520,7 +520,7 @@ function gaugeRow(label, ico) {
   const min = h("span", { class: "g-min" });
   const bar = h("span", { class: "g-bar" }, fill, min);
   const val = h("span", { class: "g-val" });
-  const row = h("div", { class: "g-row", role: "img" }, h("span", { class: "g-label" }, icon(ico, 16), label), bar, val);
+  const row = h("div", { class: "g-row", role: "img" }, h("span", { class: "g-label" }, icon(ico, 16), h("span", {}, label)), bar, val);
   return { row, fill, min, val };
 }
 
@@ -586,7 +586,28 @@ function followGauges(onPoll) {
    (création, ports, arrêt...) et fait clignoter le lien exec à chaque appel MCP ; états et
    mesures sont relus toutes les 5 à 8 s. */
 
-const INFRA = { PAD: 20, CP: 180, CW: 272, GAP: 26, PILL: 26, MAXPILLS: 3, CH: 150, VH: 56 };
+const INFRA = { PAD: 20, CP: 180, CW: 272, GAP: 26, PILL: 26, MAXPILLS: 3, CH: 150, VH: 56, LANE: 38 };
+
+/* Réseaux supplémentaires (onglet Réseaux, docker network connect à chaud) : une barre par réseau
+   sous les volumes de la rangée, reliée à chaque instance connectée. Le réseau propre d'une autre
+   instance (laboxpilot-<nom>) y figure aussi, relié à son instance propriétaire (trait pointillé). */
+function infraLanes(row, all) {
+  const owner = (n) => all.find((o) => `laboxpilot-${o.name}` === n);
+  const names = [];
+  for (const i of row) for (const n of i.networks || []) if (!names.includes(n)) names.push(n);
+  for (const i of row) { // réseau propre de i rejoint par d'autres instances (d'autres rangées comprises)
+    const n = `laboxpilot-${i.name}`;
+    if (!names.includes(n) && all.some((o) => (o.networks || []).includes(n))) names.push(n);
+  }
+  return names.map((n) => {
+    const own = owner(n);
+    return {
+      name: n, owner: own ? own.name : "",
+      all: all.filter((o) => (o.networks || []).includes(n) || o === own).map((o) => o.name),
+      members: row.filter((i) => (i.networks || []).includes(n) || i === own).map((i) => ({ inst: i, own: i === own })),
+    };
+  });
+}
 
 function svg(tag, attrs, ...kids) {
   const el = document.createElementNS(SVGNS, tag);
@@ -677,7 +698,9 @@ function infraDiagram(items, avail, snaps) {
     r.CY = r.NY + 34; // haut des conteneurs
     r.NB = r.CY + CH + 14; // bas des réseaux
     r.VY = r.NB + 40; // haut des volumes
-    top = r.VY + INFRA.VH + 26;
+    r.lanes = infraLanes(row, items);
+    r.XY = r.VY + INFRA.VH + 30; // haut des réseaux supplémentaires
+    top = r.XY + r.lanes.length * INFRA.LANE + 20;
     rows.push(r);
   }
   const HB = top - 6; // bas de l'hôte
@@ -731,8 +754,37 @@ function infraDiagram(items, avail, snaps) {
     const last = X0 + (r.items.length - 1) * (CW + GAP) + 28;
     root.append(svg("line", { x1: spine, y1: r.BUS, x2: last, y2: r.BUS, class: "lk exec-bus" }));
     r.items.forEach((i, k) => infraInstance(root, refs, i, X0 + k * (CW + GAP), r, (snaps && snaps.get(i.name)) || []));
+    infraRowLanes(root, r, X0, X0 + r.items.length * (CW + GAP) - GAP);
   });
   return { el: root, refs };
+}
+
+// Barres des réseaux supplémentaires d'une rangée et liens depuis le bord gauche des conteneurs.
+function infraRowLanes(root, r, x0, x1) {
+  const { CW, GAP, CH, LANE } = INFRA;
+  const slot = new Map(); // instance → nombre de liens déjà tracés
+  const links = svg("g", { class: "xlinks" }), bars = svg("g", { class: "xnets" });
+  root.append(bars, links);
+  r.lanes.forEach((ln, k) => {
+    const y = r.XY + k * LANE, others = ln.all.filter((n) => !ln.members.some((m) => m.inst.name === n));
+    const tip = svgTip(`Réseau ${ln.name}${ln.owner ? ` (réseau propre de ${ln.owner})` : " (réseau géré partagé)"}\n`
+      + `Instances reliées : ${ln.all.join(", ")}\nConnexion à chaud par l'onglet Réseaux de la configuration d'instance`);
+    bars.append(svg("g", { class: "xnet" }, tip,
+      svg("rect", { x: x0 - 22, y, width: x1 - x0 + 22, height: 24, rx: 12 }),
+      svgText(x0 + 44, y + 16, clip(`réseau ${ln.name}`, 40), "t-net"),
+      svgText(x1 - 14, y + 16, clip((ln.owner ? `réseau de ${ln.owner}` : "réseau partagé")
+        + (others.length ? ` · aussi : ${others.join(", ")}` : ""), 60), "t-s", { "text-anchor": "end" })));
+    for (const m of ln.members) {
+      const idx = r.items.indexOf(m.inst), x = x0 + idx * (CW + GAP), n = slot.get(m.inst.name) || 0;
+      slot.set(m.inst.name, n + 1);
+      const lx = x - 8 - n * 4, sy = r.CY + CH - 16 - n * 7; // dans l'intervalle entre colonnes
+      links.append(svg("g", { class: "xlink" + (m.own ? " own" : "") }, svgTip(m.own
+        ? `${m.inst.name} : ${ln.name} est son propre réseau`
+        : `${m.inst.name} relié au réseau ${ln.name}`),
+      svg("path", { d: `M${x + 12} ${sy}H${lx}V${y}` }),
+      svg("circle", { cx: lx, cy: y + 1, r: 3 })));
+    }
+  });
 }
 
 // Une instance : réseau bridge, conteneur (et ses snapshots), ports publiés, volume /work.
@@ -833,7 +885,7 @@ async function viewInfra(main) {
   const conn = h("span", { class: "conn", title: "Suivi en direct du journal : schéma redessiné à chaque action sur une instance" });
   const box = h("div", { class: "infra-box" });
   main.append(h("div", { class: "head" }, h("h1", {}, "Infra"), h("div", { class: "spacer" }), conn),
-    h("p", { class: "muted hint" }, "Instances, réseaux, ports publiés vers l'hôte, volumes de travail et snapshots, en direct. Survolez un élément pour le détail."),
+    h("p", { class: "muted hint" }, "Instances, réseaux (propres et supplémentaires), ports publiés vers l'hôte, volumes de travail et snapshots, en direct. Survolez un élément pour le détail."),
     box,
     h("div", { class: "infra-legend muted" },
       h("span", {}, h("i", { class: "lg exec" }), "docker exec (clignote à chaque appel MCP)"),
@@ -842,7 +894,8 @@ async function viewInfra(main) {
       h("span", {}, h("i", { class: "lg work" }), "montage /work"),
       h("span", {}, h("i", { class: "lg nas" }), "volume Docker nommé"),
       h("span", {}, h("i", { class: "lg folder" }), "dossier de l'hôte"),
-      h("span", {}, h("i", { class: "lg snaps" }), "snapshots (copies empilées)")));
+      h("span", {}, h("i", { class: "lg snaps" }), "snapshots (copies empilées)"),
+      h("span", {}, h("i", { class: "lg xnet" }), "réseau supplémentaire (onglet Réseaux)")));
   let refs = new Map(), sig = "", hostDrawn = false;
   async function reload() {
     const [items, sl] = await Promise.all([api("GET", "/api/instances"), api("GET", "/api/snapshots").catch(() => null)]);
@@ -854,7 +907,7 @@ async function viewInfra(main) {
     }
     for (const [, l] of snaps) l.sort((a, b) => new Date(b.created) - new Date(a.created));
     // Redessin complet seulement si la topologie change ; sinon mise à jour en place.
-    const s = JSON.stringify(items.map((i) => [i.name, i.status, i.distro, i.image, i.pids, i.root, i.memoryMB, i.cpus, i.ports, i.work,
+    const s = JSON.stringify(items.map((i) => [i.name, i.status, i.distro, i.image, i.pids, i.root, i.memoryMB, i.cpus, i.ports, i.work, i.networks,
       (snaps.get(i.name) || []).map((sn) => sn.ref + (sn.note || ""))]))
       + (gauges.host ? `${gauges.host.cpus}/${gauges.host.memMB}` : "");
     if (s === sig) return;
