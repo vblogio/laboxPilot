@@ -154,6 +154,56 @@ func (c *Client) RemoveNetwork(ctx context.Context, name string) error {
 	return err
 }
 
+// Network est un réseau Docker (nom et labels).
+type Network struct {
+	Name   string
+	Labels map[string]string
+}
+
+// ListNetworks renvoie les réseaux portant le label key=value.
+func (c *Client) ListNetworks(ctx context.Context, key, value string) ([]Network, error) {
+	f, _ := json.Marshal(map[string][]string{"label": {key + "=" + value}})
+	var out []struct {
+		Name   string            `json:"Name"`
+		Labels map[string]string `json:"Labels"`
+	}
+	if err := c.call(ctx, http.MethodGet, "/networks", url.Values{"filters": {string(f)}}, nil, &out); err != nil {
+		return nil, err
+	}
+	nets := make([]Network, 0, len(out))
+	for _, n := range out {
+		if n.Labels[key] == value { // contrôle du filtre côté client
+			nets = append(nets, Network{Name: n.Name, Labels: n.Labels})
+		}
+	}
+	return nets, nil
+}
+
+// ConnectNetwork relie un conteneur (démarré ou non) à un réseau ; déjà relié : sans erreur.
+func (c *Client) ConnectNetwork(ctx context.Context, network, container string) error {
+	err := c.call(ctx, http.MethodPost, "/networks/"+url.PathEscape(network)+"/connect", nil,
+		map[string]any{"Container": container}, nil)
+	var de *Error
+	if errors.As(err, &de) && de.Status == http.StatusForbidden && strings.Contains(de.Message, "already exists") {
+		return nil
+	}
+	return err
+}
+
+// DisconnectNetwork détache un conteneur d'un réseau ; réseau ou conteneur absent : sans erreur.
+func (c *Client) DisconnectNetwork(ctx context.Context, network, container string) error {
+	err := c.call(ctx, http.MethodPost, "/networks/"+url.PathEscape(network)+"/disconnect", nil,
+		map[string]any{"Container": container, "Force": true}, nil)
+	if IsNotFound(err) {
+		return nil
+	}
+	var de *Error
+	if errors.As(err, &de) && strings.Contains(de.Message, "is not connected") {
+		return nil
+	}
+	return err
+}
+
 // RemoveVolume supprime un volume (absent : sans erreur).
 func (c *Client) RemoveVolume(ctx context.Context, name string) error {
 	err := c.call(ctx, http.MethodDelete, "/volumes/"+url.PathEscape(name), nil, nil, nil)
