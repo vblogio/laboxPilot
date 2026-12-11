@@ -101,6 +101,14 @@ label.inline { display: inline-flex; gap: 6px; align-items: center; font-weight:
 .card.inst .win-actions { margin-bottom: 8px; }
 .card.inst button.win-btn { display: inline-flex; align-items: center; gap: 6px; padding: 5px 10px; font-size: 13px; white-space: nowrap; }
 .card.inst button.win-btn svg { flex: none; }
+/* Alimentation (power) et suppression (corbeille) : icônes à droite de la seconde ligne */
+.card.inst .actions { align-items: center; }
+.card.inst .pwr-group { margin-left: auto; display: inline-flex; gap: 4px; }
+.card.inst .pwr-group .icon-btn { border-color: var(--border); }
+.icon-btn.pwr { color: var(--muted); }
+.icon-btn.pwr:hover:not(:disabled) { background: var(--ok-soft); color: var(--ok); border-color: var(--ok); }
+.icon-btn.pwr.on { background: var(--ok-soft); color: var(--ok); border-color: var(--ok); }
+.icon-btn.pwr.on:hover:not(:disabled) { background: var(--danger-soft); color: var(--danger); border-color: var(--danger); }
 .dot { width: 9px; height: 9px; border-radius: 50%; background: var(--muted); display: inline-block; flex: none; }
 .dot.running { background: var(--ok); }
 .dot.exited, .dot.missing { background: var(--warn); }

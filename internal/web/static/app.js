@@ -124,6 +124,7 @@ const ICONS = {
   sliders: {"k": "line", "els": [["path", {"d": "M4 7h8.5M17.5 7H20M4 17h2.5M11.5 17H20"}], ["circle", {"cx": "15", "cy": "7", "r": "2.5"}], ["circle", {"cx": "9", "cy": "17", "r": "2.5"}]]},
   filecode: {"k": "line", "els": [["path", {"d": "M6.5 3.5h7.5l4.5 4.5v11a1.5 1.5 0 0 1-1.5 1.5h-10.5a1.5 1.5 0 0 1-1.5-1.5V5a1.5 1.5 0 0 1 1.5-1.5z"}], ["path", {"d": "m10 11.5-2 2 2 2M14 11.5l2 2-2 2"}]]},
   bot: {"k": "line", "els": [["rect", {"x": "4.5", "y": "8", "width": "15", "height": "11", "rx": "3"}], ["path", {"d": "M12 4.5V8M9.5 12.5v2M14.5 12.5v2M2.5 12.5v2.5M21.5 12.5v2.5"}]]},
+  power: {"k": "line", "els": [["path", {"d": "M12 3.5v8"}], ["path", {"d": "M7.2 6.6a7.5 7.5 0 1 0 9.6 0"}]]},
   shield: {"k": "line", "els": [["path", {"d": "M12 3 5 5.8v5.4c0 4.3 2.9 8 7 9.8 4.1-1.8 7-5.5 7-9.8V5.8z"}], ["path", {"d": "m9 12 2.2 2.2L15.5 10"}]]},
   sun: {"k": "fill", "els": [["circle", {"cx": "12", "cy": "12", "r": "4.5"}], ["path", {"d": "M12 2.5v1.5M12 20v1.5M2.5 12H4M20 12h1.5M5.3 5.3l1.05 1.05M17.65 17.65l1.05 1.05M5.3 18.7l1.05-1.05M17.65 6.35l1.05-1.05", "stroke": "currentColor", "stroke-width": "2.5", "stroke-linecap": "round"}]]},
 };
@@ -1485,14 +1486,19 @@ function instanceCard(i, reload) {
     h("div", { class: "actions" },
       me.console && running ? h("button", { class: "small", onclick: () => go(`/console/${i.name}`) }, "Console") : null,
       me.console && running && i.root ? h("button", { class: "small", onclick: () => go(`/console/${i.name}?root=1`) }, "Console root") : null,
-      running ? h("button", { class: "small", onclick: act(() => api("POST", `/api/instances/${i.name}/stop`), "Instance arrêtée") }, "Arrêter")
-        : h("button", { class: "small", onclick: act(() => api("POST", `/api/instances/${i.name}/start`), "Instance démarrée") }, "Démarrer"),
-      h("button", { class: "small danger", onclick: async () => {
+      // Alimentation et suppression : boutons icône à droite. Power vert = démarrée (rouge au survol :
+      // arrêter), gris = arrêtée (vert au survol : démarrer).
+      h("span", { class: "pwr-group" },
+      running ? h("button", { class: "icon-btn pwr on", title: "Démarrée : cliquer pour arrêter", "aria-label": `Arrêter ${i.name}`,
+        onclick: act(() => api("POST", `/api/instances/${i.name}/stop`), "Instance arrêtée") }, icon("power", 18))
+        : h("button", { class: "icon-btn pwr", title: "Arrêtée : cliquer pour démarrer", "aria-label": `Démarrer ${i.name}`,
+          onclick: act(() => api("POST", `/api/instances/${i.name}/start`), "Instance démarrée") }, icon("power", 18)),
+      h("button", { class: "icon-btn danger del", title: "Supprimer l'instance", "aria-label": `Supprimer ${i.name}`, onclick: async () => {
         const purge = h("input", { type: "checkbox" });
         const ok = await confirmBox(`Supprimer « ${i.name} » ?`, "Le conteneur et son réseau seront supprimés.", "Supprimer",
           { node: h("label", { class: "inline" }, purge, "Supprimer aussi les fichiers de /work (irréversible)") });
         if (ok) act(() => api("DELETE", `/api/instances/${i.name}${purge.checked ? "?purge=1" : ""}`), "Instance supprimée")();
-      } }, "Supprimer")));
+      } }, icon("trash", 17)))));
 }
 
 // --- Configuration d'une instance (fenêtre modale à onglets) ----------------------------------
