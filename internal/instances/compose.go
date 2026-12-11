@@ -86,6 +86,19 @@ func (i Instance) Compose() string {
 	} else {
 		w("      - work:%s", WorkPath)
 	}
+	nv := 0
+	for _, mt := range i.Mounts {
+		ro := ""
+		if mt.ReadOnly {
+			ro = ":ro"
+		}
+		if mt.Type == "bind" {
+			w("      - %s  # dossier de l'hôte", yq(mt.String()))
+		} else {
+			nv++
+			w("      - %s", yq(fmt.Sprintf("vol%d:%s%s", nv, mt.Target, ro)))
+		}
+	}
 	w("    networks:")
 	w("      - net")
 	for k := range i.Networks {
@@ -109,12 +122,22 @@ func (i Instance) Compose() string {
 	w("    logging:")
 	w("      driver: %s", yq(docker.LogDriver))
 	w("      options: {max-size: %s, max-file: %s}", yq(docker.LogMaxSize), yq(docker.LogMaxFile))
-	if wm.Type != "bind" {
+	if wm.Type != "bind" || nv > 0 {
 		w("volumes:")
+	}
+	if wm.Type != "bind" {
 		w("  work:")
 		w("    name: %s", yq(wm.Source))
 		if wm.Reused {
 			w("    external: true  # volume repris")
+		}
+	}
+	nv = 0
+	for _, mt := range i.Mounts {
+		if mt.Type == "volume" {
+			nv++
+			w("  vol%d:", nv)
+			w("    name: %s  # volume supplémentaire", yq(mt.Source))
 		}
 	}
 	w("networks:")

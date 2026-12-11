@@ -46,6 +46,7 @@ type config struct {
 	MaxBodyMB   int
 	MaxOutputKB int
 	WorkRoot    string // racine des dossiers de l'hôte montables sur /work ; vide : désactivé
+	BindRoots   string // racines (séparées par :) des dossiers de l'hôte montables en volume supplémentaire ; vide : WorkRoot
 	MaxSnap     int    // snapshots gardés par instance (SNAPSHOT_MAX)
 }
 
@@ -76,6 +77,7 @@ func loadConfig() config {
 		MaxBodyMB:   envInt("MAX_BODY_MB", 8),
 		MaxOutputKB: envInt("MAX_OUTPUT_KB", 256),
 		WorkRoot:    os.Getenv("WORK_ROOT"),
+		BindRoots:   os.Getenv("BIND_ROOTS"),
 		MaxSnap:     envInt("SNAPSHOT_MAX", instances.DefaultMaxSnapshots),
 	}
 }
@@ -109,6 +111,8 @@ const usage = `usage : laboxpilot <commande>
   instance root <nom> [--off]                   autorise (ou retire) les commandes en root
   instance ports <nom> [IP:]HÔTE:CONT[/udp]...  publie ces ports sur l'hôte (remplace la liste, recrée
                                                 le conteneur ; IP par défaut 127.0.0.1 ; aucun : tout retirer)
+  instance mounts <nom> SOURCE:CIBLE[:ro]...   volumes supplémentaires : volume Docker ou /dossier/hôte
+                                                sous BIND_ROOTS (remplace la liste, recrée le conteneur)
   token create --name <nom> --instance <nom,...|*> [--ttl 720h]
   token list | revoke <id>
   audit verify | show [-n 20]
@@ -156,6 +160,9 @@ func serve() {
 		fatal(err)
 	}
 	if err := mgr.SetWorkRoot(cfg.WorkRoot); err != nil {
+		fatal(err)
+	}
+	if err := mgr.SetBindRoots(strings.Split(cfg.BindRoots, ":")); err != nil {
 		fatal(err)
 	}
 	mgr.SetMaxSnapshots(cfg.MaxSnap)
@@ -287,6 +294,9 @@ func manager() (*instances.Manager, config) {
 	if err := m.SetWorkRoot(cfg.WorkRoot); err != nil {
 		fatal(err)
 	}
+	if err := m.SetBindRoots(strings.Split(cfg.BindRoots, ":")); err != nil {
+		fatal(err)
+	}
 	m.SetMaxSnapshots(cfg.MaxSnap)
 	return m, cfg
 }
@@ -368,6 +378,34 @@ func instanceCmd(args []string) {
 		}
 		for _, p := range inst.Ports {
 			fmt.Print(" ", p)
+		}
+		fmt.Println()
+	case "mounts":
+		if len(pos) < 1 {
+			fatal(fmt.Errorf("un nom d'instance est attendu"))
+		}
+		var mounts []instances.Mount
+		for _, a := range pos[1:] {
+			mt, err := instances.ParseMount(a)
+			if err != nil {
+				fatal(err)
+			}
+			mounts = append(mounts, mt)
+		}
+		inst, recreated, err := m.SetMounts(ctx, pos[0], mounts, true)
+		if err != nil {
+			fatal(err)
+		}
+		if !recreated {
+			fmt.Printf("volumes inchangés sur %q\n", inst.Name)
+			return
+		}
+		fmt.Printf("conteneur %q recréé (/work conservé), volumes supplémentaires :", inst.Name)
+		if len(inst.Mounts) == 0 {
+			fmt.Print(" aucun")
+		}
+		for _, mt := range inst.Mounts {
+			fmt.Print(" ", mt)
 		}
 		fmt.Println()
 	case "list":
