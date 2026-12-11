@@ -1737,22 +1737,48 @@ const PORT_DEFAULT_IP = "127.0.0.1";
 function isWildcard(ip) { return ip === "0.0.0.0" || ip === "::"; }
 function hostAddr(p) { return (p.ip.includes(":") ? `[${p.ip}]` : p.ip) + ":" + p.host; }
 
+// Adresses d'exposition : 127.0.0.1, 0.0.0.0 et adresses de l'hôte nommées par un administrateur
+// (Paramètres › Adresses). Liste chargée une fois, rechargée après modification.
+let hostAddrList = null, hostAddrReq = null;
+function loadHostAddrs(force = false) {
+  if (force || !hostAddrReq) {
+    hostAddrReq = api("GET", "/api/host-addresses")
+      .then((r) => (hostAddrList = r.addresses || []))
+      .catch(() => (hostAddrList = hostAddrList || []));
+  }
+  return hostAddrReq;
+}
+function ipOptions(sel, cur) {
+  const opts = [["127.0.0.1", "127.0.0.1 · hôte seulement"], ["0.0.0.0", "0.0.0.0 · toutes les interfaces"],
+    ...(hostAddrList || []).map((a) => [a.ip, `${a.name} · ${a.ip}`])];
+  if (cur && !opts.some(([v]) => v === cur)) opts.push([cur, `${cur} · non référencée`]);
+  sel.replaceChildren(...opts.map(([v, t]) => h("option", { value: v }, t)));
+  sel.value = cur;
+}
+// Sélecteur d'adresse d'écoute, complété quand la liste nommée arrive.
+function ipSelect(cur, onchange) {
+  const sel = h("select", { class: "ip-sel", "aria-label": "Adresse d'écoute sur l'hôte" });
+  ipOptions(sel, cur);
+  if (!hostAddrList) loadHostAddrs().then(() => ipOptions(sel, sel.value));
+  if (onchange) sel.addEventListener("change", onchange);
+  return sel;
+}
+
 // Onglet Ports : édite la liste des ports publiés ; l'enregistrement recrée le conteneur.
 function portsEditor(ctx) {
   const i = ctx.inst;
   const rows = h("tbody", {});
   const addRow = (p = {}) => {
-    const ip = h("input", { value: p.ip || PORT_DEFAULT_IP, "aria-label": "Adresse d'écoute sur l'hôte", list: "port-ips" });
+    const ip = ipSelect(p.ip || PORT_DEFAULT_IP, () => paintWarn());
     const host = h("input", { type: "number", min: "1", max: "65535", value: p.host || "", placeholder: "8080", "aria-label": "Port hôte" });
     const cont = h("input", { type: "number", min: "1", max: "65535", value: p.container || "", placeholder: "80", "aria-label": "Port conteneur" });
     const proto = h("select", { "aria-label": "Protocole" }, ["tcp", "udp"].map((v) => h("option", { value: v, selected: (p.proto || "tcp") === v }, v)));
     const warn = h("td", { class: "port-warn" });
-    const paintWarn = () => { warn.textContent = isWildcard(ip.value.trim()) ? "toutes interfaces" : ""; };
-    ip.addEventListener("input", paintWarn);
+    const paintWarn = () => { warn.textContent = isWildcard(ip.value) ? "toutes interfaces" : ""; };
     paintWarn();
     const tr = h("tr", {}, h("td", {}, ip), h("td", {}, host), h("td", { class: "arrow" }, "→"), h("td", {}, cont), h("td", {}, proto), warn,
       h("td", {}, h("button", { class: "small", "aria-label": "Retirer ce port", onclick: () => tr.remove() }, "✕")));
-    tr._read = () => ({ ip: ip.value.trim(), host: +host.value, container: +cont.value, proto: proto.value });
+    tr._read = () => ({ ip: ip.value, host: +host.value, container: +cont.value, proto: proto.value });
     rows.append(tr);
     if (!p.host) host.focus();
   };
@@ -1768,13 +1794,13 @@ function portsEditor(ctx) {
   } }, "Appliquer");
   return h("div", {},
     h("p", {}, "Ports du conteneur publiés sur l'hôte Docker (équivalent de docker run -p IP:HÔTE:CONTENEUR/proto)."),
-    h("datalist", { id: "port-ips" }, ["127.0.0.1", "0.0.0.0", "::1", "::"].map((v) => h("option", { value: v }))),
     h("table", { class: "ports-edit" },
       h("thead", {}, h("tr", {}, h("th", {}, "Adresse hôte"), h("th", {}, "Port hôte"), h("th", {}), h("th", {}, "Port conteneur"), h("th", {}, "Proto"), h("th", {}), h("th", {}))),
       rows),
     h("button", { class: "small", onclick: () => addRow() }, "+ Ajouter un port"),
     h("div", { class: "hint" }, `Adresse par défaut ${PORT_DEFAULT_IP} : le port n'est joignable que depuis l'hôte (tunnel SSH, reverse proxy local). `
-      + "0.0.0.0 l'ouvre sur toutes les interfaces de l'hôte, sans passer par le reverse proxy ni l'authentification de laBoxPilot."),
+      + "0.0.0.0 l'ouvre sur toutes les interfaces de l'hôte, sans passer par le reverse proxy ni l'authentification de laBoxPilot. "
+      + "Une adresse nommée (Paramètres › Adresses) ne l'ouvre que sur cette interface de l'hôte."),
     h("p", { class: "warn-box" }, "Appliquer recrée le conteneur à partir d'un snapshot automatique : /work, paquets installés et /home/agent sont conservés ; "
       + "les processus et les consoles ouvertes sont coupés. Une instance arrêtée reste arrêtée."),
     h("div", { class: "cfg-actions" }, save));
@@ -2197,25 +2223,35 @@ async function restoreNewDialog(inst, sn) {
     const adminNote = me.admin ? "" : "réservé aux administrateurs";
     if (c.root) sel.root = line("Accès root", "activé", { checked: me.admin, disabled: !me.admin, note: adminNote });
     if (c.forward) sel.forward = line("Routage IP", "activé", { checked: me.admin, disabled: !me.admin, note: adminNote });
-    // Ports : une ligne par port ; un port hôte déjà publié est signalé en rouge et remplacé par
-    // le premier port voisin libre, modifiable.
+    // Ports : une ligne par port, adresse d'écoute au choix (127.0.0.1, 0.0.0.0, adresse nommée).
+    // Un port hôte déjà publié sur la même adresse (ou sur 0.0.0.0) est signalé en rouge et
+    // remplacé par le premier port voisin libre, modifiable.
     sel.ports = [];
     const usedPorts = all.flatMap((o) => (o.ports || []).map((q) => ({ ...q, by: o.name })));
     for (const p of c.ports || []) {
-      const clash = usedPorts.find((q) => portClash(p, q));
-      let host = p.host;
-      if (clash) {
-        const taken = (n) => usedPorts.some((q) => portClash({ ...p, host: n }, q)) || sel.ports.some(([x]) => +x.value === n && x.dataset.proto === p.proto);
-        for (let n = p.host + 1; n <= 65535; n++) if (!taken(n)) { host = n; break; }
-      }
-      const hostIn = h("input", { type: "number", class: "tn-port", min: "1", max: "65535", value: String(host), "aria-label": "Port hôte" });
-      hostIn.dataset.proto = p.proto;
-      const value = h("span", { class: "tn-portval" }, `${p.ip}:`, hostIn, ` → ${p.container}/${p.proto}`);
-      const note = clash ? [h("span", { class: "badge bad" }, "port déjà utilisé"), ` ${p.host}/${p.proto} publié par ${clash.by} ; port voisin libre proposé`] : adminNote;
-      const cb = line("Port publié", value, { checked: me.admin, disabled: !me.admin, note });
-      hostIn.disabled = !me.admin;
-      cb.addEventListener("change", () => { hostIn.disabled = !cb.checked; });
-      sel.ports.push([hostIn, cb, p]);
+      const e = {};
+      const busy = (ip, n) => [...usedPorts, ...sel.ports.filter((x) => x !== e).map((x) => ({ ...x.p, ip: x.ip.value, host: +x.host.value, by: "un autre port de cette instance" }))]
+        .find((q) => portClash({ ...p, ip, host: n }, q));
+      const suggest = () => { for (let n = p.host; n <= 65535; n++) if (!busy(e.ip.value, n)) { e.host.value = String(n); return; } };
+      const noteEl = h("span", {});
+      const refresh = () => {
+        const cur = busy(e.ip.value, +e.host.value);
+        const moved = +e.host.value !== p.host && busy(e.ip.value, p.host);
+        noteEl.replaceChildren(...(cur ? [h("span", { class: "badge bad" }, "port déjà utilisé"), ` ${hostAddr({ ip: e.ip.value, host: +e.host.value })}/${p.proto} publié par ${cur.by}`]
+          : moved ? [h("span", { class: "badge bad" }, "port déjà utilisé"), ` ${p.host}/${p.proto} publié par ${moved.by} ; port voisin libre proposé`]
+            : me.admin ? [] : [adminNote]));
+      };
+      e.p = p;
+      e.host = h("input", { type: "number", class: "tn-port", min: "1", max: "65535", value: String(p.host), "aria-label": "Port hôte", oninput: refresh });
+      // Changement d'adresse : port d'origine repris s'il y est libre, sinon premier voisin libre.
+      e.ip = ipSelect(p.ip, () => { suggest(); refresh(); });
+      sel.ports.push(e);
+      suggest();
+      const value = h("span", { class: "tn-portval" }, e.ip, " : ", e.host, ` → ${p.container}/${p.proto}`);
+      e.cb = line("Port publié", value, { checked: me.admin, disabled: !me.admin, note: noteEl });
+      e.ip.disabled = e.host.disabled = !me.admin;
+      e.cb.addEventListener("change", () => { e.ip.disabled = e.host.disabled = !e.cb.checked; });
+      refresh();
     }
     for (const n of c.networks || []) {
       const cur = (nets || []).find((x) => x.name === n.name);
@@ -2249,7 +2285,7 @@ async function restoreNewDialog(inst, sn) {
           memoryMB: res.memoryMB, cpus: res.cpus, pids: res.pids,
           tools: c ? (c.tools && c.tools.length ? c.tools : me.defaultTools) : inst.tools,
           root: on(sel.root), forward: on(sel.forward), internet: on(sel.internet),
-          ports: (sel.ports || []).filter(([, cb]) => on(cb)).map(([hostIn, , p]) => ({ ...p, host: +hostIn.value })),
+          ports: sel.ports.filter((e) => on(e.cb)).map((e) => ({ ...e.p, ip: e.ip.value, host: +e.host.value })),
           networks: (sel.nets || []).filter(([, cb]) => on(cb)).map(([n]) => n),
           mounts: on(sel.mounts) ? c.mounts : undefined,
         });
@@ -2834,6 +2870,7 @@ const SETTINGS_TABS = [
   { id: "tokens", label: "Jetons MCP", icon: "key" },
   { id: "general", label: "Général", icon: "info", admin: true },
   { id: "users", label: "Utilisateurs", icon: "users", admin: true, badge: () => me.pending },
+  { id: "addresses", label: "Adresses", icon: "globe", admin: true },
   { id: "maintenance", label: "Maintenance", icon: "trash", admin: true },
 ];
 
@@ -2952,7 +2989,66 @@ function maintenanceTab(ctx) {
     h("div", { class: "cfg-actions" }, rescan, purgeBtn));
 }
 
+// Adresses d'exposition : adresses IP de l'hôte nommées, proposées avec 127.0.0.1 et 0.0.0.0
+// pour publier un port d'instance.
+function hostAddrsTab(ctx) {
+  const rows = h("tbody", {});
+  const read = () => [...rows.children].map((tr) => tr._read());
+  const addRow = (a = {}, focus = false) => {
+    const name = h("input", { value: a.name || "", placeholder: "LAN", maxlength: "32", "aria-label": "Nom" });
+    const ip = h("input", { value: a.ip || "", placeholder: "192.168.1.10", class: "mono", "aria-label": "Adresse IP" });
+    const tr = h("tr", {}, h("td", {}, name), h("td", {}, ip),
+      h("td", {}, h("button", { class: "small", "aria-label": "Retirer cette adresse", onclick: () => { tr.remove(); paintDetected(); } }, "✕")));
+    tr._read = () => ({ name: name.value.trim(), ip: ip.value.trim() });
+    ip.addEventListener("input", () => paintDetected());
+    rows.append(tr);
+    if (focus) name.focus();
+  };
+  let found = null;
+  const detected = h("div", {});
+  const paintDetected = () => {
+    if (!found) return;
+    if (!found.length) { detected.replaceChildren(h("p", { class: "muted" }, "Aucune adresse détectée en dehors de la boucle locale.")); return; }
+    const have = new Set(read().map((a) => a.ip));
+    detected.replaceChildren(h("table", { class: "addr-found" },
+      h("thead", {}, h("tr", {}, h("th", {}, "Adresse"), h("th", {}, "Interface"), h("th", {}))),
+      h("tbody", {}, found.map((d) => h("tr", {}, h("td", {}, h("code", {}, d.ip)),
+        h("td", {}, d.iface || "?", d.bridge ? [" ", h("span", { class: "badge" }, "pont Docker")] : null),
+        h("td", { class: "num" }, have.has(d.ip) ? h("span", { class: "muted" }, "dans la liste")
+          : h("button", { class: "small", onclick: () => { addRow({ name: d.iface || "", ip: d.ip }); paintDetected(); } }, "Ajouter")))))));
+  };
+  const detect = h("button", { onclick: async () => {
+    ctx.clear();
+    detect.disabled = true; detect.textContent = "Détection…";
+    try { found = (await api("POST", "/api/admin/host-addresses/detect")).detected || []; paintDetected(); } catch (e) { ctx.error(e.message); }
+    detect.disabled = false; detect.textContent = "Détecter les adresses de l'hôte";
+  } }, "Détecter les adresses de l'hôte");
+  const save = h("button", { class: "primary", onclick: async () => {
+    ctx.clear();
+    try {
+      await api("PUT", "/api/admin/host-addresses", { addresses: read().filter((a) => a.name || a.ip) });
+      await loadHostAddrs(true);
+      rows.replaceChildren(); hostAddrList.forEach((a) => addRow(a));
+      paintDetected();
+      ctx.notice("Adresses enregistrées.");
+    } catch (e) { ctx.error(e.message); }
+  } }, "Enregistrer");
+  loadHostAddrs(true).then((l) => { l.forEach((a) => addRow(a)); paintDetected(); });
+  return h("div", {},
+    h("p", { class: "muted" }, "Adresses proposées, avec 127.0.0.1 (hôte seulement) et 0.0.0.0 (toutes les interfaces), pour publier un port d'instance "
+      + "(onglet Ports, restauration dans une nouvelle instance). Un port publié sur une adresse nommée n'écoute que sur cette interface de l'hôte."),
+    h("table", { class: "addr-edit" }, h("thead", {}, h("tr", {}, h("th", {}, "Nom"), h("th", {}, "Adresse IP"), h("th", {}))), rows),
+    h("button", { class: "small", onclick: () => addRow({}, true) }, "+ Ajouter une adresse"),
+    cfgSection("Adresses de l'hôte",
+      h("p", { class: "hint" }, "laBoxPilot tourne dans un conteneur et ne voit pas les interfaces de l'hôte. La détection lance un conteneur jetable "
+        + "dans le réseau de l'hôte (image d'instance, sans capacités, utilisateur nobody, lecture seule) qui lit /proc/net puis est supprimé. "
+        + "Les ponts Docker (docker0, br-…) sont signalés : y publier un port n'a en général pas d'intérêt."),
+      h("div", { class: "cfg-actions top" }, detect), detected),
+    h("div", { class: "cfg-actions" }, save));
+}
+
 const SETTINGS_RENDER = {
+  addresses: hostAddrsTab,
   maintenance: maintenanceTab,
   account(ctx) {
     const u = me.user;

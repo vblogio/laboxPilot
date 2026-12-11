@@ -909,3 +909,55 @@ func (c *Client) RemoveImage(ctx context.Context, ref string) error {
 // imagePath échappe une référence d'image pour l'URL en gardant les « / » du
 // dépôt (Docker les attend tels quels, comme le client docker).
 func imagePath(ref string) string { return strings.ReplaceAll(url.PathEscape(ref), "%2F", "/") }
+
+// RunHostNet lance un conteneur jetable dans l'espace réseau de l'hôte
+// (NetworkMode host), sans capacités, utilisateur nobody, système de fichiers
+// en lecture seule, attend sa fin et renvoie sa sortie (bornée à 1 Mio). Il
+// sert à lire /proc/net de l'hôte, que laBoxPilot ne voit pas depuis son
+// propre conteneur. Le conteneur est supprimé dans tous les cas.
+func (c *Client) RunHostNet(ctx context.Context, name, image string, cmd []string) (string, error) {
+	_ = c.RemoveContainer(ctx, name, true) // reste d'un appel interrompu
+	body := map[string]any{
+		"Image": image, "User": "65534:65534", "Cmd": cmd, "Tty": true,
+		"Labels": map[string]string{"laboxpilot.managed": "true", "laboxpilot.role": "host-probe"},
+		"HostConfig": map[string]any{
+			"NetworkMode":    "host",
+			"CapDrop":        CapDrop,
+			"SecurityOpt":    SecurityOpt,
+			"ReadonlyRootfs": true,
+			"Memory":         64 << 20,
+			"PidsLimit":      16,
+		},
+	}
+	if err := c.call(ctx, http.MethodPost, "/containers/create", url.Values{"name": {name}}, body, nil); err != nil {
+		return "", err
+	}
+	defer func() {
+		ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
+		defer cancel()
+		_ = c.RemoveContainer(ctx, name, true)
+	}()
+	if err := c.StartContainer(ctx, name); err != nil {
+		return "", err
+	}
+	var st struct {
+		StatusCode int `json:"StatusCode"`
+	}
+	if err := c.call(ctx, http.MethodPost, "/containers/"+url.PathEscape(name)+"/wait", nil, nil, &st); err != nil {
+		return "", err
+	}
+	resp, err := c.do(ctx, http.MethodGet, "/containers/"+url.PathEscape(name)+"/logs", url.Values{"stdout": {"1"}, "stderr": {"1"}}, nil, "")
+	if err != nil {
+		return "", err
+	}
+	defer resp.Body.Close()
+	b, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+	if err != nil {
+		return "", err
+	}
+	out := strings.ReplaceAll(string(b), "\r\n", "\n")
+	if st.StatusCode != 0 {
+		return out, fmt.Errorf("sonde réseau de l'hôte : code de sortie %d", st.StatusCode)
+	}
+	return out, nil
+}
