@@ -108,6 +108,8 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /api/instances/{name}/services", s.setServices)
 	mux.HandleFunc("GET /api/instances/{name}/services/plan", s.servicesPlan)
 	mux.HandleFunc("PUT /api/instances/{name}/ports", s.setPorts)
+	mux.HandleFunc("PUT /api/instances/{name}/resources", s.setResources)
+	mux.HandleFunc("PUT /api/admin/limits", s.setLimits)
 	mux.HandleFunc("PUT /api/instances/{name}/networks", s.setNetworks)
 	mux.HandleFunc("PUT /api/instances/{name}/description", s.setDescription)
 	mux.HandleFunc("PUT /api/instances/{name}/mounts", s.setMounts)
@@ -316,34 +318,26 @@ func (s *Server) Record(c Caller, tool, instance string, args map[string]any, er
 // --- Session et catalogue -----------------------------------------------------------------
 
 type meResponse struct {
-	Version      string   `json:"version"`
-	Mode         string   `json:"mode"`
-	Local        bool     `json:"local"`
-	OIDC         bool     `json:"oidc"`
-	OIDCName     string   `json:"oidcName,omitempty"`
-	Registration string   `json:"registration"`
-	Setup        bool     `json:"setup,omitempty"`
-	PublicURL    string   `json:"publicUrl"`
-	Distros      []string `json:"distros"`
-	Tools        []string `json:"tools"`
-	DefaultTools []string `json:"defaultTools"`
-	Console      bool     `json:"console"`
-	Limits       limits   `json:"limits"`
-	RecordInput  bool     `json:"recordInput,omitempty"`
+	Version      string                   `json:"version"`
+	Mode         string                   `json:"mode"`
+	Local        bool                     `json:"local"`
+	OIDC         bool                     `json:"oidc"`
+	OIDCName     string                   `json:"oidcName,omitempty"`
+	Registration string                   `json:"registration"`
+	Setup        bool                     `json:"setup,omitempty"`
+	PublicURL    string                   `json:"publicUrl"`
+	Distros      []string                 `json:"distros"`
+	Tools        []string                 `json:"tools"`
+	DefaultTools []string                 `json:"defaultTools"`
+	Console      bool                     `json:"console"`
+	Limits       instances.ResourceLimits `json:"limits"`
+	RecordInput  bool                     `json:"recordInput,omitempty"`
 
 	User        *meUser `json:"user,omitempty"`
 	Admin       bool    `json:"admin"`
 	Logout      string  `json:"logout,omitempty"`
 	CanChangePW bool    `json:"canChangePassword,omitempty"`
 	Pending     int     `json:"pending,omitempty"`
-}
-
-// limits : bornes des ressources d'une instance (jauges, formulaire de création).
-type limits struct {
-	MinMemoryMB int     `json:"minMemoryMB"`
-	MaxMemoryMB int     `json:"maxMemoryMB"`
-	MinCPUs     float64 `json:"minCPUs"`
-	MaxCPUs     float64 `json:"maxCPUs"`
 }
 
 type meUser struct {
@@ -361,7 +355,7 @@ func (s *Server) me(w http.ResponseWriter, r *http.Request) {
 		PublicURL: s.PublicURL, Distros: s.Instances.Distros(),
 		Tools: instances.KnownTools, DefaultTools: instances.DefaultTools,
 		Console: s.Recordings != nil && s.OpenTTY != nil, RecordInput: s.RecordInput,
-		Limits: limits{MinMemoryMB: instances.MinMemoryMB, MaxMemoryMB: instances.MaxMemoryMB, MinCPUs: instances.MinCPUs, MaxCPUs: instances.MaxCPUs},
+		Limits: s.Instances.Limits(r.Context()),
 	}
 	if m.Local && s.Accounts != nil {
 		m.Setup = s.Accounts.NeedsSetup()

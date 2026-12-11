@@ -141,6 +141,7 @@ func (s *Server) restoreSnapshot(w http.ResponseWriter, r *http.Request) {
 		Full             bool   `json:"full"`
 		RecreateNetworks bool   `json:"recreateNetworks"`
 		Start            bool   `json:"start"`
+		KeepResources    bool   `json:"keepResources"`
 	}
 	if !decode(w, r, &req) {
 		return
@@ -149,8 +150,8 @@ func (s *Server) restoreSnapshot(w http.ResponseWriter, r *http.Request) {
 	defer cancel()
 	if req.Full {
 		res, err := s.Instances.RestoreFull(ctx, inst.Name, req.Ref, instances.RestoreOptions{
-			Admin: c.Admin, User: c.ID, RecreateNetworks: req.RecreateNetworks, Start: req.Start})
-		s.Record(c, "ui:snapshot.restore", inst.Name, map[string]any{"snapshot": req.Ref, "full": true,
+			Admin: c.Admin, User: c.ID, RecreateNetworks: req.RecreateNetworks, Start: req.Start, KeepResources: req.KeepResources})
+		s.Record(c, "ui:snapshot.restore", inst.Name, map[string]any{"snapshot": req.Ref, "full": true, "keepResources": req.KeepResources,
 			"applied": res.Applied, "skipped": res.Skipped, "recreatedNetworks": res.Recreated}, err)
 		if err != nil {
 			instanceErr(w, err)

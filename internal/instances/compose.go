@@ -74,9 +74,13 @@ func (i Instance) ComposeNet(internet map[string]bool) string {
 			w("      - %s", yq(e))
 		}
 	}
-	w("    mem_limit: %dm", s.MemoryBytes>>20)
-	w("    cpus: %g", float64(s.NanoCPUs)/1e9)
-	w("    pids_limit: %d", s.PidsLimit)
+	w("    deploy:")
+	w("      resources:")
+	w("        limits:  # modifiables à chaud (docker update)")
+	w("          memory: %dM", s.MemoryBytes>>20)
+	w("          cpus: %g", float64(s.NanoCPUs)/1e9)
+	w("          pids: %d", s.PidsLimit)
+	w("    memswap_limit: %dm  # swap = mémoire (docker run --memory sans --memory-swap)", 2*s.MemoryBytes>>20)
 	w("    cap_drop: %s", yflow(docker.CapDrop))
 	if len(s.CapAdd) > 0 {
 		why := []string{}

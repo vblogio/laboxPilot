@@ -211,9 +211,15 @@ func (m *Manager) plan(ctx context.Context, i *Instance, s Snapshot) (RestorePla
 	c := s.Config
 	add := func(it RestoreItem) { p.Items = append(p.Items, it) }
 
-	add(RestoreItem{Key: "resources", Label: "Ressources",
+	resItem := RestoreItem{Key: "resources", Label: "Ressources",
 		Snapshot: fmtResources(c.MemoryMB, c.CPUs, c.Pids), Current: fmtResources(i.MemoryMB, i.CPUs, i.Pids),
-		Changed: c.MemoryMB != i.MemoryMB || c.CPUs != i.CPUs || c.Pids != i.Pids})
+		Changed: c.MemoryMB != i.MemoryMB || c.CPUs != i.CPUs || c.Pids != i.Pids}
+	if resItem.Changed {
+		if err := m.checkResources(ctx, c.MemoryMB, c.CPUs, c.Pids); err != nil {
+			resItem.Warning = "au-delà des maximums actuels : garder les ressources actuelles"
+		}
+	}
+	add(resItem)
 	st, ct := toolsOf(c.Tools), toolsOf(i.Tools)
 	sort.Strings(st)
 	sort.Strings(ct)
@@ -372,6 +378,8 @@ type RestoreOptions struct {
 	RecreateNetworks bool
 	// Start : démarrer l'instance après restauration (sinon, état d'avant).
 	Start bool
+	// KeepResources : garder la mémoire, les vCPU et les processus actuels.
+	KeepResources bool
 }
 
 // RestoreResult décrit une restauration complète.
@@ -417,6 +425,11 @@ func (m *Manager) RestoreFull(ctx context.Context, name, ref string, o RestoreOp
 			return res, invalid("%s : changement réservé aux administrateurs", it.Label)
 		}
 	}
+	if c := s.Config; c != nil && !o.KeepResources && p.item("resources").Changed {
+		if err := m.checkResources(ctx, c.MemoryMB, c.CPUs, c.Pids); err != nil {
+			return res, fmt.Errorf("ressources du snapshot : %w (garder les ressources actuelles ou relever les maximums)", err)
+		}
+	}
 	if s.Config != nil && o.RecreateNetworks && !o.Admin {
 		for _, sn := range s.Config.Networks {
 			if p.item("net:"+sn.Name).Missing && (sn.Owner == "" || sn.Owner != o.User) {
@@ -442,7 +455,13 @@ func (m *Manager) RestoreFull(ctx context.Context, name, ref string, o RestoreOp
 	var created []string
 	wantInternet := (*bool)(nil)
 	if c := s.Config; c != nil {
-		next.MemoryMB, next.CPUs, next.Pids = c.MemoryMB, c.CPUs, c.Pids
+		if o.KeepResources {
+			if p.item("resources").Changed {
+				res.Skipped = append(res.Skipped, "resources")
+			}
+		} else {
+			next.MemoryMB, next.CPUs, next.Pids = c.MemoryMB, c.CPUs, c.Pids
+		}
 		next.Tools = slices.Clone(c.Tools)
 		next.Root, next.RootCaps, next.Forward = c.Root, c.RootCaps, c.Forward
 		next.Ports = slices.Clone(c.Ports)

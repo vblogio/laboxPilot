@@ -11,7 +11,7 @@ func TestCompose(t *testing.T) {
 	c := i.Compose()
 	for _, want := range []string{
 		"  web:\n", "image: laboxpilot/ubuntu:24.04", "container_name: laboxpilot-web", "user: root  # lbp-boot",
-		"mem_limit: 2048m", "cpus: 1.5", "pids_limit: 512", "cap_drop: [ALL]", "cap_add: [CHOWN, DAC_OVERRIDE",
+		"memory: 2048M", "cpus: 1.5", "pids: 512", "memswap_limit: 4096m", "cap_drop: [ALL]", "cap_add: [CHOWN, DAC_OVERRIDE",
 		"      - no-new-privileges:true", "      - work:/work", `      - "127.0.0.1:8080:80/tcp"`,
 		`laboxpilot.managed: "true"`, "name: laboxpilot-web-work", "name: laboxpilot-web\n    driver: bridge",
 		`command: [/bin/sh, "-c", "[ -x /usr/local/sbin/lbp-boot ] && exec /usr/local/sbin/lbp-boot; exec sleep infinity"]`,
