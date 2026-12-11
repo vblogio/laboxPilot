@@ -116,6 +116,11 @@ type Instance struct {
 	// est désactivé (pour ne pas perdre les paquets installés) ; sans commande
 	// root, ces capacités ne sont atteignables par personne.
 	RootCaps bool `json:"rootCaps,omitempty"`
+	// NoBoot : services au démarrage désactivés. Par défaut, un conteneur créé
+	// avec RootCaps tourne en root sous lbp-boot, qui démarre les services
+	// activés (systemctl de remplacement) ; avec NoBoot il reste en attente, en
+	// agent. Services() donne l'état effectif.
+	NoBoot bool `json:"noBoot,omitempty"`
 	// Forward : routage IP autorisé (net.ipv4.ip_forward=1 + ForwardCaps), pour
 	// une instance routeur, pare-feu ou passerelle ; activé par un administrateur
 	// (recréation du conteneur dans les deux sens).
@@ -715,7 +720,9 @@ func spec(i *Instance) docker.Spec {
 	}
 	if i.RootCaps {
 		s.CapAdd = slices.Clone(RootCaps)
-		s.User, s.Cmd = RootUser, BootCmd
+		if !i.NoBoot {
+			s.User, s.Cmd = RootUser, BootCmd
+		}
 	}
 	if i.Forward {
 		s.CapAdd = append(s.CapAdd, ForwardCaps...)
@@ -813,6 +820,55 @@ func (m *Manager) SetPorts(ctx context.Context, name string, ports []Port) (inst
 	prev, next := *i, *i
 	next.Ports = ports
 	if _, err := m.snapshotBefore(ctx, &prev, &next, "avant changement des ports"); err != nil {
+		return prev, false, err
+	}
+	i.Image = prev.Image // conteneur figé : le garder même si la recréation échoue
+	if err := m.recreate(ctx, &prev, &next, running); err != nil {
+		_ = m.save()
+		return prev, false, err
+	}
+	m.prune(ctx, name)
+	*i = next
+	if err := m.save(); err != nil {
+		return *i, true, err
+	}
+	return *i, true, nil
+}
+
+// Services indique si le conteneur démarre les services activés (lbp-boot en
+// root) : il faut les capacités root et que l'option n'ait pas été coupée.
+func (i Instance) Services() bool { return i.RootCaps && !i.NoBoot }
+
+// SetServices active ou coupe le démarrage des services (lbp-boot, systemctl
+// de remplacement). L'activation donne au conteneur les capacités root
+// (RootCaps) s'il ne les a pas, sans autoriser pour autant les commandes root.
+// Le processus principal et son utilisateur ne changent pas à chaud : le
+// conteneur est recréé dans les deux sens (snapshot automatique), redémarré
+// s'il tournait.
+func (m *Manager) SetServices(ctx context.Context, name string, enabled bool) (inst Instance, recreated bool, err error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if err := m.must(name); err != nil {
+		return Instance{}, false, err
+	}
+	i := m.find(name)
+	if i.Services() == enabled {
+		return *i, false, nil
+	}
+	running := true
+	if info, ierr := m.eng.Inspect(ctx, ContainerName(name)); ierr == nil {
+		running = info.Running
+	}
+	prev, next := *i, *i
+	next.NoBoot = !enabled
+	if enabled {
+		next.RootCaps = true
+	}
+	note := "avant activation des services"
+	if !enabled {
+		note = "avant arrêt des services au démarrage"
+	}
+	if _, err := m.snapshotBefore(ctx, &prev, &next, note); err != nil {
 		return prev, false, err
 	}
 	i.Image = prev.Image // conteneur figé : le garder même si la recréation échoue

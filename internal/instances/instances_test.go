@@ -764,3 +764,43 @@ func TestSetDescription(t *testing.T) {
 		t.Fatalf("err = %v", err)
 	}
 }
+
+func TestSetServices(t *testing.T) {
+	ctx := context.Background()
+	eng := &fakeEngine{}
+	m, _ := Open(t.TempDir(), eng, images)
+	if _, err := m.Create(ctx, "svc", "debian", Options{}); err != nil {
+		t.Fatal(err)
+	}
+	// Activation sans accès root : capacités root et lbp-boot, commandes root toujours refusées.
+	inst, recreated, err := m.SetServices(ctx, "svc", true)
+	if err != nil || !recreated || !inst.Services() || !inst.RootCaps || inst.Root {
+		t.Fatalf("SetServices(true) = %+v %v %v", inst, recreated, err)
+	}
+	if s := eng.specs["laboxpilot-svc"]; s.User != RootUser || !slices.Equal(s.Cmd, BootCmd) || !slices.Equal(s.CapAdd, RootCaps) {
+		t.Fatalf("spec = %+v", s)
+	}
+	eng.calls = nil
+	if _, recreated, err := m.SetServices(ctx, "svc", true); err != nil || recreated || len(eng.calls) != 0 {
+		t.Fatalf("idempotence : %v %v %v", recreated, err, eng.calls)
+	}
+	// Coupure : attente en agent, capacités gardées (paquets installés en root).
+	inst, recreated, err = m.SetServices(ctx, "svc", false)
+	if err != nil || !recreated || inst.Services() || !inst.NoBoot || !inst.RootCaps {
+		t.Fatalf("SetServices(false) = %+v %v %v", inst, recreated, err)
+	}
+	if s := eng.specs["laboxpilot-svc"]; s.User != User || !slices.Equal(s.Cmd, IdleCmd) || !slices.Equal(s.CapAdd, RootCaps) {
+		t.Fatalf("spec sans services = %+v", s)
+	}
+	// Root ensuite : pas de recréation (capacités déjà là), services toujours coupés.
+	eng.calls = nil
+	if inst, recreated, err := m.SetRoot(ctx, "svc", true); err != nil || recreated || inst.Services() {
+		t.Fatalf("SetRoot = %+v %v %v", inst, recreated, err)
+	}
+	if got, _ := m.Get("svc"); !got.NoBoot {
+		t.Fatalf("non persisté : %+v", got)
+	}
+	if _, _, err := m.SetServices(ctx, "absente", true); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("err = %v", err)
+	}
+}
