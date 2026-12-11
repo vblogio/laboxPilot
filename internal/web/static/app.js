@@ -3247,9 +3247,9 @@ function hostAddrsTab(ctx) {
 // vCPU) ou réglés par un administrateur, jamais au-delà du physique. Appliqués sans redémarrage.
 function limitsSection(ctx) {
   const L = me.limits, known = L.hostMemoryMB > 0;
-  const mem = h("input", { type: "number", class: "res-in", min: String(L.minMemoryMB), max: String(known ? L.hostMemoryMB : L.maxMemoryMB), step: "256",
+  const mem = h("input", { type: "number", class: "res-in res-max", min: String(L.minMemoryMB), max: String(known ? L.hostMemoryMB : L.maxMemoryMB), step: "256",
     value: L.setMaxMemoryMB ? String(L.setMaxMemoryMB) : "", placeholder: `auto : ${L.maxMemoryMB}`, "aria-label": "Mémoire maximale (Mo)" });
-  const cpus = h("input", { type: "number", class: "res-in", min: String(L.minCPUs), max: String(known ? L.hostCPUs : L.maxCPUs), step: "0.5",
+  const cpus = h("input", { type: "number", class: "res-in res-max", min: String(L.minCPUs), max: String(known ? L.hostCPUs : L.maxCPUs), step: "0.5",
     value: L.setMaxCPUs ? String(L.setMaxCPUs) : "", placeholder: `auto : ${L.maxCPUs}`, "aria-label": "vCPU maximum" });
   const send = async (m, c) => {
     ctx.clear();
