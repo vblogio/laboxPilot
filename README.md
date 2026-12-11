@@ -17,7 +17,7 @@ Pour situer : laBoxPilot joue pour des conteneurs, à petite échelle, le rôle 
 
 | Fonction | En bref | Détail |
 |---|---|---|
-| Instances | conteneur durci par instance : ressources RAM/vCPU, description, démarrage/arrêt, fichier compose équivalent | [guide](doc/fonctions.md#instances-et-interface) |
+| Instances | conteneur durci par instance : RAM, vCPU et processus modifiables à chaud dans la limite des maximums fixés par l'administrateur, description, démarrage/arrêt, fichier compose équivalent | [guide](doc/fonctions.md#instances-et-interface) |
 | Accès root | commandes root (`apt install`…) par `docker exec -u root`, capacités minimales, accordé par un administrateur | [guide](doc/fonctions.md#acces-root) |
 | systemctl | services (`systemctl enable`) relancés au démarrage sans systemd ; installation selon la distribution | [guide](doc/fonctions.md#systemctl-et-services) |
 | Forward | `ip_forward` + `NET_ADMIN` pour faire d'une instance un routeur ou un pare-feu | [guide](doc/fonctions.md#routage-ip-forward) |

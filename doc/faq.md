@@ -28,6 +28,14 @@ Coût et vitesse : une instance démarre en quelques secondes et ne consomme que
 
 Grossièrement : la vue Instances et la modale de configuration tiennent le rôle de vCenter (inventaire, ressources, cycle de vie, console, snapshots) ; les réseaux suivent un modèle de segments NSX (un segment propre par instance, des segments partagés internes pour l'est-ouest, une seule porte de sortie par instance) ; le Time navigator est un gestionnaire de snapshots qui sait aussi restaurer la configuration matérielle d'époque.
 
+### Peut-on changer la RAM ou les vCPU d'une instance qui tourne ?
+
+Oui, dans l'onglet « Ressources » de la configuration (propriétaire ou administrateur) : mémoire, vCPU et nombre de processus passent par `docker update`, sans recréation ni redémarrage, comme une modification à chaud de vCPU/RAM sur une VM. Docker refuse une mémoire inférieure à ce que l'instance consomme déjà. La limite mémoire + swap suit (double de la mémoire).
+
+### Quels sont les maximums de ressources par instance ?
+
+Par défaut, la RAM physique de l'hôte Docker moins 10 % et tous ses vCPU. Un administrateur peut les abaisser dans Paramètres › Général (jamais au-delà du physique ; 0 = automatique). Ils s'appliquent à la création, à la restauration et à la modification à chaud ; une instance existante déjà au-delà n'est pas touchée. À la restauration, des ressources de snapshot au-delà des maximums sont signalées et décochées : l'instance garde alors ses ressources actuelles.
+
 ### Pourquoi le conteneur est-il « recréé » si souvent ?
 
 Docker ne modifie pas à chaud les capacités, les sysctls, les ports publiés ni les montages d'un conteneur existant. Pour root, Forward, systemctl, ports et volumes, laBoxPilot prend donc un snapshot automatique, recrée le conteneur à partir de lui avec la nouvelle configuration et le redémarre s'il tournait. Fichiers, paquets et `/work` sont conservés ; les processus en cours et les consoles ouvertes sont coupés. Les réseaux partagés, eux, se branchent à chaud.
