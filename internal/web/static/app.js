@@ -1035,11 +1035,23 @@ async function viewInfra(main) {
   const conn = h("span", { class: "conn", title: "Suivi en direct du journal : schéma redessiné à chaque action sur une instance" });
   const box = h("div", { class: "infra-box" });
   const netPanel = h("section", { class: "net-access" });
-  main.append(h("div", { class: "head" }, h("h1", {}, "Infra"), h("div", { class: "spacer" }), conn,
+  // Panneau des accès Internet : masquable, état gardé dans le navigateur ; le schéma reprend la largeur.
+  const wrap = h("div", { class: "infra-wrap" + (netPanelHidden() ? " no-side" : "") }, box, netPanel);
+  const sideBtn = h("button", { class: "small", onclick: () => setSide(wrap.classList.contains("no-side")) }, "Accès Internet");
+  const setSide = (show) => {
+    wrap.classList.toggle("no-side", !show);
+    sideBtn.setAttribute("aria-pressed", String(show));
+    sideBtn.title = show ? "Masquer le panneau des accès Internet" : "Afficher le panneau des accès Internet";
+    try { localStorage.setItem(NETPANEL_KEY, show ? "0" : "1"); } catch { /* stockage indisponible */ }
+    window.dispatchEvent(new Event("resize")); // redessin : nombre de colonnes selon la nouvelle largeur
+  };
+  sideBtn.setAttribute("aria-pressed", String(!netPanelHidden()));
+  sideBtn.title = netPanelHidden() ? "Afficher le panneau des accès Internet" : "Masquer le panneau des accès Internet";
+  main.append(h("div", { class: "head" }, h("h1", {}, "Infra"), h("div", { class: "spacer" }), conn, sideBtn,
     h("button", { class: "small", title: "Télécharger le schéma au format .excalidraw (Excalidraw, Excalicloud)",
       onclick: () => { const el = box.querySelector("svg.infra"); if (el) excalidrawDialog(el); } }, "Exporter en Excalidraw")),
     h("p", { class: "muted hint" }, "Instances, réseaux (propres et supplémentaires), ports publiés vers l'hôte, volumes de travail et snapshots, en direct. Survolez un élément pour le détail."),
-    h("div", { class: "infra-wrap" }, box, netPanel),
+    wrap,
     h("div", { class: "infra-legend muted" },
       h("span", {}, h("i", { class: "lg exec" }), "docker exec (clignote à chaque appel MCP)"),
       h("span", {}, h("i", { class: "lg jdot" }), "point de jonction : connexion réseau"),
@@ -1073,7 +1085,7 @@ async function viewInfra(main) {
     const d = infraDiagram(items, box.clientWidth || 1200, snaps);
     refs = d.refs;
     box.replaceChildren(d.el);
-    paintNetAccess(netPanel, items, () => { sig = ""; return reload(); });
+    paintNetAccess(netPanel, items, () => { sig = ""; return reload(); }, () => setSide(false));
   }
   await reload();
   if (!main.isConnected) return;
@@ -1096,10 +1108,15 @@ async function viewInfra(main) {
   cleanup = () => { stopBeats(); stopGauges(); window.removeEventListener("resize", onResize); };
 }
 
+const NETPANEL_KEY = "laboxpilot-infra-netpanel-hidden";
+function netPanelHidden() {
+  try { return localStorage.getItem(NETPANEL_KEY) === "1"; } catch { return false; }
+}
+
 // Accès Internet par réseau : un interrupteur par réseau dessiné (administrateurs ; lecture seule
 // sinon). Docker ne change pas l'option internal d'un réseau existant : laBoxPilot le recrée (même
 // plage) et y rattache ses conteneurs à chaud, dans l'ordre de leurs adresses.
-function paintNetAccess(panel, items, refresh) {
+function paintNetAccess(panel, items, refresh, hide) {
   const acc = netAccess(items), names = [...new Set(items.flatMap((i) => [`laboxpilot-${i.name}`, ...(i.networks || [])]))].sort();
   const members = (n) => items.filter((i) => `laboxpilot-${i.name}` === n || (i.networks || []).includes(n));
   const rows = names.map((n) => {
@@ -1130,7 +1147,8 @@ function paintNetAccess(panel, items, refresh) {
           + (m.length > (owner ? 1 : 0) ? ` · reliées : ${m.map((i) => i.name).join(", ")}` : ""))),
       h("span", { class: "badge " + (ok ? "ok" : known ? "" : "warn") }, ok ? "autorisé" : known ? "interdit" : "inconnu"));
   });
-  panel.replaceChildren(h("h2", {}, "Accès Internet des réseaux"),
+  panel.replaceChildren(h("div", { class: "net-access-head" }, h("h2", {}, "Accès Internet des réseaux"),
+      h("button", { class: "small", onclick: hide, "aria-label": "Masquer le panneau", title: "Masquer le panneau" }, "✕")),
     h("p", { class: "muted hint" }, "Interdit par défaut à la création : réseau internal, sans passerelle ni NAT. Une instance sort sur Internet "
       + "si l'un de ses réseaux est autorisé ; ses ports publiés n'existent qu'à cette condition." + (me.admin ? "" : " Bascule réservée aux administrateurs.")),
     rows.length ? h("div", { class: "net-acc-list" }, rows) : h("p", { class: "muted" }, "Aucun réseau."));

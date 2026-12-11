@@ -363,6 +363,10 @@ label.net-row:hover { border-color: var(--accent); }
 /* Accès Internet par réseau (vue Infra) : interrupteur autorisé / interdit. */
 .infra-wrap { display: grid; grid-template-columns: minmax(0, 1fr) 290px; gap: 12px; align-items: start; }
 @media (max-width: 1150px) { .infra-wrap { grid-template-columns: minmax(0, 1fr); } }
+.infra-wrap.no-side { grid-template-columns: minmax(0, 1fr); }
+.infra-wrap.no-side .net-access { display: none; }
+.net-access-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+button.small[aria-pressed="true"] { background: var(--accent-soft); color: var(--accent); border-color: var(--accent); }
 .net-access { position: sticky; top: 12px; background: var(--panel); border: 1px solid var(--border); border-radius: var(--radius); box-shadow: var(--shadow); padding: 12px; }
 .net-access h2 { font-size: 15px; margin: 0 0 2px; }
 .net-acc-list { display: flex; flex-direction: column; gap: 6px; margin-top: 10px; }
