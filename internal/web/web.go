@@ -105,6 +105,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("DELETE /api/instances/{name}", s.deleteInstance)
 	mux.HandleFunc("POST /api/instances/{name}/root", s.setRoot)
 	mux.HandleFunc("POST /api/instances/{name}/forward", s.setForward)
+	mux.HandleFunc("POST /api/instances/{name}/services", s.setServices)
 	mux.HandleFunc("PUT /api/instances/{name}/ports", s.setPorts)
 	mux.HandleFunc("PUT /api/instances/{name}/networks", s.setNetworks)
 	mux.HandleFunc("PUT /api/instances/{name}/description", s.setDescription)
@@ -386,6 +387,8 @@ type instanceView struct {
 	Packages  []string `json:"packages,omitempty"`
 	Systemctl string   `json:"systemctl,omitempty"`
 	Boot      bool     `json:"boot,omitempty"` // services activés relancés au démarrage du conteneur
+	// Services : option « services au démarrage » (lbp-boot), voulue par la configuration.
+	Services bool `json:"services"`
 	// Internet : accès Internet autorisé, par réseau de l'instance (propre et
 	// supplémentaires) ; absent si Docker n'a pas répondu.
 	Internet map[string]bool `json:"internet,omitempty"`
@@ -415,7 +418,7 @@ func (s *Server) viewNets(ctx context.Context, i instances.Instance, nets []inst
 		}
 	}
 	return instanceView{Instance: i, Status: st.Status, Tools: i.EnabledTools(), MCP: "/mcp/" + i.Name, Compose: i.ComposeNet(internet),
-		Packages: st.Packages, Systemctl: st.Systemctl, Boot: st.Boot, Internet: internet}
+		Packages: st.Packages, Systemctl: st.Systemctl, Boot: st.Boot, Services: i.Services(), Internet: internet}
 }
 
 func (s *Server) listInstances(w http.ResponseWriter, r *http.Request) {
@@ -707,6 +710,36 @@ func (s *Server) setRoot(w http.ResponseWriter, r *http.Request) {
 	defer cancel()
 	updated, recreated, err := s.Instances.SetRoot(ctx, inst.Name, req.Enabled)
 	s.Record(c, "ui:instance.root", inst.Name, map[string]any{"enabled": req.Enabled, "recreated": recreated}, err)
+	if err != nil {
+		instanceErr(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, s.view(ctx, updated))
+}
+
+// setServices active ou coupe le démarrage des services d'une instance
+// (administrateurs : l'activation donne les capacités root au conteneur). Le
+// conteneur est recréé : /work est conservé, le reste repart d'un snapshot
+// automatique.
+func (s *Server) setServices(w http.ResponseWriter, r *http.Request) {
+	inst, c, ok := s.Instance(w, r)
+	if !ok {
+		return
+	}
+	if !c.Admin {
+		writeErr(w, http.StatusForbidden, "les services au démarrage sont réservés aux administrateurs")
+		return
+	}
+	var req struct {
+		Enabled bool `json:"enabled"`
+	}
+	if !decode(w, r, &req) {
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), snapshotTimeout) // snapshot automatique + recréation
+	defer cancel()
+	updated, recreated, err := s.Instances.SetServices(ctx, inst.Name, req.Enabled)
+	s.Record(c, "ui:instance.services", inst.Name, map[string]any{"enabled": req.Enabled, "recreated": recreated}, err)
 	if err != nil {
 		instanceErr(w, err)
 		return

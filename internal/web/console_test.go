@@ -433,6 +433,18 @@ func TestAccesRoot(t *testing.T) {
 		t.Fatalf("description : %+v", v)
 	}
 
+	// Services au démarrage : réservés aux administrateurs.
+	bob.want(403, "POST", "/api/instances/bobbox/services", map[string]any{"enabled": false})
+	v = instanceView{}
+	json.Unmarshal(alice.want(200, "POST", "/api/instances/bobbox/services", map[string]any{"enabled": false}), &v)
+	if v.Services || !v.NoBoot {
+		t.Fatalf("services coupés : %+v", v)
+	}
+	json.Unmarshal(alice.want(200, "POST", "/api/instances/bobbox/services", map[string]any{"enabled": true}), &v)
+	if !v.Services {
+		t.Fatalf("services rétablis : %+v", v)
+	}
+
 	// Routage IP : réservé aux administrateurs, recréation du conteneur.
 	bob.want(403, "POST", "/api/instances/bobbox/forward", map[string]any{"enabled": true})
 	v = instanceView{}

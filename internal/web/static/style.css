@@ -463,6 +463,11 @@ ul.rows .grow .badge { margin-left: 4px; }
 .sw-row .sw-state.on { color: var(--danger); font-weight: 600; }
 .sw-row button.switch[aria-checked="true"] { background: var(--danger-soft); }
 .sw-row button.switch[aria-checked="true"] .knob { background: var(--danger); }
+.svc-row .sw-state.on { color: var(--ok); }
+.svc-row button.switch[aria-checked="true"] { background: var(--ok-soft); }
+.svc-row button.switch[aria-checked="true"] .knob { background: var(--ok); }
+.cfg-section { margin-top: 18px; padding-top: 12px; border-top: 1px solid var(--border); }
+.cfg-section h3 { margin: 0 0 6px; font-size: 14px; }
 .inet-row .sw-state.ok { color: var(--ok); font-weight: 600; }
 .inet-row button.switch[aria-checked="true"] { background: var(--ok-soft); }
 .inet-row button.switch[aria-checked="true"] .knob { background: var(--ok); }
@@ -488,6 +493,7 @@ svg.infra .t-net { font-size: 11.5px; font-weight: 600; fill: var(--accent); }
 svg.infra .t-mono, svg.infra .t-p, svg.infra .t-work { font-family: var(--mono); font-size: 11px; }
 svg.infra .t-work { font-weight: 600; fill: var(--accent); }
 svg.infra .t-root { fill: var(--danger); font-weight: 600; }
+svg.infra .t-svc { fill: var(--ok); font-weight: 600; }
 svg.infra .t-st { font-size: 11px; font-weight: 600; }
 svg.infra .t-st.ok { fill: var(--ok); }
 svg.infra .t-st.warn { fill: var(--warn); }
