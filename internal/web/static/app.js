@@ -118,6 +118,7 @@ const ICONS = {
   key: {"k": "line", "els": [["circle", {"cx": "8", "cy": "15", "r": "4.5"}], ["path", {"d": "m11.2 11.8 8.3-8.3M16.5 6.5l2.5 2.5M14.5 8.5l2 2"}]]},
   trash: {"k": "line", "els": [["path", {"d": "M4.5 6.5h15M9.5 6.5V4.5h5v2M6.5 6.5l.9 12.2c.1 1 .9 1.8 1.9 1.8h5.4c1 0 1.8-.8 1.9-1.8l.9-12.2M10 10.5v6M14 10.5v6"}]]},
   camera: {"k": "line", "els": [["path", {"d": "M4 8.5c0-1.1.9-2 2-2h2l1.5-2.5h5L16 6.5h2c1.1 0 2 .9 2 2V18c0 1.1-.9 2-2 2H6c-1.1 0-2-.9-2-2z"}], ["circle", {"cx": "12", "cy": "13", "r": "3.5"}]]},
+  globe: {"k": "line", "els": [["circle", {"cx": "12", "cy": "12", "r": "8.5"}], ["path", {"d": "M3.5 12h17M12 3.5c2.4 2.3 3.6 5.1 3.6 8.5s-1.2 6.2-3.6 8.5c-2.4-2.3-3.6-5.1-3.6-8.5s1.2-6.2 3.6-8.5z"}]]},
   shield: {"k": "line", "els": [["path", {"d": "M12 3 5 5.8v5.4c0 4.3 2.9 8 7 9.8 4.1-1.8 7-5.5 7-9.8V5.8z"}], ["path", {"d": "m9 12 2.2 2.2L15.5 10"}]]},
   sun: {"k": "fill", "els": [["circle", {"cx": "12", "cy": "12", "r": "4.5"}], ["path", {"d": "M12 2.5v1.5M12 20v1.5M2.5 12H4M20 12h1.5M5.3 5.3l1.05 1.05M17.65 17.65l1.05 1.05M5.3 18.7l1.05-1.05M17.65 6.35l1.05-1.05", "stroke": "currentColor", "stroke-width": "2.5", "stroke-linecap": "round"}]]},
 };
@@ -612,8 +613,9 @@ function xnetColors(items) {
 
 // Accès Internet des réseaux (nom → autorisé), d'après l'état Docker renvoyé avec chaque instance.
 // Un réseau internal n'a ni passerelle ni NAT : seuls les réseaux autorisés sont reliés à Internet.
-function netAccess(items) {
+function netAccess(items, nets) {
   const m = new Map();
+  for (const n of nets || []) m.set(n.name, !!n.internet);
   for (const i of items) for (const [n, ok] of Object.entries(i.internet || {})) m.set(n, ok);
   return m;
 }
@@ -724,7 +726,7 @@ function paintInfraGauges(ref) {
 
 // Construit le schéma pour une largeur disponible (instances sur plusieurs rangées au besoin) ;
 // renvoie le SVG et les références des éléments vivants.
-function infraDiagram(items, avail, snaps) {
+function infraDiagram(items, avail, snaps, nets) {
   const { PAD, CP, CW, GAP, PILL, MAXPILLS, CH, TRUNK } = INFRA;
   const refs = new Map(); // instance → { inst, ram, cpu, exec, dot }
   const ax = PAD + 16, aw = CP; // laBoxPilot, en haut à gauche du cadre de l'hôte
@@ -735,7 +737,7 @@ function infraDiagram(items, avail, snaps) {
   const TX = W - PAD - 18; // descente de la sortie Internet (NAT), à droite des rangées
   const HY = 92; // haut du cadre de l'hôte
   const LY = HY + 18; // haut de laBoxPilot
-  const rows = [], xc = xnetColors(items), acc = netAccess(items);
+  const rows = [], xc = xnetColors(items), acc = netAccess(items, nets);
   let top = LY + 68 + 22;
   for (let k = 0; k < Math.max(items.length, 1); k += cols) {
     const row = items.slice(k, k + cols);
@@ -867,11 +869,11 @@ function infraNetZone(root, r, x0, x1, tx) {
     const y = r.sharedY + k * LANE, others = ln.all.filter((n) => !ln.members.includes(r.items.find((i) => i.name === n)));
     const ok = r.acc.get(ln.name) === true;
     bars.append(svg("g", { class: "netbar" + (ok ? "" : " closed"), "data-xc": ln.color },
-      svgTip(`Réseau ${ln.name}${ln.owner ? ` (réseau propre de ${ln.owner}, rejoint par d'autres instances)` : " (réseau géré partagé)"}\n`
+      svgTip(`Réseau ${ln.name}${ln.owner ? ` (réseau propre de ${ln.owner}, rejoint par d'autres instances : rattachement hérité, à remplacer par un réseau partagé)` : " (réseau partagé, toujours interne)"}\n`
         + `Accès Internet : ${ok ? "autorisé (NAT)" : r.acc.get(ln.name) === false ? "interdit (internal)" : "inconnu"}\n`
         + `Instances reliées : ${ln.all.join(", ")}\nConnexions par l'onglet Réseaux de la configuration d'instance`),
       svg("rect", { x: x0 - 22, y, width: x1 - x0 + 22, height: 22, rx: 11 })));
-    labels.append(svgText(x0 - 8, y + 15, clip(`${ln.name} · ${netState(r.acc, ln.name)} · ${ln.owner ? `propre à ${ln.owner}` : "partagé"}`
+    labels.append(svgText(x0 - 8, y + 15, clip(`${ln.name} · ${netState(r.acc, ln.name)} · ${ln.owner ? `propre à ${ln.owner} · ⚠ hérité` : "partagé"}`
       + (others.length ? ` · aussi : ${others.join(", ")}` : ""), 64), "t-netbar", { "data-xc": ln.color }));
   });
   return labels;
@@ -1035,22 +1037,22 @@ async function viewInfra(main) {
   const conn = h("span", { class: "conn", title: "Suivi en direct du journal : schéma redessiné à chaque action sur une instance" });
   const box = h("div", { class: "infra-box" });
   const netPanel = h("section", { class: "net-access" });
-  // Panneau des accès Internet : masquable, état gardé dans le navigateur ; le schéma reprend la largeur.
+  // Panneau Réseaux : masquable, état gardé dans le navigateur ; le schéma reprend la largeur.
   const wrap = h("div", { class: "infra-wrap" + (netPanelHidden() ? " no-side" : "") }, box, netPanel);
-  const sideBtn = h("button", { class: "small", onclick: () => setSide(wrap.classList.contains("no-side")) }, "Accès Internet");
+  const sideBtn = h("button", { class: "small", onclick: () => setSide(wrap.classList.contains("no-side")) }, "Réseaux");
   const setSide = (show) => {
     wrap.classList.toggle("no-side", !show);
     sideBtn.setAttribute("aria-pressed", String(show));
-    sideBtn.title = show ? "Masquer le panneau des accès Internet" : "Afficher le panneau des accès Internet";
+    sideBtn.title = show ? "Masquer le panneau Réseaux" : "Afficher le panneau Réseaux (réseaux partagés, accès Internet)";
     try { localStorage.setItem(NETPANEL_KEY, show ? "0" : "1"); } catch { /* stockage indisponible */ }
     window.dispatchEvent(new Event("resize")); // redessin : nombre de colonnes selon la nouvelle largeur
   };
   sideBtn.setAttribute("aria-pressed", String(!netPanelHidden()));
-  sideBtn.title = netPanelHidden() ? "Afficher le panneau des accès Internet" : "Masquer le panneau des accès Internet";
+  sideBtn.title = netPanelHidden() ? "Afficher le panneau Réseaux (réseaux partagés, accès Internet)" : "Masquer le panneau Réseaux";
   main.append(h("div", { class: "head" }, h("h1", {}, "Infra"), h("div", { class: "spacer" }), conn, sideBtn,
     h("button", { class: "small", title: "Télécharger le schéma au format .excalidraw (Excalidraw, Excalicloud)",
       onclick: () => { const el = box.querySelector("svg.infra"); if (el) excalidrawDialog(el); } }, "Exporter en Excalidraw")),
-    h("p", { class: "muted hint" }, "Instances, réseaux (propres et supplémentaires), ports publiés vers l'hôte, volumes de travail et snapshots, en direct. Survolez un élément pour le détail."),
+    h("p", { class: "muted hint" }, "Instances, réseaux (propres et partagés), ports publiés vers l'hôte, volumes de travail et snapshots, en direct. Survolez un élément pour le détail."),
     wrap,
     h("div", { class: "infra-legend muted" },
       h("span", {}, h("i", { class: "lg exec" }), "docker exec (clignote à chaque appel MCP)"),
@@ -1066,8 +1068,10 @@ async function viewInfra(main) {
       h("span", {}, h("i", { class: "lg port off" }), "port publié inopérant (aucun réseau autorisé)"),
       h("span", {}, h("i", { class: "lg xnet" }), "réseau partagé, une couleur par réseau")));
   let refs = new Map(), sig = "", hostDrawn = false;
+  const newNet = sharedNetForm(() => { sig = ""; return reload(); });
   async function reload() {
-    const [items, sl] = await Promise.all([api("GET", "/api/instances"), api("GET", "/api/snapshots").catch(() => null)]);
+    const [items, sl, nets] = await Promise.all([api("GET", "/api/instances"), api("GET", "/api/snapshots").catch(() => null),
+      api("GET", "/api/networks").catch(() => null)]);
     // Snapshots par instance, du plus récent au plus ancien.
     const snaps = new Map();
     for (const sn of (sl && sl.snapshots) || []) {
@@ -1078,14 +1082,15 @@ async function viewInfra(main) {
     // Redessin complet seulement si la topologie change ; sinon mise à jour en place.
     const s = JSON.stringify(items.map((i) => [i.name, i.status, i.distro, i.image, i.pids, i.root, i.memoryMB, i.cpus, i.ports, i.work, i.networks, i.mounts, i.internet,
       (snaps.get(i.name) || []).map((sn) => sn.ref + (sn.note || ""))]))
+      + JSON.stringify((nets || []).map((n) => [n.name, n.internet, n.subnet]))
       + (gauges.host ? `${gauges.host.cpus}/${gauges.host.memMB}` : "");
     if (s === sig) return;
     sig = s;
     hostDrawn = !!gauges.host;
-    const d = infraDiagram(items, box.clientWidth || 1200, snaps);
+    const d = infraDiagram(items, box.clientWidth || 1200, snaps, nets);
     refs = d.refs;
     box.replaceChildren(d.el);
-    paintNetAccess(netPanel, items, () => { sig = ""; return reload(); }, () => setSide(false));
+    paintNetAccess(netPanel, items, nets, () => { sig = ""; return reload(); }, () => setSide(false), newNet);
   }
   await reload();
   if (!main.isConnected) return;
@@ -1094,7 +1099,7 @@ async function viewInfra(main) {
   const onResize = debounce(() => { sig = ""; again(); }, 200); // nombre de colonnes selon la largeur
   window.addEventListener("resize", onResize);
   const stopBeats = followBeats(conn, (e) => {
-    if (e.tool.startsWith("ui:instance.") || e.tool.startsWith("ui:snapshot.")) again();
+    if (e.tool.startsWith("ui:instance.") || e.tool.startsWith("ui:snapshot.") || e.tool.startsWith("ui:network.")) again();
     else if (isMcpEvent(e)) {
       beats.last.set(e.instance, e);
       const ref = refs.get(e.instance);
