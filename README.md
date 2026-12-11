@@ -132,7 +132,8 @@ Les outils de fichiers sont confinés à `/work` ; `exec` ne l'est pas : c'est u
 | `HOST_ADDR_DETECT` | `true` | détecte au démarrage les adresses IP de l'hôte (conteneur jetable en réseau host lisant /proc/net) pour l'exposition des ports |
 | `IMAGE_DEBIAN` / `IMAGE_UBUNTU` | `laboxpilot/debian:13` / `laboxpilot/ubuntu:24.04` | images des instances |
 | `EXTRA_PACKAGES` | vide | paquets ajoutés aux images d'instances à la construction |
-| `MAX_BODY_MB` / `MAX_OUTPUT_KB` | `8` / `256` | taille d'une requête, sortie conservée par commande |
+| `INSTANCE_MAX_MEMORY_MB` / `INSTANCE_MAX_CPUS` | vide (automatique) | maximums de mémoire (Mo) et de vCPU par instance ; vide : RAM de l'hôte moins 10 % et tous les vCPU ; plafonnés au physique ; un réglage de Paramètres › Général l'emporte |
+| `MAX_BODY_MB` / `MAX_OUTPUT_KB` | `8` / `256` | MCP : taille maximale d'une requête en Mio (borne `write_file`, 5 Mio au plus, soit ~6,7 Mio en base64) ; sortie gardée par flux (stdout, stderr) pour `exec` en Kio, le surplus est jeté et signalé `truncated` |
 
 ## Développement
 
