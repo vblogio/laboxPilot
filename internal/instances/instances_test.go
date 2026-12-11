@@ -635,6 +635,58 @@ func TestSetInternet(t *testing.T) {
 	}
 }
 
+func TestSetForward(t *testing.T) {
+	ctx := context.Background()
+	eng := &fakeEngine{}
+	m, _ := Open(t.TempDir(), eng, images)
+	if _, err := m.Create(ctx, "edge", "debian", Options{}); err != nil {
+		t.Fatal(err)
+	}
+	// Autorisation : recréation avec sysctl et capacités réseau.
+	eng.calls = nil
+	inst, recreated, err := m.SetForward(ctx, "edge", true)
+	if err != nil || !recreated || !inst.Forward {
+		t.Fatalf("SetForward(true) = %+v %v %v", inst, recreated, err)
+	}
+	s := eng.specs["laboxpilot-edge"]
+	if !slices.Equal(s.CapAdd, ForwardCaps) || s.Sysctls["net.ipv4.ip_forward"] != "1" || s.User != "agent" {
+		t.Fatalf("spec = %+v", s)
+	}
+	if !slices.Contains(eng.calls, "ctr+laboxpilot-edge") || !slices.Contains(eng.calls, "start laboxpilot-edge") {
+		t.Fatalf("appels = %v", eng.calls)
+	}
+	c := inst.Compose()
+	if !strings.Contains(c, "net.ipv4.ip_forward: \"1\"") || !strings.Contains(c, "NET_ADMIN") {
+		t.Fatalf("compose :\n%s", c)
+	}
+	// Sans changement : rien n'est recréé.
+	eng.calls = nil
+	if _, recreated, err := m.SetForward(ctx, "edge", true); err != nil || recreated || len(eng.calls) != 0 {
+		t.Fatalf("idempotence : %v %v %v", recreated, err, eng.calls)
+	}
+	// Avec root : les deux jeux de capacités.
+	if _, _, err := m.SetRoot(ctx, "edge", true); err != nil {
+		t.Fatal(err)
+	}
+	if s := eng.specs["laboxpilot-edge"]; !slices.Equal(s.CapAdd, append(slices.Clone(RootCaps), ForwardCaps...)) {
+		t.Fatalf("spec root+forward = %+v", s)
+	}
+	// Retrait : recréation sans sysctl ni NET_ADMIN.
+	inst, recreated, err = m.SetForward(ctx, "edge", false)
+	if err != nil || !recreated || inst.Forward {
+		t.Fatalf("SetForward(false) = %+v %v %v", inst, recreated, err)
+	}
+	if s := eng.specs["laboxpilot-edge"]; len(s.Sysctls) != 0 || slices.Contains(s.CapAdd, "NET_ADMIN") {
+		t.Fatalf("spec après retrait = %+v", s)
+	}
+	if got, _ := m.Get("edge"); got.Forward {
+		t.Fatalf("non persisté : %+v", got)
+	}
+	if _, _, err := m.SetForward(ctx, "absente", true); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("err = %v", err)
+	}
+}
+
 func TestSharedNetworks(t *testing.T) {
 	eng := &fakeEngine{}
 	m, _ := Open(t.TempDir(), eng, images)

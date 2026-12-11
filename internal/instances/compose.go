@@ -3,7 +3,9 @@ package instances
 import (
 	"encoding/json"
 	"fmt"
+	"maps"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 
@@ -77,7 +79,20 @@ func (i Instance) ComposeNet(internet map[string]bool) string {
 	w("    pids_limit: %d", s.PidsLimit)
 	w("    cap_drop: %s", yflow(docker.CapDrop))
 	if len(s.CapAdd) > 0 {
-		w("    cap_add: %s  # accès root (apt)", yflow(s.CapAdd))
+		why := []string{}
+		if i.RootCaps {
+			why = append(why, "accès root (apt)")
+		}
+		if i.Forward {
+			why = append(why, "routage IP (NET_ADMIN, NET_RAW)")
+		}
+		w("    cap_add: %s  # %s", yflow(s.CapAdd), strings.Join(why, " ; "))
+	}
+	if len(s.Sysctls) > 0 {
+		w("    sysctls:  # routage IP autorisé")
+		for _, k := range slices.Sorted(maps.Keys(s.Sysctls)) {
+			w("      %s: %s", k, yq(s.Sysctls[k]))
+		}
 	}
 	w("    security_opt:")
 	for _, o := range docker.SecurityOpt {

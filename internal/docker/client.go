@@ -323,7 +323,8 @@ type Spec struct {
 	NanoCPUs    int64
 	PidsLimit   int64
 	CapAdd      []string
-	Ports       []PortBinding // ports publiés sur l'hôte
+	Sysctls     map[string]string // sysctls réseau du conteneur (ex. net.ipv4.ip_forward)
+	Ports       []PortBinding     // ports publiés sur l'hôte
 }
 
 // PortBinding publie un port du conteneur sur l'hôte.
@@ -365,6 +366,9 @@ func (c *Client) CreateContainer(ctx context.Context, name string, s Spec) (stri
 		"Init":          true,
 		"RestartPolicy": map[string]any{"Name": RestartPolicy},
 		"LogConfig":     map[string]any{"Type": LogDriver, "Config": map[string]string{"max-size": LogMaxSize, "max-file": LogMaxFile}},
+	}
+	if len(s.Sysctls) > 0 {
+		host["Sysctls"] = s.Sysctls
 	}
 	var exposed map[string]struct{}
 	if len(s.Ports) > 0 {
