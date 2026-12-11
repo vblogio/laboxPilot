@@ -482,11 +482,16 @@ func TestSetNetworks(t *testing.T) {
 	eng := &fakeEngine{networks: []docker.Network{
 		{Name: "laboxpilot-a", Labels: map[string]string{ManagedLabel: "true", InstanceLabel: "a"}},
 		{Name: "laboxpilot-b", Labels: map[string]string{ManagedLabel: "true", InstanceLabel: "b"}},
+		{Name: "lbpnet-commun", Labels: map[string]string{ManagedLabel: "true"}},
 	}}
 	m, _ := Open(t.TempDir(), eng, images)
 	ctx := context.Background()
 	m.Create(ctx, "a", "debian", Options{})
 	m.Create(ctx, "b", "debian", Options{})
+	// Le réseau propre d'une autre instance est refusé : réseau partagé seulement.
+	if _, err := m.SetNetworks(ctx, "a", []string{"laboxpilot-b"}); !errors.Is(err, ErrInvalid) || !strings.Contains(err.Error(), "réservé") {
+		t.Fatalf("réseau propre d'une autre instance : %v", err)
+	}
 	if _, err := m.SetNetworks(ctx, "a", []string{"bridge"}); !errors.Is(err, ErrInvalid) {
 		t.Fatalf("réseau non géré : %v", err)
 	}
@@ -494,8 +499,8 @@ func TestSetNetworks(t *testing.T) {
 		t.Fatalf("propre réseau : %v", err)
 	}
 	eng.calls = nil
-	inst, err := m.SetNetworks(ctx, "a", []string{"laboxpilot-b", " laboxpilot-b"})
-	if err != nil || !slices.Equal(inst.Networks, []string{"laboxpilot-b"}) || !slices.Equal(eng.calls, []string{"conn laboxpilot-b laboxpilot-a"}) {
+	inst, err := m.SetNetworks(ctx, "a", []string{"lbpnet-commun", " lbpnet-commun"})
+	if err != nil || !slices.Equal(inst.Networks, []string{"lbpnet-commun"}) || !slices.Equal(eng.calls, []string{"conn lbpnet-commun laboxpilot-a"}) {
 		t.Fatalf("ajout : %+v %v %v", inst, err, eng.calls)
 	}
 	// Recréation (ports) : le conteneur est relié de nouveau au réseau supplémentaire.
@@ -503,22 +508,28 @@ func TestSetNetworks(t *testing.T) {
 	if _, _, err := m.SetPorts(ctx, "a", []Port{{Host: 8080, Container: 80}}); err != nil {
 		t.Fatal(err)
 	}
-	if !slices.Contains(eng.calls, "conn laboxpilot-b laboxpilot-a") {
+	if !slices.Contains(eng.calls, "conn lbpnet-commun laboxpilot-a") {
 		t.Fatalf("recréation sans réseau supplémentaire : %v", eng.calls)
 	}
-	if c := inst.Compose(); !strings.Contains(c, "  extra1:\n    name: laboxpilot-b\n    external: true") {
+	if c := inst.Compose(); !strings.Contains(c, "  extra1:\n    name: lbpnet-commun\n    external: true") {
 		t.Fatalf("compose :\n%s", c)
 	}
 	// Échec de connexion : rien n'est enregistré.
 	eng.connErr = errors.New("refus")
-	if _, err := m.SetNetworks(ctx, "b", []string{"laboxpilot-a"}); err == nil {
+	if _, err := m.SetNetworks(ctx, "b", []string{"lbpnet-commun"}); err == nil {
 		t.Fatal("erreur attendue")
 	}
 	if i, _ := m.Get("b"); len(i.Networks) != 0 {
 		t.Fatalf("b : %+v", i)
 	}
 	eng.connErr = nil
-	// Supprimer b détache a de son réseau avant de le supprimer.
+	// Rattachement hérité au réseau propre d'une autre instance (avant les
+	// réseaux partagés) : gardé tel quel ; supprimer b en détache a.
+	m.find("a").Networks = []string{"laboxpilot-b"}
+	m.save()
+	if i, err := m.SetNetworks(ctx, "a", []string{"laboxpilot-b"}); err != nil || !slices.Equal(i.Networks, []string{"laboxpilot-b"}) {
+		t.Fatalf("hérité gardé : %+v %v", i, err)
+	}
 	eng.calls = nil
 	if err := m.Remove(ctx, "b", false); err != nil {
 		t.Fatal(err)
@@ -574,11 +585,10 @@ func TestSetInternet(t *testing.T) {
 	m.Create(ctx, "a", "debian", Options{})
 	m.Create(ctx, "b", "debian", Options{})
 	m.Create(ctx, "c", "debian", Options{})
-	for _, n := range []string{"b", "c"} {
-		if _, err := m.SetNetworks(ctx, n, []string{"laboxpilot-a"}); err != nil {
-			t.Fatal(err)
-		}
-	}
+	// b et c reliées au réseau de a (rattachement hérité).
+	m.find("b").Networks = []string{"laboxpilot-a"}
+	m.find("c").Networks = []string{"laboxpilot-a"}
+	m.save()
 	spec := docker.NetworkSpec{Name: "laboxpilot-a", Internal: true,
 		Labels: map[string]string{ManagedLabel: "true", InstanceLabel: "a"},
 		IPAM:   []docker.IPAMPool{{Subnet: "172.20.0.0/16", Gateway: "172.20.0.1"}}}
@@ -622,5 +632,57 @@ func TestSetInternet(t *testing.T) {
 	eng.netInfo["autre"] = docker.NetworkInfo{NetworkSpec: docker.NetworkSpec{Name: "autre", Internal: true}}
 	if _, err := m.SetInternet(ctx, "autre", true); !errors.Is(err, ErrInvalid) {
 		t.Fatalf("non géré : %v", err)
+	}
+}
+
+func TestSharedNetworks(t *testing.T) {
+	eng := &fakeEngine{}
+	m, _ := Open(t.TempDir(), eng, images)
+	ctx := context.Background()
+	for _, bad := range []SharedNetworkOptions{{Name: "Bad"}, {Name: ""}, {Name: "ok", Subnet: "10.0.0.1/24"},
+		{Name: "ok", Subnet: "10.0.0.0/30"}, {Name: "ok", Subnet: "fd00::/64"}, {Name: "ok", Subnet: "x"}} {
+		if _, err := m.CreateSharedNetwork(ctx, bad); !errors.Is(err, ErrInvalid) {
+			t.Fatalf("%+v : %v", bad, err)
+		}
+	}
+	n, err := m.CreateSharedNetwork(ctx, SharedNetworkOptions{Name: "back", Subnet: "10.20.0.0/24", Owner: "u1"})
+	if err != nil || n.Name != "lbpnet-back" || n.Internet || !n.Shared || n.Subnet != "10.20.0.0/24" {
+		t.Fatalf("%+v %v", n, err)
+	}
+	s := eng.netSpecs[len(eng.netSpecs)-1]
+	if !s.Internal || s.Labels[OwnerLabel] != "u1" || s.Labels[InstanceLabel] != "" || s.IPAM[0].Gateway != "10.20.0.1" {
+		t.Fatalf("spec : %+v", s)
+	}
+	// Toujours interne : pas d'accès Internet sur un réseau partagé.
+	eng.netInfo = map[string]docker.NetworkInfo{"lbpnet-back": {NetworkSpec: s}}
+	if _, err := m.SetInternet(ctx, "lbpnet-back", true); !errors.Is(err, ErrInvalid) {
+		t.Fatalf("internet partagé : %v", err)
+	}
+	// Déjà existant.
+	eng.networks = []docker.Network{{Name: "lbpnet-back", Labels: s.Labels, Internal: true, Subnet: "10.20.0.0/24"}}
+	if _, err := m.CreateSharedNetwork(ctx, SharedNetworkOptions{Name: "back"}); !errors.Is(err, ErrInvalid) {
+		t.Fatalf("doublon : %v", err)
+	}
+	nets, _ := m.ManagedNetworks(ctx)
+	if len(nets) != 1 || !nets[0].Shared || nets[0].Owner != "u1" || nets[0].Subnet != "10.20.0.0/24" {
+		t.Fatalf("liste : %+v", nets)
+	}
+	// Suppression refusée tant qu'une instance y est branchée.
+	m.Create(ctx, "a", "debian", Options{})
+	if _, err := m.SetNetworks(ctx, "a", []string{"lbpnet-back"}); err != nil {
+		t.Fatal(err)
+	}
+	eng.netInfo = map[string]docker.NetworkInfo{"lbpnet-back": {NetworkSpec: s},
+		"laboxpilot-a": {NetworkSpec: docker.NetworkSpec{Name: "laboxpilot-a", Labels: map[string]string{ManagedLabel: "true", InstanceLabel: "a"}}}}
+	if err := m.RemoveSharedNetwork(ctx, "lbpnet-back"); !errors.Is(err, ErrInvalid) || !strings.Contains(err.Error(), "a") {
+		t.Fatalf("utilisé : %v", err)
+	}
+	if err := m.RemoveSharedNetwork(ctx, "laboxpilot-a"); !errors.Is(err, ErrInvalid) {
+		t.Fatalf("réseau propre : %v", err)
+	}
+	m.SetNetworks(ctx, "a", nil)
+	eng.calls = nil
+	if err := m.RemoveSharedNetwork(ctx, "lbpnet-back"); err != nil || !slices.Equal(eng.calls, []string{"net-lbpnet-back"}) {
+		t.Fatalf("suppression : %v %v", err, eng.calls)
 	}
 }
