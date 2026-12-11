@@ -385,6 +385,7 @@ func (c *Client) CreateContainer(ctx context.Context, name string, s Spec) (stri
 	host := map[string]any{
 		"Binds":         s.Binds,
 		"Memory":        s.MemoryBytes,
+		"MemorySwap":    MemorySwap(s.MemoryBytes),
 		"NanoCpus":      s.NanoCPUs,
 		"PidsLimit":     s.PidsLimit,
 		"CapDrop":       CapDrop,
@@ -421,6 +422,19 @@ func (c *Client) CreateContainer(ctx context.Context, name string, s Spec) (stri
 	}
 	err := c.call(ctx, http.MethodPost, "/containers/create", url.Values{"name": {name}}, body, &out)
 	return out.ID, err
+}
+
+// MemorySwap donne la limite mémoire + swap d'un conteneur : le double de sa
+// mémoire, comme docker run --memory sans --memory-swap. Posée explicitement
+// pour que UpdateResources puisse la suivre (Docker refuse une mémoire
+// supérieure à la limite mémoire + swap en place).
+func MemorySwap(memory int64) int64 { return 2 * memory }
+
+// UpdateResources change à chaud les limites d'un conteneur (docker update) :
+// mémoire (et mémoire + swap), vCPU, processus. Ni recréation ni redémarrage.
+func (c *Client) UpdateResources(ctx context.Context, name string, memory, nanoCPUs, pids int64) error {
+	body := map[string]any{"Memory": memory, "MemorySwap": MemorySwap(memory), "NanoCpus": nanoCPUs, "PidsLimit": pids}
+	return c.call(ctx, http.MethodPost, "/containers/"+url.PathEscape(name)+"/update", nil, body, nil)
 }
 
 // StartContainer démarre un conteneur (déjà démarré : sans erreur).

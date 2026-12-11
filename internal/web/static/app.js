@@ -1571,6 +1571,11 @@ function configDialog(i0, reload, tab = "general") {
   return dlg;
 }
 
+// Champ numérique d'une ressource (mémoire, vCPU, processus) avec ses bornes.
+function resInput(value, min, max, step, label) {
+  return h("input", { type: "number", class: "res-in", value: String(value), min: String(min), max: String(max), step: String(step), "aria-label": label });
+}
+
 function kv(rows) {
   return h("dl", { class: "kv" }, rows.filter(Boolean).map(([k, v]) => [h("dt", {}, k), h("dd", {}, v)]));
 }
@@ -1605,19 +1610,35 @@ const CFG_RENDER = {
             : "Ce conteneur a été créé avant la relance automatique : les services activés ne repartent pas au démarrage tant qu'il n'est pas recréé (changement de ports, par exemple).")) : null);
   },
 
+  // Ressources modifiables à chaud (docker update), dans les bornes de Paramètres › Général.
   resources(ctx) {
     const i = ctx.inst, L = me.limits, u = gauges.usage.get(i.name), running = i.status === "running";
     const used = (v, fmt) => (running && v != null ? `${fmt(v)} utilisés` : running ? "mesure en cours" : "instance arrêtée");
     const host = gauges.host;
+    const mem = resInput(i.memoryMB, L.minMemoryMB, L.maxMemoryMB, 256, "Mémoire (Mo)");
+    const cpus = resInput(i.cpus, L.minCPUs, L.maxCPUs, 0.5, "vCPU");
+    const pids = resInput(i.pids, L.minPids, L.maxPids, 32, "Processus max");
+    const save = h("button", { class: "primary", onclick: async () => {
+      ctx.clear();
+      save.disabled = true;
+      try {
+        ctx.updated(await api("PUT", `/api/instances/${i.name}/resources`, { memoryMB: +mem.value, cpus: +cpus.value, pids: +pids.value }),
+          "Ressources appliquées à chaud, sans redémarrage.");
+      } catch (e) { ctx.error(e.message); }
+      save.disabled = false;
+    } }, "Appliquer");
     return h("div", {},
       kv([
-        ["Mémoire", [fmtMB(i.memoryMB), h("span", { class: "muted" }, ` · ${used(u && u.memMB, fmtMB)}`)]],
-        ["vCPU", [fmtCPU(i.cpus), h("span", { class: "muted" }, ` · ${used(u && u.cpus, fmtCPU)}`)]],
-        ["Processus max", String(i.pids)],
-        ["Minimums", `${fmtMB(L.minMemoryMB)}, ${fmtCPU(L.minCPUs)} vCPU`],
+        ["Mémoire", [mem, " Mo", h("span", { class: "muted" }, ` · ${used(u && u.memMB, fmtMB)}`)]],
+        ["vCPU", [cpus, h("span", { class: "muted" }, ` · ${used(u && u.cpus, fmtCPU)}`)]],
+        ["Processus max", pids],
+        ["Bornes", `${fmtMB(L.minMemoryMB)} à ${fmtMB(L.maxMemoryMB)} · ${fmtCPU(L.minCPUs)} à ${fmtCPU(L.maxCPUs)} vCPU · ${L.minPids} à ${L.maxPids} processus`],
         host ? ["Hôte Docker", `${fmtMB(host.memMB)}, ${host.cpus} vCPU`] : null,
       ]),
-      h("p", { class: "hint" }, "Limites du conteneur (mem_limit, cpus, pids_limit) fixées à la création de l'instance. L'usage vient de la dernière mesure des jauges."));
+      h("p", { class: "hint" }, "Limites du conteneur (deploy.resources.limits du compose) appliquées à chaud par docker update : ni recréation ni redémarrage. "
+        + "Docker refuse une mémoire inférieure à ce que l'instance utilise déjà. Maximums réglés par un administrateur dans Paramètres › Général. "
+        + "L'usage vient de la dernière mesure des jauges."),
+      h("div", { class: "cfg-actions" }, save));
   },
 
   work(ctx) {
@@ -2249,6 +2270,9 @@ function restorePanel(inst, sn, p, done) {
   const missing = p.items.filter((it) => it.missing);
   const recreate = missing.length ? h("input", { type: "checkbox", checked: true }) : null;
   const start = h("input", { type: "checkbox", checked: inst.status === "running" });
+  // Ressources différentes : reprises du snapshot par défaut, ou gardées (case décochée).
+  const resIt = p.items.find((it) => it.key === "resources" && it.changed);
+  const takeRes = resIt ? h("input", { type: "checkbox", checked: !resIt.warning }) : null;
   const onlyDiff = h("input", { type: "checkbox", checked: false, onchange: () => rows.classList.toggle("only-diff", onlyDiff.checked) });
   const rows = h("tbody", {}, p.items.map((it) => h("tr", { class: (it.changed && !it.ignored ? "chg" : "same") + (it.blocking && it.changed ? " block" : "") },
     h("td", { class: "tn-el" }, it.label),
@@ -2267,7 +2291,8 @@ function restorePanel(inst, sn, p, done) {
     msg.replaceChildren(h("div", { class: "banner" }, "Restauration en cours…"));
     try {
       const r = await api("POST", `/api/instances/${inst.name}/restore`, { ref: sn.ref, full: true,
-        recreateNetworks: !!(recreate && recreate.checked), start: start.checked });
+        recreateNetworks: !!(recreate && recreate.checked), start: start.checked,
+        keepResources: !!(takeRes && !takeRes.checked) });
       const rs = r.restore || {};
       toast(`${inst.name} restaurée au ${fmtDate(sn.created)}`
         + ((rs.recreated || []).length ? ` · réseau recréé : ${rs.recreated.join(", ")}` : "")
@@ -2296,6 +2321,7 @@ function restorePanel(inst, sn, p, done) {
     h("ul", { class: "tn-notes hint" }, p.notes.map((n) => h("li", {}, n))),
     h("div", { class: "tn-opts" },
       recreate ? h("label", { class: "inline" }, recreate, `Recréer ${missing.length > 1 ? "les réseaux partagés supprimés" : "le réseau partagé supprimé"} (${missing.map((it) => it.key.slice(4)).join(", ")})`) : null,
+      takeRes ? h("label", { class: "inline" }, takeRes, `Reprendre les ressources du snapshot (${resIt.snapshot}) ; décoché : garder ${resIt.current}`) : null,
       h("label", { class: "inline" }, start, "Démarrer l'instance après restauration")),
     needAdmin ? h("div", { class: "banner bad" }, "Certains changements (root, routage IP, ports, /work, accès Internet, dossiers de l'hôte) sont réservés aux administrateurs.") : null,
     blocking.length ? h("div", { class: "banner bad" }, "Restauration impossible en l'état : " + blocking.map((it) => `${it.label} (${it.warning})`).join(" ; ")) : null,
@@ -2328,7 +2354,15 @@ async function restoreNewDialog(inst, sn) {
   };
   const res = c || inst;
   line("Système de fichiers", `snapshot ${sn.tag}`, { fixed: true, note: "paquets, /etc, /home/agent" });
-  line("Ressources", `${res.memoryMB} Mo · ${fmtCPU(res.cpus)} vCPU · ${res.pids} processus`, { fixed: true, note: c ? "" : "snapshot sans configuration : ressources actuelles de " + inst.name });
+  // Ressources : valeurs du snapshot proposées, modifiables dans les bornes en vigueur.
+  const L = me.limits;
+  const rMem = resInput(res.memoryMB, L.minMemoryMB, L.maxMemoryMB, 256, "Mémoire (Mo)");
+  const rCpus = resInput(res.cpus, L.minCPUs, L.maxCPUs, 0.5, "vCPU");
+  const rPids = resInput(res.pids, L.minPids, L.maxPids, 32, "Processus max");
+  const over = res.memoryMB > L.maxMemoryMB || res.cpus > L.maxCPUs;
+  line("Ressources", h("span", { class: "tn-res" }, rMem, " Mo · ", rCpus, " vCPU · ", rPids, " processus"), { fixed: true,
+    note: [!c ? "snapshot sans configuration : ressources actuelles de " + inst.name : "valeurs du snapshot, modifiables",
+      over ? [" ", h("span", { class: "badge bad" }, "au-delà des maximums")] : null] });
   line("Volume /work", `laboxpilot-<nom>-work`, { fixed: true, note: "nouveau volume vide (le /work d'origine reste à " + inst.name + ")" });
   const sel = {};
   if (c) {
@@ -2394,7 +2428,7 @@ async function restoreNewDialog(inst, sn) {
       try {
         await api("POST", "/api/instances", {
           name: name.value.trim(), description: desc.value, snapshot: sn.ref,
-          memoryMB: res.memoryMB, cpus: res.cpus, pids: res.pids,
+          memoryMB: +rMem.value, cpus: +rCpus.value, pids: +rPids.value,
           tools: c ? (c.tools && c.tools.length ? c.tools : me.defaultTools) : inst.tools,
           root: on(sel.root), forward: on(sel.forward), internet: on(sel.internet),
           ports: sel.ports.filter((e) => on(e.cb)).map((e) => ({ ...e.p, ip: e.ip.value, host: +e.host.value })),
@@ -2438,9 +2472,10 @@ function createInstanceDialog(done, preset = {}) {
     distro.value = keep;
   }).catch(() => { snapGroup.hidden = !snapGroup.children.length; });
   const desc = h("input", { placeholder: "À quoi sert cette instance (facultatif)", value: from ? from.description || "" : "" });
-  const mem = h("input", { type: "number", value: String(from ? from.memoryMB : 2048), min: "256", step: "256" });
-  const cpus = h("input", { type: "number", value: String(from ? from.cpus : 2), min: "0.1", step: "0.5" });
-  const pids = h("input", { type: "number", value: String(from ? from.pids : 512), min: "32", step: "32" });
+  const L = me.limits;
+  const mem = resInput(from ? from.memoryMB : Math.min(2048, L.maxMemoryMB), L.minMemoryMB, L.maxMemoryMB, 256, "Mémoire (Mo)");
+  const cpus = resInput(from ? from.cpus : Math.min(2, L.maxCPUs), L.minCPUs, L.maxCPUs, 0.5, "CPU");
+  const pids = resInput(from ? from.pids : 512, L.minPids, L.maxPids, 32, "Processus max");
   const tools = me.tools.map((t) => h("input", { type: "checkbox", value: t, checked: (from ? from.tools : me.defaultTools).includes(t) }));
   const root = me.admin ? h("input", { type: "checkbox" }) : null;
   const err = h("div", { class: "err" });
@@ -3208,6 +3243,39 @@ function hostAddrsTab(ctx) {
     h("div", { class: "cfg-actions" }, save));
 }
 
+// Maximums de mémoire et de vCPU par instance : automatiques (hôte Docker : RAM - 10 %, tous les
+// vCPU) ou réglés par un administrateur, jamais au-delà du physique. Appliqués sans redémarrage.
+function limitsSection(ctx) {
+  const L = me.limits, known = L.hostMemoryMB > 0;
+  const mem = h("input", { type: "number", class: "res-in", min: String(L.minMemoryMB), max: String(known ? L.hostMemoryMB : L.maxMemoryMB), step: "256",
+    value: L.setMaxMemoryMB ? String(L.setMaxMemoryMB) : "", placeholder: `auto : ${L.maxMemoryMB}`, "aria-label": "Mémoire maximale (Mo)" });
+  const cpus = h("input", { type: "number", class: "res-in", min: String(L.minCPUs), max: String(known ? L.hostCPUs : L.maxCPUs), step: "0.5",
+    value: L.setMaxCPUs ? String(L.setMaxCPUs) : "", placeholder: `auto : ${L.maxCPUs}`, "aria-label": "vCPU maximum" });
+  const send = async (m, c) => {
+    ctx.clear();
+    try {
+      me.limits = await api("PUT", "/api/admin/limits", { maxMemoryMB: m, maxCPUs: c });
+      ctx.notice(`Maximums par instance : ${fmtMB(me.limits.maxMemoryMB)}, ${fmtCPU(me.limits.maxCPUs)} vCPU.`);
+      mem.value = me.limits.setMaxMemoryMB ? String(me.limits.setMaxMemoryMB) : "";
+      cpus.value = me.limits.setMaxCPUs ? String(me.limits.setMaxCPUs) : "";
+      mem.placeholder = `auto : ${me.limits.autoMaxMemoryMB || me.limits.maxMemoryMB}`;
+      cpus.placeholder = `auto : ${me.limits.autoMaxCPUs || me.limits.maxCPUs}`;
+    } catch (e) { ctx.error(e.message); }
+  };
+  return cfgSection("Ressources maximales par instance",
+    kv([
+      ["Hôte Docker", known ? `${fmtMB(L.hostMemoryMB)}, ${L.hostCPUs} vCPU` : h("span", { class: "muted" }, "inconnu (Docker injoignable ou INFO=0 sur le proxy)")],
+      known ? ["Automatique", `${fmtMB(L.autoMaxMemoryMB)} (RAM de l'hôte - 10 %), ${fmtCPU(L.autoMaxCPUs)} vCPU`] : null,
+      ["Mémoire maximale", [mem, " Mo"]],
+      ["vCPU maximum", cpus],
+    ]),
+    h("p", { class: "hint" }, "Vide : automatique. Plafond : le physique de l'hôte. Les maximums bornent la création, la restauration et la modification à chaud "
+      + "des ressources (onglet Ressources) ; les instances existantes au-delà ne sont pas touchées. Effet immédiat, sans redémarrage."),
+    me.admin ? h("div", { class: "cfg-actions" },
+      h("button", { onclick: () => send(0, 0) }, "Revenir à l'automatique"),
+      h("button", { class: "primary", onclick: () => send(+mem.value || 0, +cpus.value || 0) }, "Enregistrer")) : null);
+}
+
 const SETTINGS_RENDER = {
   addresses: hostAddrsTab,
   maintenance: maintenanceTab,
@@ -3274,7 +3342,7 @@ const SETTINGS_RENDER = {
       list);
   },
 
-  general() {
+  general(ctx) {
     const L = me.limits;
     const mode = { none: "aucune (réseau de confiance)", local: "comptes locaux", oidc: `OIDC (${me.oidcName || "SSO"})` }[me.mode] || me.mode;
     const reg = { open: "ouvertes", approval: "sur validation d'un administrateur", closed: "fermées" }[me.registration] || me.registration;
@@ -3290,7 +3358,8 @@ const SETTINGS_RENDER = {
         ["Ressources d'instance", `${fmtMB(L.minMemoryMB)} à ${fmtMB(L.maxMemoryMB)}, ${fmtCPU(L.minCPUs)} à ${fmtCPU(L.maxCPUs)} vCPU`],
       ]),
       h("p", { class: "hint" }, "Réglages du serveur, lus au démarrage depuis l'environnement (.env) : les modifier demande de redémarrer laBoxPilot."),
-      systemctlCacheSection());
+      systemctlCacheSection(),
+      limitsSection(ctx));
   },
 
   users(ctx) {

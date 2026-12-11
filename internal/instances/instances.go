@@ -82,7 +82,8 @@ const (
 	SystemctlLabel = "laboxpilot.systemctl"
 )
 
-// Bornes des ressources d'une instance.
+// Bornes fixes des ressources d'une instance ; les maximums en vigueur
+// dépendent de l'hôte et du réglage administrateur (Limits).
 const (
 	MinMemoryMB = 256
 	MaxMemoryMB = 262144
@@ -379,6 +380,9 @@ type Manager struct {
 	sysMu                           sync.Mutex
 	sysErr, sysLatest, sysLatestErr string
 	sysChecked                      time.Time
+	// host : ressources de l'hôte Docker, lues une fois (bornes des ressources).
+	limMu sync.Mutex
+	host  *docker.HostInfo
 }
 
 // SetWorkRoot autorise les montages de sous-dossiers de dir (chemin absolu sur
@@ -581,13 +585,8 @@ func (m *Manager) Create(ctx context.Context, name, distro string, o Options) (I
 	if o.Pids == 0 {
 		o.Pids = 512
 	}
-	switch {
-	case o.MemoryMB < MinMemoryMB || o.MemoryMB > MaxMemoryMB:
-		return Instance{}, invalid("mémoire entre %d et %d Mo", MinMemoryMB, MaxMemoryMB)
-	case o.CPUs < MinCPUs || o.CPUs > MaxCPUs:
-		return Instance{}, invalid("CPU entre 0,1 et %d", MaxCPUs)
-	case o.Pids < MinPids || o.Pids > MaxPids:
-		return Instance{}, invalid("processus entre %d et %d", MinPids, MaxPids)
+	if err := m.checkResources(ctx, o.MemoryMB, o.CPUs, o.Pids); err != nil {
+		return Instance{}, err
 	}
 	for _, t := range o.Tools {
 		if !slices.Contains(KnownTools, t) {
