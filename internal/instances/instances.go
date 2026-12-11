@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"net"
 	"net/netip"
 	"os"
@@ -114,6 +115,10 @@ type Instance struct {
 	// est désactivé (pour ne pas perdre les paquets installés) ; sans commande
 	// root, ces capacités ne sont atteignables par personne.
 	RootCaps bool `json:"rootCaps,omitempty"`
+	// Forward : routage IP autorisé (net.ipv4.ip_forward=1 + ForwardCaps), pour
+	// une instance routeur, pare-feu ou passerelle ; activé par un administrateur
+	// (recréation du conteneur dans les deux sens).
+	Forward bool `json:"forward,omitempty"`
 	// Ports publiés vers l'hôte ; modifiés par un administrateur (recréation du conteneur).
 	Ports []Port `json:"ports,omitempty"`
 	// Work : ce qui est monté sur /work ; vide : volume nommé VolumeName(Name).
@@ -623,6 +628,14 @@ func (m *Manager) Create(ctx context.Context, name, distro string, o Options) (I
 	return *inst, nil
 }
 
+// ForwardCaps sont les capacités ajoutées quand le routage IP est autorisé :
+// NET_ADMIN (routes, iptables/nftables, interfaces) et NET_RAW (iptables,
+// ping). Utilisables seulement en root (console root, exec avec as_root).
+var ForwardCaps = []string{"NET_ADMIN", "NET_RAW"}
+
+// ForwardSysctls sont les sysctls posés quand le routage IP est autorisé.
+var ForwardSysctls = map[string]string{"net.ipv4.ip_forward": "1"}
+
 // spec décrit le conteneur d'une instance.
 func spec(i *Instance) docker.Spec {
 	s := docker.Spec{
@@ -635,6 +648,10 @@ func spec(i *Instance) docker.Spec {
 	if i.RootCaps {
 		s.CapAdd = slices.Clone(RootCaps)
 		s.User, s.Cmd = RootUser, BootCmd
+	}
+	if i.Forward {
+		s.CapAdd = append(s.CapAdd, ForwardCaps...)
+		s.Sysctls = maps.Clone(ForwardSysctls)
 	}
 	for _, mt := range i.Mounts {
 		s.Binds = append(s.Binds, mt.String())
@@ -728,6 +745,47 @@ func (m *Manager) SetPorts(ctx context.Context, name string, ports []Port) (inst
 	prev, next := *i, *i
 	next.Ports = ports
 	if _, err := m.snapshotBefore(ctx, &prev, &next, "avant changement des ports"); err != nil {
+		return prev, false, err
+	}
+	i.Image = prev.Image // conteneur figé : le garder même si la recréation échoue
+	if err := m.recreate(ctx, &prev, &next, running); err != nil {
+		_ = m.save()
+		return prev, false, err
+	}
+	m.prune(ctx, name)
+	*i = next
+	if err := m.save(); err != nil {
+		return *i, true, err
+	}
+	return *i, true, nil
+}
+
+// SetForward autorise ou interdit le routage IP de l'instance (ip_forward et
+// ForwardCaps). Docker ne modifie ni les sysctls ni les capacités d'un
+// conteneur existant : le conteneur est recréé dans les deux sens, après un
+// snapshot automatique, et redémarré s'il tournait. recreated indique si le
+// conteneur a été recréé.
+func (m *Manager) SetForward(ctx context.Context, name string, enabled bool) (inst Instance, recreated bool, err error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if err := m.must(name); err != nil {
+		return Instance{}, false, err
+	}
+	i := m.find(name)
+	if i.Forward == enabled {
+		return *i, false, nil
+	}
+	running := true
+	if info, ierr := m.eng.Inspect(ctx, ContainerName(name)); ierr == nil {
+		running = info.Running
+	}
+	prev, next := *i, *i
+	next.Forward = enabled
+	note := "avant autorisation du routage IP"
+	if !enabled {
+		note = "avant retrait du routage IP"
+	}
+	if _, err := m.snapshotBefore(ctx, &prev, &next, note); err != nil {
 		return prev, false, err
 	}
 	i.Image = prev.Image // conteneur figé : le garder même si la recréation échoue

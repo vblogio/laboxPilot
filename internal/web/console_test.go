@@ -426,6 +426,14 @@ func TestAccesRoot(t *testing.T) {
 	}
 	mu.Unlock()
 
+	// Routage IP : réservé aux administrateurs, recréation du conteneur.
+	bob.want(403, "POST", "/api/instances/bobbox/forward", map[string]any{"enabled": true})
+	v = instanceView{}
+	json.Unmarshal(alice.want(200, "POST", "/api/instances/bobbox/forward", map[string]any{"enabled": true}), &v)
+	if !v.Forward || !strings.Contains(v.Compose, "net.ipv4.ip_forward") {
+		t.Fatalf("après routage IP : %+v", v)
+	}
+
 	alice.want(201, "POST", "/api/instances", map[string]any{"name": "adminroot", "distro": "debian", "root": true})
 	v = instanceView{}
 	json.Unmarshal(alice.want(200, "POST", "/api/instances/bobbox/root", map[string]any{"enabled": false}), &v)
