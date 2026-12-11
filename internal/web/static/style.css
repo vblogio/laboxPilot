@@ -360,6 +360,20 @@ label.net-row:hover { border-color: var(--accent); }
 .net-row input { margin-top: 3px; }
 .net-main { display: flex; flex-direction: column; gap: 1px; min-width: 0; }
 .net-main .hint { margin: 0; }
+/* Accès Internet par réseau (vue Infra) : interrupteur autorisé / interdit. */
+.net-access { margin-top: 14px; background: var(--panel); border: 1px solid var(--border); border-radius: var(--radius); box-shadow: var(--shadow); padding: 12px 14px; }
+.net-access h2 { font-size: 15px; margin: 0 0 2px; }
+.net-acc-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(340px, 1fr)); gap: 6px; margin-top: 10px; }
+.net-acc-row { display: flex; align-items: center; gap: 10px; padding: 8px 10px; border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--panel-2); }
+.net-acc-row .net-main { flex: 1; }
+.net-acc-row code { overflow-wrap: anywhere; }
+button.switch { flex: none; position: relative; width: 38px; height: 22px; padding: 0; border-radius: 999px; border: 1px solid var(--border);
+  background: var(--panel); cursor: pointer; transition: background .15s; }
+button.switch .knob { position: absolute; top: 2px; left: 2px; width: 16px; height: 16px; border-radius: 50%; background: var(--muted); transition: left .15s, background .15s; }
+button.switch[aria-checked="true"] { background: var(--ok-soft); }
+button.switch[aria-checked="true"] .knob { left: 18px; background: var(--ok); }
+button.switch:disabled { cursor: not-allowed; opacity: .6; }
+button.switch:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .badge.net { font-family: var(--mono); font-weight: 500; background: var(--accent-soft); color: var(--accent); }
 @media (max-width: 640px) { .kv { grid-template-columns: minmax(0, 1fr); gap: 2px; } .kv dd { margin-bottom: 8px; } }
 
@@ -456,6 +470,13 @@ svg.infra .i-dot.lit { --c: var(--ok); fill: var(--c); filter: drop-shadow(0 0 4
 svg.infra .pill rect { fill: var(--ok-soft); stroke: var(--ok); }
 svg.infra .pill.wild rect { fill: var(--warn-soft); stroke: var(--warn); }
 svg.infra .pill.more rect { fill: var(--panel); stroke: var(--muted); }
+/* Port publié inopérant : aucun réseau de l'instance n'a accès à Internet (réseaux internal). */
+svg.infra .pill.off rect { fill: var(--panel-2); stroke: var(--muted); stroke-dasharray: 3 3; }
+svg.infra .pill.off text { fill: var(--muted); text-decoration: line-through; }
+svg.infra .lk.port.off { stroke: var(--muted); stroke-dasharray: 3 3; }
+svg.infra .jdot.port.off { fill: var(--muted); }
+svg.infra .ext.cloud.off rect { stroke: var(--border); }
+svg.infra .ext.cloud.off text { fill: var(--muted); }
 svg.infra .vol-hit { fill: transparent; }
 svg.infra .nas-body { fill: var(--accent-soft); stroke: var(--accent); stroke-width: 1.5; }
 svg.infra .nas-bay { fill: var(--panel); stroke: var(--accent); stroke-width: 1.2; }
@@ -503,6 +524,7 @@ svg.infra .ig-min { stroke: var(--fg); stroke-width: 1.5; }
 .infra-legend .lg.work::after { content: ""; position: absolute; right: -6px; top: -6.25px; border: 5px solid transparent; border-left: 7px solid var(--accent); border-right: 0; }
 .infra-legend .lg.jdot { width: 9px; height: 9px; border: 0; border-radius: 50%; background: var(--accent); box-shadow: 0 0 0 1.5px var(--panel), 0 0 0 2.5px color-mix(in srgb, var(--accent) 35%, transparent); }
 .infra-legend .lg.nat { border-color: var(--muted); }
+.infra-legend .lg.port.off { border-top: 2px dashed var(--muted); }
 .infra-legend .lg.nas, .infra-legend .lg.folder { width: 14px; height: 14px; border: 1.5px solid var(--accent); border-radius: 3px; background: var(--accent-soft); }
 .infra-legend .lg.folder { border-color: var(--warn); background: var(--warn-soft); border-radius: 1px 4px 2px 2px; }
 .infra-legend .lg.net { width: 22px; height: 10px; border: 1.5px dashed var(--accent); border-radius: 6px; background: var(--accent-soft); }
