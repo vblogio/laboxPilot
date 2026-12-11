@@ -99,6 +99,18 @@ func (m *Manager) systemctlScript(ctx context.Context) ([]byte, error) {
 	return b, nil
 }
 
+// PrefetchSystemctl télécharge et vérifie systemctl3.py dans le cache, au
+// démarrage du serveur (après SetRunner), pour qu'il soit prêt à l'activation
+// sans téléchargement à ce moment-là. Sans verrou : le téléchargement ne
+// bloque pas les autres opérations.
+func (m *Manager) PrefetchSystemctl(ctx context.Context) error {
+	if m.bootCache == "" {
+		return nil
+	}
+	_, err := m.systemctlScript(ctx)
+	return err
+}
+
 func sha(b []byte) string { s := sha256.Sum256(b); return hex.EncodeToString(s[:]) }
 
 // ServicesPlan décrit ce que l'activation de systemctl fera dans le conteneur

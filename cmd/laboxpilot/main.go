@@ -168,6 +168,13 @@ func serve() {
 	mgr.SetMaxSnapshots(cfg.MaxSnap)
 	// Installation du systemctl de remplacement dans les conteneurs dont l'image ne l'a pas.
 	mgr.SetRunner(eng, filepath.Join(cfg.DataDir, "boot"))
+	go func() {
+		if err := mgr.PrefetchSystemctl(context.Background()); err != nil {
+			slog.Warn("systemctl de remplacement non récupéré au démarrage (nouvel essai à l'activation)", "err", err)
+		} else {
+			slog.Info("systemctl de remplacement prêt", "version", instances.SystemctlVersion)
+		}
+	}()
 	tk, err := tokens.Open(cfg.DataDir)
 	if err != nil {
 		fatal(err)

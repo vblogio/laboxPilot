@@ -230,3 +230,18 @@ func TestSetServicesAlreadyInstalled(t *testing.T) {
 		t.Fatalf("err = %v exec = %q", err, run.execs)
 	}
 }
+
+func TestPrefetchSystemctl(t *testing.T) {
+	fakeSystemctl(t)
+	m, _ := Open(t.TempDir(), &fakeEngine{}, images)
+	cache := t.TempDir()
+	m.SetRunner(&fakeRunner{}, cache)
+	if err := m.PrefetchSystemctl(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	// Ensuite, plus de téléchargement : le cache suffit.
+	fetchSystemctl = func(context.Context) ([]byte, error) { return nil, errors.New("pas de réseau") }
+	if _, err := m.systemctlScript(context.Background()); err != nil {
+		t.Fatalf("cache non utilisé : %v", err)
+	}
+}
