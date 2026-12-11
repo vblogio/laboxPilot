@@ -976,7 +976,7 @@ function infraInstance(root, refs, i, x, r, snaps) {
   svgText(cx + cw - 10, CY + 25, state, "t-st " + (running ? "ok" : "warn"), { "text-anchor": "end" }),
   svg("text", { x: cx + 12, y: CY + 45, class: "t-s" }, clip(`${i.distro} · ${i.pids} proc.`, 30),
     i.root ? svg("tspan", { class: "t-root" }, " · root", svgTip("Commandes en root autorisées (console root, exec avec as_root)")) : null,
-    i.services ? svg("tspan", { class: "t-svc" }, " · services", svgTip("Services activés démarrés avec le conteneur (lbp-boot, systemctl de remplacement)")) : null,
+    i.services ? svg("tspan", { class: "t-svc" }, " · systemctl", svgTip("systemctl actif : services activés démarrés avec le conteneur (lbp-boot, systemctl de remplacement)")) : null,
     i.forward ? svg("tspan", { class: "t-root" }, " · routage IP", svgTip("Routage IP autorisé (net.ipv4.ip_forward=1, NET_ADMIN)")) : null));
   const ram = infraGauge(cx + 12, CY + 68, cw - 24, "RAM"), cpu = infraGauge(cx + 12, CY + 88, cw - 24, "vCPU");
   g.append(ram.g, cpu.g);
@@ -1416,7 +1416,8 @@ function switchLine(o) {
   const [yes, no] = o.states || ["autorisé", "refusé"];
   return h("div", { class: "g-row sw-row" + (o.cls ? " " + o.cls : ""), title: o.tip },
     h("span", { class: "g-label" }, icon(o.icon, 16), h("span", {}, o.label)),
-    h("span", { class: "sw-ctl" }, sw, h("span", { class: "sw-state" + (o.on ? " on" : "") }, o.on ? yes : no)));
+    h("span", { class: "sw-ctl" }, sw, h("span", { class: "sw-state" + (o.on ? " on" : "") }, o.on ? yes : no),
+      o.info ? h("button", { class: "info-btn", title: o.infoTitle || "À quoi ça sert", "aria-label": o.infoTitle || "À quoi ça sert", onclick: o.info }, icon("info", 15)) : null));
 }
 
 function rootLine(i, reload) {
@@ -1426,15 +1427,14 @@ function rootLine(i, reload) {
     toggle: () => setRoot(i), done: (v) => `${i.name} : accès root ${v.root ? "autorisé" : "retiré"}` });
 }
 
-// Services au démarrage (lbp-boot + systemctl de remplacement des images). Grisé si l'image n'a pas
-// le systemctl de remplacement (label laboxpilot.systemctl absent).
+// systemctl (services au démarrage) : lbp-boot + systemctl de remplacement. Jamais grisé : s'il manque
+// dans le conteneur, laBoxPilot l'installe à l'activation (commandes montrées avant). (i) : explication.
 function servicesLine(i, reload) {
-  const missing = !i.systemctl && !i.services;
-  return switchLine({ label: "Services", icon: "layers", on: !!i.services, reload, cls: "svc-row", states: ["actifs", "coupés"],
-    aria: `Services au démarrage de ${i.name}`, disabled: missing,
-    title: missing ? "Image sans systemctl de remplacement (lbp-boot)" : (i.services ? "Couper" : "Activer") + " les services au démarrage (recrée le conteneur)",
-    tip: "Services activés (systemctl enable) démarrés avec le conteneur par lbp-boot, en root, et arrêtés proprement à son arrêt",
-    toggle: () => setServices(i), done: (v) => `${i.name} : services au démarrage ${v.services ? "activés" : "coupés"}` });
+  return switchLine({ label: "systemctl", icon: "layers", on: !!i.services, reload, cls: "svc-row", states: ["actif", "coupé"],
+    aria: `systemctl (services au démarrage) de ${i.name}`,
+    title: (i.services ? "Couper" : "Activer") + " systemctl : services activés démarrés avec le conteneur (recrée le conteneur)",
+    info: () => servicesInfo(i), infoTitle: "systemctl : ce que fait l'interrupteur",
+    toggle: () => setServices(i), done: (v) => `${i.name} : systemctl ${v.services ? "activé" : "coupé"}` });
 }
 
 function forwardLine(i, reload) {
@@ -1694,22 +1694,72 @@ const CFG_RENDER = {
   },
 };
 
-// Active ou coupe les services au démarrage (administrateurs) après confirmation ; renvoie
-// l'instance mise à jour (null si annulé). Recréation du conteneur dans les deux sens.
+// Fenêtre (i) de systemctl : à quoi ça sert, ce que fait l'activation, état de l'instance.
+function servicesInfo(i) {
+  modal("systemctl dans les instances", [
+    h("p", {}, "Un conteneur n'a pas de systemd : « systemctl start », « systemctl enable » et le démarrage automatique des services "
+      + "installés par les paquets (nginx, postgresql, ssh…) ne marchent pas. laBoxPilot utilise à la place docker-systemctl-replacement "
+      + "(script Python de Guido U. Draheim, EUPL-1.2) : il lit les unit files systemd des paquets et lance les services lui-même."),
+    h("h3", {}, "À l'activation"),
+    h("ol", {},
+      h("li", {}, "laBoxPilot lit /etc/os-release du conteneur pour connaître la distribution."),
+      h("li", {}, "Si systemctl de remplacement ou lbp-boot manquent, il les installe en root : python3 par le gestionnaire de paquets "
+        + "(apt, dnf/yum, zypper, pacman), systemctl3.py vérifié par sha256 en /usr/bin/systemctl, lbp-boot en /usr/local/sbin. "
+        + "Les commandes exactes et l'équivalent Dockerfile sont affichés avant confirmation. Il faut l'accès Internet de l'instance pour les paquets."),
+      h("li", {}, "Le conteneur est recréé (snapshot automatique avant) avec lbp-boot en root comme processus principal : au démarrage, "
+        + "il lance « systemctl default » (services activés par systemctl enable) et les arrête proprement à l'arrêt.")),
+    h("p", {}, "Le conteneur reçoit les capacités root nécessaires, mais les commandes root restent soumises à l'interrupteur Root."),
+    h("h3", {}, "À la coupure"),
+    h("p", {}, "Conteneur recréé en simple attente, en agent : les services ne démarrent plus seuls. systemctl reste installé et utilisable à la main en root."),
+    h("p", { class: "hint" }, "Distributions : Debian, Ubuntu, Fedora/RHEL et dérivées, openSUSE, Arch. Pas Alpine (OpenRC, paquets sans unit files)."),
+    h("h3", {}, `État de « ${i.name} »`),
+    kv([
+      ["systemctl", i.services ? h("span", { class: "badge ok" }, "actif") : h("span", { class: "badge" }, "coupé")],
+      ["Processus principal", h("code", {}, i.services ? "lbp-boot (root)" : "sleep infinity (agent)")],
+      ["systemctl de remplacement", i.systemctl ? h("code", {}, i.systemctl) : h("span", { class: "muted" }, "absent : installé à l'activation")],
+    ]),
+  ], (d) => [h("button", { onclick: () => d.close() }, "Fermer")]);
+}
+
+// Active ou coupe systemctl (administrateurs) après confirmation ; renvoie l'instance mise à jour (null si
+// annulé). À l'activation, montre d'abord ce qui sera fait dans le conteneur (plan détecté par le serveur).
 async function setServices(i) {
   const enable = !i.services;
-  const text = (enable
-    ? "Le conteneur va être recréé avec lbp-boot comme processus principal, en root : il démarre les services activés (systemctl enable) et les arrête proprement à l'arrêt."
-      + (i.rootCaps ? " " : " Il reçoit pour cela les capacités root (apt) ; les commandes root restent refusées tant que l'accès root n'est pas autorisé. ")
-    : "Le conteneur va être recréé en simple attente, en agent : les services activés ne démarreront plus avec lui (systemctl reste utilisable à la main en root). ")
-    + "Snapshot automatique avant : /work, paquets installés et /home/agent sont conservés ; les processus et les consoles ouvertes sont coupés.";
-  // Ce que fait l'activation dans l'instance : rien n'est installé, tout est déjà dans l'image.
-  const what = enable ? { node: h("p", { class: "warn-box" }, "Rien n'est installé dans l'instance (pas d'apt install) : le systemctl de remplacement"
-    + (i.systemctl ? ` (${i.systemctl})` : "") + " et lbp-boot sont déjà dans l'image. Ce qui change : le processus principal (lbp-boot en root au lieu de sleep en agent)"
-    + (i.rootCaps ? "." : " et les capacités root ajoutées au conteneur.")
-    + " Au démarrage, lbp-boot lance « systemctl default » : seuls les services déjà activés (systemctl enable) démarrent.") } : null;
-  if (!(await confirmBox(enable ? `Activer les services sur « ${i.name} » ?` : `Couper les services sur « ${i.name} » ?`, text, enable ? "Activer" : "Couper", what))) return null;
-  return api("POST", `/api/instances/${i.name}/services`, { enabled: enable });
+  if (!enable) {
+    const text = "Le conteneur va être recréé en simple attente, en agent : les services activés ne démarreront plus avec lui "
+      + "(systemctl reste installé et utilisable à la main en root). Snapshot automatique avant : /work, paquets installés et /home/agent "
+      + "sont conservés ; les processus et les consoles ouvertes sont coupés.";
+    if (!(await confirmBox(`Couper systemctl sur « ${i.name} » ?`, text, "Couper"))) return null;
+    return api("POST", `/api/instances/${i.name}/services`, { enabled: false });
+  }
+  const p = await api("GET", `/api/instances/${i.name}/services/plan`);
+  const distro = p.pretty || p.distro || "distribution inconnue";
+  if (!p.supported) {
+    await new Promise((resolve) => modal(`systemctl impossible sur « ${i.name} »`,
+      [h("p", { class: "warn-box" }, `${distro} : ${p.reason}`)], (d) => [h("button", { onclick: () => d.close() }, "Fermer")])
+      .addEventListener("close", resolve));
+    return null;
+  }
+  const steps = [];
+  if (!p.installed && !p.rootCaps) steps.push(h("li", {}, "Recréation du conteneur avec les capacités root (snapshot automatique avant), systemctl encore coupé."));
+  if (!p.installed) {
+    steps.push(h("li", {}, "Commandes lancées en root dans le conteneur, dans l'ordre :", h("pre", { class: "plan-cmds" }, p.commands.join("\n"))));
+    if (p.files.length) steps.push(h("li", {}, "Fichiers déposés par laBoxPilot (755, root) :",
+      h("ul", {}, p.files.map((f) => h("li", {}, h("code", {}, f.path), " ← " + f.source + " ", h("span", { class: "muted" }, "sha256 " + f.sha256.slice(0, 12) + "…"))))));
+  }
+  steps.push(h("li", {}, "Recréation avec lbp-boot en root comme processus principal (snapshot automatique avant) : au démarrage, "
+    + "« systemctl default » lance les services déjà activés (systemctl enable). /work, paquets et /home/agent sont conservés ; processus et consoles coupés."));
+  const body = h("div", {},
+    h("p", { class: p.installed ? "hint" : "warn-box" }, p.installed
+      ? `${distro} : systemctl de remplacement et lbp-boot déjà présents, rien n'est installé.`
+      : `${distro} : systemctl de remplacement absent, laBoxPilot va l'installer` + (p.commands.some((c) => /install/.test(c)) ? " (paquets : accès Internet de l'instance requis)." : ".")),
+    h("ol", { class: "plan-steps" }, steps),
+    p.rootCaps ? null : h("p", { class: "hint" }, "Les commandes root restent refusées tant que l'interrupteur Root n'est pas autorisé."),
+    h("details", { class: "plan-df" }, h("summary", {}, "Équivalent Dockerfile"),
+      h("pre", {}, p.dockerfile), h("button", { class: "small", onclick: () => copy(p.dockerfile) }, "Copier")));
+  if (!(await confirmBox(`Activer systemctl sur « ${i.name} » ?`, "", p.installed ? "Activer" : "Installer et activer", { node: body }))) return null;
+  if (!p.installed) toast(`${i.name} : installation de systemctl en cours…`);
+  return api("POST", `/api/instances/${i.name}/services`, { enabled: true });
 }
 
 // Autorise ou interdit le routage IP (administrateurs) après confirmation ; renvoie l'instance mise
@@ -1724,28 +1774,27 @@ async function setForward(i) {
   return api("POST", `/api/instances/${i.name}/forward`, { enabled: enable });
 }
 
-// Bloc « Services au démarrage » de l'onglet Accès root : état, systemctl de l'image, bascule.
+// Bloc « systemctl » de l'onglet Accès root : état, systemctl du conteneur, bascule, explication.
 function servicesSection(ctx) {
-  const i = ctx.inst, missing = !i.systemctl && !i.services;
-  const btn = h("button", { class: i.services ? "danger" : "primary", disabled: missing, onclick: async () => {
+  const i = ctx.inst;
+  const btn = h("button", { class: i.services ? "danger" : "primary", onclick: async () => {
     btn.disabled = true;
     try {
       const v = await setServices(i);
-      if (v) ctx.updated(v, v.services ? "Services au démarrage activés." : "Services au démarrage coupés.");
+      if (v) ctx.updated(v, v.services ? "systemctl activé." : "systemctl coupé.");
     } catch (e) { ctx.error(e.message); }
     btn.disabled = false;
-  } }, i.services ? "Couper les services" : "Activer les services");
+  } }, i.services ? "Couper systemctl" : "Activer systemctl");
   return h("div", { class: "cfg-section" },
-    h("h3", {}, "Services au démarrage"),
+    h("h3", {}, "systemctl (services au démarrage) ",
+      h("button", { class: "info-btn", title: "À quoi ça sert", "aria-label": "À quoi ça sert", onclick: () => servicesInfo(i) }, icon("info", 15))),
     kv([
-      ["État", i.services ? h("span", { class: "badge ok" }, "actifs") : h("span", { class: "badge" }, "coupés")],
+      ["État", i.services ? h("span", { class: "badge ok" }, "actif") : h("span", { class: "badge" }, "coupé")],
       ["Processus principal", i.services ? h("code", {}, "lbp-boot (root)") : h("code", {}, "sleep infinity (agent)")],
-      ["systemctl de l'image", i.systemctl ? h("code", {}, i.systemctl) : h("span", { class: "muted" }, "absent")],
+      ["systemctl de remplacement", i.systemctl ? h("code", {}, i.systemctl) : h("span", { class: "muted" }, "absent : installé à l'activation")],
     ]),
     h("p", { class: "hint" }, "Les services activés par « systemctl enable » (apt les active à l'installation) démarrent avec le conteneur et s'arrêtent proprement avec lui. "
-      + "systemctl de remplacement : script Python qui lit les unit files systemd des paquets, sans vrai systemd, déjà présent dans l'image : l'activation n'installe rien. "
-      + "Coupés, systemctl reste utilisable à la main en root."),
-    missing ? h("p", { class: "warn-box" }, "L'image de ce conteneur n'a pas le systemctl de remplacement (label laboxpilot.systemctl absent) : rien à démarrer.") : null,
+      + "S'il manque, le systemctl de remplacement est installé à l'activation selon la distribution ; les commandes sont affichées avant confirmation."),
     h("div", { class: "cfg-actions" }, btn));
 }
 
