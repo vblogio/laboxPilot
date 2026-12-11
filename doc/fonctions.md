@@ -192,7 +192,7 @@ Menu **Infra** : schéma SVG, dessiné dans le navigateur (aucune bibliothèque 
 - **Conventions** : les connexions réseau (MCP, `docker exec`, ports publiés, interfaces, sortie NAT) se terminent par un point de jonction ; seules les liaisons de volumes portent une flèche. La sortie Internet descend le long du bord droit et seuls les réseaux autorisés y sont reliés (NAT) ; chaque barre de réseau indique « Internet » ou « interne ». Sous le schéma, un interrupteur par réseau (administrateurs).
 - **Réseaux** : une zone unique sous les conteneurs ; le réseau propre d'une instance est un segment court, un réseau partagé une barre sur toute la largeur, chaque réseau garde sa couleur. Le panneau « Réseaux » crée et supprime les réseaux partagés ; le panneau « Accès Internet » (masquable) porte un interrupteur par réseau propre.
 - **En direct** : le flux du journal (`/api/audit/stream`) redessine le schéma après chaque action sur une instance (création, ports, arrêt...) et fait clignoter le lien `docker exec` à chaque appel MCP ; états et mesures sont relus toutes les 5 à 8 s.
-- **Export Excalidraw** : un bouton télécharge le schéma en fichier `.excalidraw`, en style classique ou main levée, à ouvrir dans Excalidraw ou Excalicloud.
+- **Export Excalidraw** : un bouton télécharge le schéma en fichier `.excalidraw`, en style classique ou main levée, à ouvrir dans Excalidraw ou Excalicloud. Les copies empilées des snapshots n'y figurent pas : chaque instance garde seulement sa ligne « N snapshots · dernier ».
 - Lisible en thème clair et sombre ; les instances passent sur plusieurs rangées selon la largeur.
 
 <a id="console-web-et-sessions"></a>

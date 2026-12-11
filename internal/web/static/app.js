@@ -1246,7 +1246,8 @@ function paintNetAccess(panel, items, nets, refresh, hide, newNet) {
    traits, flèches, tracés simples), avec les couleurs du thème clair (Excalidraw gère lui-même son
    mode sombre). Deux styles : classique (traits nets, Helvetica / Cascadia) ou main levée (traits
    crayonnés, Excalifont). Le fichier .excalidraw s'ouvre dans Excalidraw et s'importe dans
-   Excalicloud. Les petites icônes (appareil photo) ne sont pas reprises. */
+   Excalicloud. Les petites icônes (appareil photo) ne sont pas reprises, ni les copies empilées
+   des snapshots : la ligne « N snapshots · dernier » de l'instance suffit et allège le schéma. */
 
 function excalidrawDialog(svgEl) {
   const go = (hand, d) => {
@@ -1340,7 +1341,8 @@ function excalidrawFromSvg(root, hand) {
       return { pts, closed };
     };
     for (const el of root.querySelectorAll("rect, line, circle, ellipse, path, text")) {
-      if (el.closest("defs, title") || el.ownerSVGElement !== root || el.classList.contains("halo")) continue;
+      if (el.closest("defs, title") || el.ownerSVGElement !== root || el.classList.contains("halo")
+        || el.classList.contains("ctr-snap")) continue;
       const tag = el.tagName;
       if (tag === "rect") {
         const e = base(el, "rectangle", num(el, "x"), num(el, "y"), num(el, "width"), num(el, "height"));
