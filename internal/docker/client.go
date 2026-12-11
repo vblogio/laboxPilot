@@ -212,11 +212,13 @@ func (c *Client) RemoveNetwork(ctx context.Context, name string) error {
 	return err
 }
 
-// Network est un réseau Docker (nom, labels, sortie coupée ou non).
+// Network est un réseau Docker (nom, labels, sortie coupée ou non, premier
+// sous-réseau IPv4).
 type Network struct {
 	Name     string
 	Labels   map[string]string
 	Internal bool
+	Subnet   string
 }
 
 // ListNetworks renvoie les réseaux portant le label key=value.
@@ -226,6 +228,9 @@ func (c *Client) ListNetworks(ctx context.Context, key, value string) ([]Network
 		Name     string            `json:"Name"`
 		Labels   map[string]string `json:"Labels"`
 		Internal bool              `json:"Internal"`
+		IPAM     struct {
+			Config []IPAMPool `json:"Config"`
+		} `json:"IPAM"`
 	}
 	if err := c.call(ctx, http.MethodGet, "/networks", url.Values{"filters": {string(f)}}, nil, &out); err != nil {
 		return nil, err
@@ -233,7 +238,14 @@ func (c *Client) ListNetworks(ctx context.Context, key, value string) ([]Network
 	nets := make([]Network, 0, len(out))
 	for _, n := range out {
 		if n.Labels[key] == value { // contrôle du filtre côté client
-			nets = append(nets, Network{Name: n.Name, Labels: n.Labels, Internal: n.Internal})
+			nw := Network{Name: n.Name, Labels: n.Labels, Internal: n.Internal}
+			for _, p := range n.IPAM.Config {
+				if strings.Contains(p.Subnet, ".") {
+					nw.Subnet = p.Subnet
+					break
+				}
+			}
+			nets = append(nets, nw)
 		}
 	}
 	return nets, nil
