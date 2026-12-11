@@ -43,7 +43,11 @@ func yflow(l []string) string {
 // réellement créé (spec) : image, limites, capacités, options de sécurité,
 // utilisateur, volume, réseaux et ports. Lecture seule : laBoxPilot ne
 // l'utilise pas pour créer l'instance.
-func (i Instance) Compose() string {
+func (i Instance) Compose() string { return i.ComposeNet(nil) }
+
+// ComposeNet est Compose avec l'accès Internet des réseaux (nom → autorisé) :
+// un réseau sans accès est marqué internal. internet nil : non précisé.
+func (i Instance) ComposeNet(internet map[string]bool) string {
 	s := spec(&i)
 	var b strings.Builder
 	w := func(format string, a ...any) { fmt.Fprintf(&b, format+"\n", a...) }
@@ -144,10 +148,17 @@ func (i Instance) Compose() string {
 	w("  net:")
 	w("    name: %s", yq(NetworkName(i.Name)))
 	w("    driver: bridge")
+	if allowed, ok := internet[NetworkName(i.Name)]; ok && !allowed {
+		w("    internal: true  # accès Internet interdit")
+	}
 	for k, n := range i.Networks {
 		w("  extra%d:", k+1)
 		w("    name: %s", yq(n))
-		w("    external: true  # réseau supplémentaire géré par laBoxPilot")
+		note := ""
+		if allowed, ok := internet[n]; ok {
+			note = map[bool]string{true: ", accès Internet autorisé", false: ", interne (accès Internet interdit)"}[allowed]
+		}
+		w("    external: true  # réseau supplémentaire géré par laBoxPilot%s", note)
 	}
 	return b.String()
 }
