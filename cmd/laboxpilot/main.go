@@ -166,6 +166,8 @@ func serve() {
 		fatal(err)
 	}
 	mgr.SetMaxSnapshots(cfg.MaxSnap)
+	// Installation du systemctl de remplacement dans les conteneurs dont l'image ne l'a pas.
+	mgr.SetRunner(eng, filepath.Join(cfg.DataDir, "boot"))
 	tk, err := tokens.Open(cfg.DataDir)
 	if err != nil {
 		fatal(err)

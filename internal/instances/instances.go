@@ -369,6 +369,12 @@ type Manager struct {
 	// scan : dernière détection des adresses de l'hôte (démarrage ou à la demande).
 	scanMu sync.Mutex
 	scan   HostScan
+	// run, bootCache : installation du systemctl de remplacement (SetRunner) ; nil : pas d'installation.
+	run       Runner
+	bootCache string
+	// snapLabels : labels ajoutés au prochain snapshot (verrou tenu), par ex.
+	// SystemctlLabel après installation du systemctl de remplacement.
+	snapLabels map[string]string
 }
 
 // SetWorkRoot autorise les montages de sous-dossiers de dir (chemin absolu sur
@@ -846,9 +852,12 @@ func (i Instance) Services() bool { return i.RootCaps && !i.NoBoot }
 // SetServices active ou coupe le démarrage des services (lbp-boot, systemctl
 // de remplacement). L'activation donne au conteneur les capacités root
 // (RootCaps) s'il ne les a pas, sans autoriser pour autant les commandes root.
-// Le processus principal et son utilisateur ne changent pas à chaud : le
-// conteneur est recréé dans les deux sens (snapshot automatique), redémarré
-// s'il tournait.
+// Si le conteneur n'a pas le systemctl de remplacement (image antérieure,
+// autre image), laBoxPilot l'installe d'abord selon la distribution (voir
+// ServicesPlan) : capacités root ajoutées si besoin (recréation), paquets et
+// fichiers en root, puis activation. Le processus principal et son
+// utilisateur ne changent pas à chaud : le conteneur est recréé dans les deux
+// sens (snapshot automatique), redémarré s'il tournait.
 func (m *Manager) SetServices(ctx context.Context, name string, enabled bool) (inst Instance, recreated bool, err error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -863,6 +872,43 @@ func (m *Manager) SetServices(ctx context.Context, name string, enabled bool) (i
 	if info, ierr := m.eng.Inspect(ctx, ContainerName(name)); ierr == nil {
 		running = info.Running
 	}
+	if enabled && m.run != nil {
+		plan, err := m.servicesPlan(ctx, i)
+		if err != nil {
+			return *i, false, err
+		}
+		if !plan.Supported {
+			return *i, false, invalid("systemctl de remplacement impossible sur %s : %s", plan.Distro, plan.Reason)
+		}
+		if !plan.Installed {
+			if !i.RootCaps {
+				// Étape 1 : capacités root (apt, dpkg…), services encore coupés.
+				prev, next := *i, *i
+				next.RootCaps, next.NoBoot = true, true
+				if _, err := m.snapshotBefore(ctx, &prev, &next, "avant installation de systemctl (capacités root)"); err != nil {
+					return prev, false, err
+				}
+				i.Image = prev.Image
+				if err := m.recreate(ctx, &prev, &next, true); err != nil {
+					_ = m.save()
+					return prev, false, err
+				}
+				m.prune(ctx, name)
+				*i = next
+				recreated = true
+				if err := m.save(); err != nil {
+					return *i, true, err
+				}
+			}
+			// Étape 2 : installation en root.
+			if err := m.install(ctx, name, plan); err != nil {
+				return *i, recreated, fmt.Errorf("installation de systemctl dans %q : %w", name, err)
+			}
+			// Le snapshot suivant (donc le nouveau conteneur) porte le label.
+			m.snapLabels = map[string]string{SystemctlLabel: SystemctlName + " (installé par laBoxPilot)"}
+			defer func() { m.snapLabels = nil }()
+		}
+	}
 	prev, next := *i, *i
 	next.NoBoot = !enabled
 	if enabled {
@@ -873,12 +919,12 @@ func (m *Manager) SetServices(ctx context.Context, name string, enabled bool) (i
 		note = "avant arrêt des services au démarrage"
 	}
 	if _, err := m.snapshotBefore(ctx, &prev, &next, note); err != nil {
-		return prev, false, err
+		return prev, recreated, err
 	}
 	i.Image = prev.Image // conteneur figé : le garder même si la recréation échoue
 	if err := m.recreate(ctx, &prev, &next, running); err != nil {
 		_ = m.save()
-		return prev, false, err
+		return prev, recreated, err
 	}
 	m.prune(ctx, name)
 	*i = next
