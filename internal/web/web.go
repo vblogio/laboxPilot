@@ -115,6 +115,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/instances/{name}/snapshots", s.listInstanceSnapshots)
 	mux.HandleFunc("POST /api/instances/{name}/snapshots", s.createSnapshot)
 	mux.HandleFunc("POST /api/instances/{name}/restore", s.restoreSnapshot)
+	mux.HandleFunc("GET /api/instances/{name}/restore-plan", s.restorePlan)
 	mux.HandleFunc("GET /api/snapshots", s.listSnapshots)
 	mux.HandleFunc("DELETE /api/snapshots", s.deleteSnapshot)
 	mux.HandleFunc("GET /api/tokens", s.listTokens)

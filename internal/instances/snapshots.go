@@ -15,6 +15,7 @@ package instances
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -69,6 +70,9 @@ type Snapshot struct {
 	Size int64 `json:"size"`
 	// UsedBy : instances dont le conteneur tourne sur cette image.
 	UsedBy []string `json:"usedBy"`
+	// Config : configuration de l'instance à la prise (nil : snapshot
+	// antérieur au time navigator, restaurable en fichiers seulement).
+	Config *SnapConfig `json:"config,omitempty"`
 }
 
 // Snapshotter est la partie de Docker dont les snapshots ont besoin.
@@ -121,6 +125,7 @@ func (m *Manager) listSnapshots(ctx context.Context, name string, sizes bool) ([
 				Kind: im.Labels[SnapshotKindLabel], Note: im.Labels[SnapshotNoteLabel],
 				Owner: im.Labels[OwnerLabel], Distro: im.Labels[DistroLabel],
 				Created: time.Unix(im.Created, 0).UTC(), Size: -1, UsedBy: []string{},
+				Config: parseSnapConfig(im.Labels[SnapshotConfigLabel]),
 			}
 			if s.Kind != SnapshotAuto {
 				s.Kind = SnapshotManual
@@ -214,8 +219,12 @@ func (m *Manager) commit(ctx context.Context, i *Instance, kind, note string, ex
 		ManagedLabel: "true", InstanceLabel: i.Name, SnapshotLabel: "true",
 		SnapshotKindLabel: kind, OwnerLabel: i.Owner, DistroLabel: distro,
 	}
-	if note != "" {
-		labels[SnapshotNoteLabel] = note
+	// Note toujours posée (vide comprise) : ne pas hériter de celle du snapshot parent.
+	labels[SnapshotNoteLabel] = note
+	// Configuration à la prise (time navigator) ; toujours posée, pour ne pas
+	// hériter de celle du snapshot dont part le conteneur.
+	if b, err := json.Marshal(m.snapConfig(ctx, i)); err == nil {
+		labels[SnapshotConfigLabel] = string(b)
 	}
 	if _, err := m.eng.Commit(ctx, ContainerName(i.Name), SnapshotRepo(i.Name), tag, labels); err != nil {
 		return "", snapErr(err)
