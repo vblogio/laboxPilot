@@ -76,6 +76,9 @@ func TestPlanFor(t *testing.T) {
 // lbp-boot embarqué = celui des images.
 func TestEmbeddedBoot(t *testing.T) {
 	b, err := os.ReadFile(filepath.Join("..", "..", "images", "common", "lbp-boot"))
+	if errors.Is(err, os.ErrNotExist) {
+		t.Skip("images/ absent (build Docker du serveur) : comparaison faite dans le dépôt complet")
+	}
 	if err != nil {
 		t.Fatal(err)
 	}
