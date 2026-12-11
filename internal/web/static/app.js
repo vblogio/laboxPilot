@@ -2972,6 +2972,43 @@ async function viewAudit(main) {
   }
 }
 
+// Paramètres › Général : systemctl3.py côté serveur (récupéré au démarrage, copié dans les conteneurs à
+// l'activation de systemctl). État du cache, empreinte, vérification et dernière version publiée.
+function systemctlCacheSection() {
+  const box = h("div", {}, h("p", { class: "muted" }, "Chargement…"));
+  const when = (t) => t && !t.startsWith("0001") ? new Date(t).toLocaleString("fr-FR") : null;
+  function paint(st) {
+    const state = st.valid ? h("span", { class: "badge ok" }, "à jour et utilisable")
+      : st.cached ? h("span", { class: "badge warn" }, "empreinte incorrecte") : h("span", { class: "badge" }, "absent");
+    let latest = h("span", { class: "muted" }, "non vérifiée");
+    if (st.latestError) latest = h("span", { class: "muted" }, "illisible : " + st.latestError);
+    else if (st.latest) latest = st.latest === st.version ? h("span", {}, st.latest + " (identique)")
+      : h("span", { class: "badge warn" }, `${st.latest} publiée : laBoxPilot fige ${st.version} (version et sha256 dans le code et les Dockerfile)`);
+    const btn = h("button", { class: "primary", onclick: async () => {
+      btn.disabled = true; btn.textContent = "Vérification…";
+      try { paint(await api("POST", "/api/admin/systemctl/check")); } catch (e) { toast(e.message); btn.disabled = false; btn.textContent = "Vérifier maintenant"; }
+    } }, "Vérifier maintenant");
+    box.replaceChildren(...[
+      kv([
+        ["État", state],
+        ["Version", h("code", {}, "docker-systemctl-replacement " + st.version)],
+        ["sha256 attendu", h("code", { class: "wrap" }, st.sha256)],
+        st.cached && !st.valid ? ["sha256 du cache", h("code", { class: "wrap" }, st.actual)] : null,
+        st.cached ? ["Récupéré le", `${when(st.fetched)} · ${Math.round(st.size / 1024)} Kio`] : null,
+        st.file ? ["Cache", h("code", { class: "wrap" }, st.file)] : null,
+        ["Dernière version publiée", latest],
+        when(st.checked) ? ["Vérifié le", when(st.checked)] : null,
+      ]),
+      st.error ? h("p", { class: "warn-box" }, st.error) : null,
+      h("p", { class: "hint" }, "Récupéré par le serveur au démarrage depuis " + st.url + ", vérifié par son sha256, puis copié dans le conteneur "
+        + "quand on active systemctl sur une instance qui ne l'a pas. « Vérifier maintenant » relit le fichier, le récupère à nouveau s'il manque "
+        + "ou ne correspond pas, et interroge GitHub pour la dernière version publiée."),
+      h("div", { class: "cfg-actions" }, btn)].filter(Boolean));
+  }
+  api("GET", "/api/admin/systemctl").then(paint, (e) => box.replaceChildren(h("p", { class: "warn-box" }, e.message)));
+  return h("div", { class: "cfg-section" }, h("h3", {}, "systemctl de remplacement"), box);
+}
+
 // --- Paramètres (roue crantée de la barre du haut) ---------------------------------------------
 /* Comme les Paramètres d'upandown et d'Excalicloud : fenêtre modale à onglets. Mon compte et
    Jetons MCP pour tous ; Général (réglages du serveur, lecture seule) et Utilisateurs pour les administrateurs.
@@ -3252,7 +3289,8 @@ const SETTINGS_RENDER = {
         ["Console web", me.console ? (me.recordInput ? "activée, frappes enregistrées" : "activée") : "désactivée"],
         ["Ressources d'instance", `${fmtMB(L.minMemoryMB)} à ${fmtMB(L.maxMemoryMB)}, ${fmtCPU(L.minCPUs)} à ${fmtCPU(L.maxCPUs)} vCPU`],
       ]),
-      h("p", { class: "hint" }, "Réglages du serveur, lus au démarrage depuis l'environnement (.env) : les modifier demande de redémarrer laBoxPilot."));
+      h("p", { class: "hint" }, "Réglages du serveur, lus au démarrage depuis l'environnement (.env) : les modifier demande de redémarrer laBoxPilot."),
+      systemctlCacheSection());
   },
 
   users(ctx) {

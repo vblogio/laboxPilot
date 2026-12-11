@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	_ "embed"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -108,7 +109,102 @@ func (m *Manager) PrefetchSystemctl(ctx context.Context) error {
 		return nil
 	}
 	_, err := m.systemctlScript(ctx)
+	m.sysMu.Lock()
+	m.sysErr = ""
+	if err != nil {
+		m.sysErr = err.Error()
+	}
+	m.sysMu.Unlock()
 	return err
+}
+
+// SystemctlStatus est l'état de systemctl3.py côté serveur (Paramètres › Général).
+type SystemctlStatus struct {
+	Version string `json:"version"`          // version figée dans laBoxPilot
+	URL     string `json:"url"`              // source
+	SHA256  string `json:"sha256"`           // empreinte attendue
+	File    string `json:"file,omitempty"`   // fichier en cache
+	Cached  bool   `json:"cached"`           // présent dans le cache
+	Valid   bool   `json:"valid"`            // empreinte conforme : utilisable
+	Actual  string `json:"actual,omitempty"` // empreinte du fichier en cache
+	Size    int64  `json:"size,omitempty"`
+	// Fetched : date du fichier en cache (récupération).
+	Fetched time.Time `json:"fetched,omitempty"`
+	// Error : dernier échec de récupération (démarrage ou vérification).
+	Error string `json:"error,omitempty"`
+	// Latest : dernière version publiée en amont (vérification à la demande) ;
+	// LatestError si elle n'a pas pu être lue.
+	Latest      string    `json:"latest,omitempty"`
+	LatestError string    `json:"latestError,omitempty"`
+	Checked     time.Time `json:"checked,omitempty"`
+}
+
+// SystemctlStatus lit l'état du cache et vérifie l'empreinte du fichier.
+func (m *Manager) SystemctlStatus() SystemctlStatus {
+	st := SystemctlStatus{Version: SystemctlVersion, URL: SystemctlURL, SHA256: systemctlSum}
+	m.sysMu.Lock()
+	st.Error, st.Latest, st.LatestError, st.Checked = m.sysErr, m.sysLatest, m.sysLatestErr, m.sysChecked
+	m.sysMu.Unlock()
+	if m.bootCache == "" {
+		st.Error = "installation de systemctl désactivée sur ce serveur"
+		return st
+	}
+	st.File = filepath.Join(m.bootCache, "systemctl3-"+SystemctlVersion+".py")
+	fi, err := os.Stat(st.File)
+	if err != nil {
+		return st
+	}
+	b, err := os.ReadFile(st.File)
+	if err != nil {
+		st.Error = err.Error()
+		return st
+	}
+	st.Cached, st.Size, st.Fetched, st.Actual = true, fi.Size(), fi.ModTime(), sha(b)
+	st.Valid = st.Actual == systemctlSum
+	return st
+}
+
+// latestSystemctl lit la dernière version publiée de docker-systemctl-replacement
+// (API GitHub ; remplaçable dans les tests).
+var latestSystemctl = func(ctx context.Context) (string, error) {
+	ctx, cancel := context.WithTimeout(ctx, 20*time.Second)
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "https://api.github.com/repos/gdraheim/docker-systemctl-replacement/releases/latest", nil)
+	if err != nil {
+		return "", err
+	}
+	req.Header.Set("Accept", "application/vnd.github+json")
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		return "", err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return "", fmt.Errorf("GitHub : HTTP %d", resp.StatusCode)
+	}
+	var out struct {
+		Tag string `json:"tag_name"`
+	}
+	if err := json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(&out); err != nil {
+		return "", err
+	}
+	return strings.TrimPrefix(out.Tag, "v"), nil
+}
+
+// CheckSystemctl vérifie le cache (récupère à nouveau le fichier s'il manque ou
+// si son empreinte ne correspond pas) et lit la dernière version publiée.
+func (m *Manager) CheckSystemctl(ctx context.Context) SystemctlStatus {
+	if m.bootCache != "" {
+		_ = m.PrefetchSystemctl(ctx)
+	}
+	latest, err := latestSystemctl(ctx)
+	m.sysMu.Lock()
+	m.sysLatest, m.sysLatestErr, m.sysChecked = latest, "", m.now()
+	if err != nil {
+		m.sysLatestErr = err.Error()
+	}
+	m.sysMu.Unlock()
+	return m.SystemctlStatus()
 }
 
 func sha(b []byte) string { s := sha256.Sum256(b); return hex.EncodeToString(s[:]) }

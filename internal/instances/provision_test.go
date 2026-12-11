@@ -245,3 +245,30 @@ func TestPrefetchSystemctl(t *testing.T) {
 		t.Fatalf("cache non utilisé : %v", err)
 	}
 }
+
+func TestSystemctlStatus(t *testing.T) {
+	fakeSystemctl(t)
+	old := latestSystemctl
+	latestSystemctl = func(context.Context) (string, error) { return "1.7.2000", nil }
+	t.Cleanup(func() { latestSystemctl = old })
+	m, _ := Open(t.TempDir(), &fakeEngine{}, images)
+	cache := t.TempDir()
+	m.SetRunner(&fakeRunner{}, cache)
+	if st := m.SystemctlStatus(); st.Cached || st.Valid {
+		t.Fatalf("avant récupération : %+v", st)
+	}
+	st := m.CheckSystemctl(context.Background())
+	if !st.Cached || !st.Valid || st.Latest != "1.7.2000" || st.Checked.IsZero() {
+		t.Fatalf("après vérification : %+v", st)
+	}
+	// Fichier abîmé : signalé, puis réparé par la vérification.
+	if err := os.WriteFile(st.File, []byte("abîmé"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if st := m.SystemctlStatus(); !st.Cached || st.Valid {
+		t.Fatalf("fichier abîmé : %+v", st)
+	}
+	if st := m.CheckSystemctl(context.Background()); !st.Valid {
+		t.Fatalf("non réparé : %+v", st)
+	}
+}

@@ -375,6 +375,10 @@ type Manager struct {
 	// snapLabels : labels ajoutés au prochain snapshot (verrou tenu), par ex.
 	// SystemctlLabel après installation du systemctl de remplacement.
 	snapLabels map[string]string
+	// État de systemctl3.py côté serveur (Paramètres › Général), sous sysMu.
+	sysMu                           sync.Mutex
+	sysErr, sysLatest, sysLatestErr string
+	sysChecked                      time.Time
 }
 
 // SetWorkRoot autorise les montages de sous-dossiers de dir (chemin absolu sur

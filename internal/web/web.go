@@ -123,6 +123,8 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("DELETE /api/snapshots", s.deleteSnapshot)
 	mux.HandleFunc("GET /api/admin/orphans", s.listOrphans)
 	mux.HandleFunc("POST /api/admin/orphans/purge", s.purgeOrphans)
+	mux.HandleFunc("GET /api/admin/systemctl", s.systemctlStatus)
+	mux.HandleFunc("POST /api/admin/systemctl/check", s.checkSystemctl)
 	mux.HandleFunc("GET /api/host-addresses", s.listHostAddrs)
 	mux.HandleFunc("PUT /api/admin/host-addresses", s.setHostAddrs)
 	mux.HandleFunc("POST /api/admin/host-addresses/detect", s.detectHostAddrs)
@@ -721,6 +723,32 @@ func (s *Server) setRoot(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, s.view(ctx, updated))
+}
+
+// systemctlStatus : état de systemctl3.py côté serveur (cache, empreinte), administrateurs.
+func (s *Server) systemctlStatus(w http.ResponseWriter, r *http.Request) {
+	if _, ok := s.needAdmin(w, r); !ok {
+		return
+	}
+	writeJSON(w, http.StatusOK, s.Instances.SystemctlStatus())
+}
+
+// checkSystemctl revérifie le cache (le récupère à nouveau si besoin) et lit la
+// dernière version publiée en amont.
+func (s *Server) checkSystemctl(w http.ResponseWriter, r *http.Request) {
+	c, ok := s.needAdmin(w, r)
+	if !ok {
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), 2*time.Minute)
+	defer cancel()
+	st := s.Instances.CheckSystemctl(ctx)
+	var err error
+	if !st.Valid {
+		err = errors.New(st.Error)
+	}
+	s.Record(c, "ui:systemctl.check", "", map[string]any{"valid": st.Valid, "latest": st.Latest}, err)
+	writeJSON(w, http.StatusOK, st)
 }
 
 // installTimeout borne l'installation du systemctl de remplacement (apt, dnf…).
