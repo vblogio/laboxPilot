@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"net/netip"
 	"os"
 	"path"
 	"path/filepath"
@@ -281,7 +282,6 @@ func (i Instance) EnabledTools() []string {
 type Engine interface {
 	CreateNetwork(ctx context.Context, s docker.NetworkSpec) error
 	InspectNetwork(ctx context.Context, name string) (docker.NetworkInfo, error)
-	ConnectNetworkIP(ctx context.Context, network, container, ip string) error
 	RemoveNetwork(ctx context.Context, name string) error
 	RemoveVolume(ctx context.Context, name string) error
 	CreateContainer(ctx context.Context, name string, s docker.Spec) (string, error)
@@ -1017,9 +1017,12 @@ func (m *Manager) SetNetworks(ctx context.Context, name string, nets []string) (
 // SetInternet autorise ou coupe l'accès Internet d'un réseau géré. Docker ne
 // modifie pas l'option internal d'un réseau existant : le réseau est recréé à
 // l'identique (labels, plage d'adresses), ses conteneurs en sont détachés puis
-// rattachés à chaud avec la même adresse IPv4 (instances arrêtées comprises,
-// sans adresse fixe). Les connexions établies sur ce réseau sont coupées. En
-// cas d'échec, le réseau d'origine est remis.
+// rattachés à chaud (instances arrêtées comprises), dans l'ordre de leurs
+// adresses : l'IPAM de Docker attribuant les adresses dans l'ordre, chacun
+// retrouve en général la sienne. Pas d'adresse fixe : Docker ne réserve pas
+// l'adresse fixe d'un conteneur arrêté, qui pourrait alors ne plus démarrer
+// (« Address already in use »). Les connexions établies sur ce réseau sont
+// coupées. En cas d'échec, le réseau d'origine est remis.
 func (m *Manager) SetInternet(ctx context.Context, network string, allowed bool) (ManagedNetwork, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -1039,11 +1042,15 @@ func (m *Manager) SetInternet(ctx context.Context, network string, allowed bool)
 	}
 	// Membres : conteneurs actifs vus par Docker, plus les instances reliées
 	// mais arrêtées (absentes de l'inspection du réseau).
-	ips := map[string]string{}
+	// Ordre de rattachement : conteneurs actifs par adresse croissante, puis
+	// les autres par nom.
+	ips := map[string]netip.Addr{}
 	var members []string
 	for _, c := range info.Members {
 		members = append(members, c.Name)
-		ips[c.Name] = c.IPv4
+		if a, err := netip.ParseAddr(c.IPv4); err == nil {
+			ips[c.Name] = a
+		}
 	}
 	for _, i := range m.list {
 		cn := ContainerName(i.Name)
@@ -1051,18 +1058,22 @@ func (m *Manager) SetInternet(ctx context.Context, network string, allowed bool)
 			members = append(members, cn)
 		}
 	}
-	sort.Strings(members)
+	sort.Slice(members, func(a, b int) bool {
+		ia, oka := ips[members[a]]
+		ib, okb := ips[members[b]]
+		if oka != okb {
+			return oka
+		}
+		if oka && ia != ib {
+			return ia.Less(ib)
+		}
+		return members[a] < members[b]
+	})
 	var detached []string
 	attach := func(ctx context.Context, list []string) error {
 		for _, cn := range list {
-			// Adresse conservée si possible ; sinon, celle que Docker choisit.
-			if err := m.eng.ConnectNetworkIP(ctx, network, cn, ips[cn]); err != nil {
-				if ips[cn] == "" {
-					return fmt.Errorf("%s : %w", cn, err)
-				}
-				if err := m.eng.ConnectNetwork(ctx, network, cn); err != nil {
-					return fmt.Errorf("%s : %w", cn, err)
-				}
+			if err := m.eng.ConnectNetwork(ctx, network, cn); err != nil {
+				return fmt.Errorf("%s : %w", cn, err)
 			}
 		}
 		return nil

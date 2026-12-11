@@ -133,7 +133,7 @@ Tout réseau créé par laBoxPilot l'est en `internal` : ni passerelle par défa
 
 - **Une instance sort sur Internet si l'un de ses réseaux est autorisé** (son réseau propre ou un réseau supplémentaire) : Docker lui donne la route par défaut de ce réseau.
 - **Ports publiés** : Docker ne publie pas de port sur un réseau `internal`. Les ports d'une instance dont aucun réseau n'est autorisé sont inopérants (pastilles barrées dans la vue Infra) ; ils reviennent dès qu'un de ses réseaux est autorisé.
-- **Bascule** : Docker ne modifie pas l'option `internal` d'un réseau existant. laBoxPilot détache ses conteneurs (instances arrêtées comprises), recrée le réseau avec les mêmes labels et la même plage d'adresses, puis les rattache à chaud avec la même adresse IPv4. Les connexions ouvertes sur ce réseau sont coupées ; en cas d'échec, le réseau d'origine est remis.
+- **Bascule** : Docker ne modifie pas l'option `internal` d'un réseau existant. laBoxPilot détache ses conteneurs (instances arrêtées comprises), recrée le réseau avec les mêmes labels et la même plage d'adresses, puis les rattache à chaud dans l'ordre de leurs adresses (l'IPAM de Docker les attribuant dans l'ordre, chacun retrouve en général la sienne ; pas d'adresse fixe, que Docker ne réserve pas pour un conteneur arrêté). Les connexions ouvertes sur ce réseau sont coupées ; en cas d'échec, le réseau d'origine est remis.
 - **Réseaux existants** : ceux créés avant cette fonction gardent leur état (en général autorisé) ; l'interrupteur affiche l'état réel lu dans Docker.
 - **Audit** : `ui:instance.internet` (réseau, état demandé).
 
