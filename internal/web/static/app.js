@@ -586,7 +586,7 @@ function followGauges(onPoll) {
    (création, ports, arrêt...) et fait clignoter le lien exec à chaque appel MCP ; états et
    mesures sont relus toutes les 5 à 8 s. */
 
-const INFRA = { PAD: 20, CP: 180, CW: 272, GAP: 26, PILL: 26, MAXPILLS: 3, CH: 150, VH: 56, LANE: 34, MH: 34, TRUNK: 44 };
+const INFRA = { PAD: 16, CP: 184, CW: 244, GAP: 20, PILL: 24, MAXPILLS: 3, CH: 150, VH: 56, LANE: 30, MH: 32, TRUNK: 40 };
 
 /* Zone réseaux : tous les réseaux bridge d'une rangée sont dessinés au même endroit, sous les
    conteneurs, en barres (bus) ; chaque interface d'instance y descend avec un point de jonction.
@@ -698,8 +698,8 @@ function infraGauge(x, y, w, label) {
   const val = svgText(x + w, y, "", "ig-val", { "text-anchor": "end" });
   const tip = svgTip("");
   const g = svg("g", { class: "ig" }, tip, svgText(x, y, label, "ig-label"),
-    svg("rect", { x: x + 40, y: y - 8, width: w - 132, height: 8, rx: 2, class: "ig-bar" }), fill, min, val);
-  return { g, fill, min, val, tip, x: x + 40, w: w - 132 };
+    svg("rect", { x: x + 40, y: y - 8, width: w - 124, height: 8, rx: 2, class: "ig-bar" }), fill, min, val);
+  return { g, fill, min, val, tip, x: x + 40, w: w - 124 };
 }
 
 function paintInfraGauges(ref) {
@@ -931,6 +931,12 @@ function infraMounts(g, i, x, r) {
   });
 }
 
+// Date courte (jj/mm hh:mm) pour les cartes du schéma.
+function shortDate(v) {
+  const d = new Date(v);
+  return isNaN(d) ? "" : d.toLocaleString("fr-FR", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" }).replace(",", "");
+}
+
 // Une instance : réseau bridge, conteneur (et ses snapshots), ports publiés, volume /work.
 function infraInstance(root, refs, i, x, r, snaps) {
   const { CW, PILL, MAXPILLS, CH, VH } = INFRA;
@@ -969,11 +975,11 @@ function infraInstance(root, refs, i, x, r, snaps) {
     svg("line", { x1: cx + 10, x2: cx + cw - 10, y1: CY + 122, y2: CY + 122, class: "ctr-sep" }),
     svgIcon("camera", cx + 11, CY + 128, 14, "snap-ico"),
     svgText(cx + 31, CY + 140, nsnap ? `${nsnap} snapshot${nsnap > 1 ? "s" : ""}` : "aucun snapshot", nsnap ? "t-snap" : "t-s"),
-    nsnap ? svgText(cx + cw - 10, CY + 140, "dernier : " + fmtDate(snaps[0].created).slice(0, -3), "t-s", { "text-anchor": "end" }) : null));
+    nsnap ? svgText(cx + cw - 10, CY + 140, "dernier : " + shortDate(snaps[0].created), "t-s", { "text-anchor": "end" }) : null));
   // Ports publiés : pastilles dans la bande de l'hôte, reliées au conteneur. Sans réseau autorisé,
   // Docker ne les publie pas (réseaux internal) : pastilles éteintes.
   if (ports.length) {
-    const pw = 202, px = x + CW - 12 - pw, on = instOnline(i, r.acc);
+    const pw = 186, px = x + CW - 12 - pw, on = instOnline(i, r.acc);
     const offTip = on ? "" : "\nInopérant : aucun réseau de l'instance n'a accès à Internet (Docker ne publie pas de port sur un réseau internal)";
     const shown = ports.length > MAXPILLS + 1 ? ports.slice(0, MAXPILLS) : ports;
     g.append(svg("line", { x1: px + pw / 2, y1: PY + 20, x2: px + pw / 2, y2: CY, class: "lk port" + (on ? "" : " off") }), jdot(px + pw / 2, CY, "port" + (on ? "" : " off")));
@@ -1033,7 +1039,7 @@ async function viewInfra(main) {
     h("button", { class: "small", title: "Télécharger le schéma au format .excalidraw (Excalidraw, Excalicloud)",
       onclick: () => { const el = box.querySelector("svg.infra"); if (el) excalidrawDialog(el); } }, "Exporter en Excalidraw")),
     h("p", { class: "muted hint" }, "Instances, réseaux (propres et supplémentaires), ports publiés vers l'hôte, volumes de travail et snapshots, en direct. Survolez un élément pour le détail."),
-    box, netPanel,
+    h("div", { class: "infra-wrap" }, box, netPanel),
     h("div", { class: "infra-legend muted" },
       h("span", {}, h("i", { class: "lg exec" }), "docker exec (clignote à chaque appel MCP)"),
       h("span", {}, h("i", { class: "lg jdot" }), "point de jonction : connexion réseau"),
@@ -1092,7 +1098,7 @@ async function viewInfra(main) {
 
 // Accès Internet par réseau : un interrupteur par réseau dessiné (administrateurs ; lecture seule
 // sinon). Docker ne change pas l'option internal d'un réseau existant : laBoxPilot le recrée (même
-// plage, mêmes adresses) et y rattache ses conteneurs à chaud.
+// plage) et y rattache ses conteneurs à chaud, dans l'ordre de leurs adresses.
 function paintNetAccess(panel, items, refresh) {
   const acc = netAccess(items), names = [...new Set(items.flatMap((i) => [`laboxpilot-${i.name}`, ...(i.networks || [])]))].sort();
   const members = (n) => items.filter((i) => `laboxpilot-${i.name}` === n || (i.networks || []).includes(n));
@@ -1106,7 +1112,7 @@ function paintNetAccess(panel, items, refresh) {
         const lost = ok ? m.filter((i) => (i.ports || []).length && ![`laboxpilot-${i.name}`, ...(i.networks || [])].some((x) => x !== n && acc.get(x) === true)) : [];
         const go = await confirmBox(ok ? "Interdire l'accès Internet" : "Autoriser l'accès Internet",
           `${ok ? "Couper" : "Ouvrir"} l'accès Internet du réseau ${n} (instances : ${list}) ? Le réseau est recréé avec la même plage d'adresses, `
-          + "ses conteneurs y sont rattachés à chaud avec la même adresse ; les connexions ouvertes sur ce réseau sont coupées.",
+          + "ses conteneurs y sont rattachés à chaud (adresses en général conservées) ; les connexions ouvertes sur ce réseau sont coupées.",
           ok ? "Interdire" : "Autoriser",
           lost.length ? { node: h("p", { class: "warn-box" }, `Ports publiés inopérants ensuite pour ${lost.map((i) => i.name).join(", ")} : `
             + "Docker ne publie pas de port sur un réseau sans accès Internet (internal).") } : null);
