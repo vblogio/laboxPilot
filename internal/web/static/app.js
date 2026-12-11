@@ -1490,7 +1490,10 @@ function instanceCard(i, reload) {
       // arrêter), gris = arrêtée (vert au survol : démarrer).
       h("span", { class: "pwr-group" },
       running ? h("button", { class: "icon-btn pwr on", title: "Démarrée : cliquer pour arrêter", "aria-label": `Arrêter ${i.name}`,
-        onclick: act(() => api("POST", `/api/instances/${i.name}/stop`), "Instance arrêtée") }, icon("power", 18))
+        onclick: async () => {
+          if (await confirmBox("Arrêter l'instance", `Voulez-vous vraiment arrêter l'instance « ${i.name} » ? Ses processus et ses consoles ouvertes sont coupés ; /work et la configuration sont conservés.`, "Arrêter"))
+            act(() => api("POST", `/api/instances/${i.name}/stop`), "Instance arrêtée")();
+        } }, icon("power", 18))
         : h("button", { class: "icon-btn pwr", title: "Arrêtée : cliquer pour démarrer", "aria-label": `Démarrer ${i.name}`,
           onclick: act(() => api("POST", `/api/instances/${i.name}/start`), "Instance démarrée") }, icon("power", 18)),
       h("button", { class: "icon-btn danger del", title: "Supprimer l'instance", "aria-label": `Supprimer ${i.name}`, onclick: async () => {
