@@ -18,6 +18,9 @@ type fakeEngine struct {
 	volumes   []string
 	networks  []docker.Network
 	connErr   error
+	netSpecs  []docker.NetworkSpec // réseaux créés
+	netInfo   map[string]docker.NetworkInfo
+	netErr    error // échec de la création suivante d'un réseau
 	fakeImages
 }
 
@@ -34,9 +37,25 @@ func (f *fakeEngine) DisconnectNetwork(_ context.Context, n, c string) error {
 }
 
 func (f *fakeEngine) rec(s string) { f.calls = append(f.calls, s) }
-func (f *fakeEngine) CreateNetwork(_ context.Context, n string, _ map[string]string) error {
-	f.rec("net+" + n)
+func (f *fakeEngine) CreateNetwork(_ context.Context, s docker.NetworkSpec) error {
+	f.rec("net+" + s.Name)
+	if f.netErr != nil {
+		err := f.netErr
+		f.netErr = nil
+		return err
+	}
+	f.netSpecs = append(f.netSpecs, s)
 	return nil
+}
+func (f *fakeEngine) InspectNetwork(_ context.Context, n string) (docker.NetworkInfo, error) {
+	if i, ok := f.netInfo[n]; ok {
+		return i, nil
+	}
+	return docker.NetworkInfo{}, &docker.Error{Status: 404, Message: "absent"}
+}
+func (f *fakeEngine) ConnectNetworkIP(_ context.Context, n, c, ip string) error {
+	f.rec("conn " + n + " " + c + " " + ip)
+	return f.connErr
 }
 func (f *fakeEngine) RemoveNetwork(_ context.Context, n string) error { f.rec("net-" + n); return nil }
 func (f *fakeEngine) RemoveVolume(_ context.Context, n string) error  { f.rec("vol-" + n); return nil }
@@ -538,5 +557,74 @@ func TestState(t *testing.T) {
 	}
 	if _, err := m.State(context.Background(), "absente"); err != ErrNotFound {
 		t.Fatalf("err = %v", err)
+	}
+}
+
+func TestCreateInternalNetwork(t *testing.T) {
+	eng := &fakeEngine{}
+	m, _ := Open(t.TempDir(), eng, images)
+	if _, err := m.Create(context.Background(), "a", "debian", Options{}); err != nil {
+		t.Fatal(err)
+	}
+	if len(eng.netSpecs) != 1 || eng.netSpecs[0].Name != "laboxpilot-a" || !eng.netSpecs[0].Internal {
+		t.Fatalf("réseau propre sans accès Internet attendu : %+v", eng.netSpecs)
+	}
+}
+
+func TestSetInternet(t *testing.T) {
+	eng := &fakeEngine{networks: []docker.Network{{Name: "laboxpilot-a", Labels: map[string]string{ManagedLabel: "true", InstanceLabel: "a"}}}}
+	m, _ := Open(t.TempDir(), eng, images)
+	ctx := context.Background()
+	m.Create(ctx, "a", "debian", Options{})
+	m.Create(ctx, "b", "debian", Options{})
+	m.Create(ctx, "c", "debian", Options{})
+	for _, n := range []string{"b", "c"} {
+		if _, err := m.SetNetworks(ctx, n, []string{"laboxpilot-a"}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	spec := docker.NetworkSpec{Name: "laboxpilot-a", Internal: true,
+		Labels: map[string]string{ManagedLabel: "true", InstanceLabel: "a"},
+		IPAM:   []docker.IPAMPool{{Subnet: "172.20.0.0/16", Gateway: "172.20.0.1"}}}
+	// a et b actifs (adresses connues), c arrêtée : absente de l'inspection.
+	eng.netInfo = map[string]docker.NetworkInfo{"laboxpilot-a": {NetworkSpec: spec, Members: []docker.NetworkMember{
+		{Name: "laboxpilot-a", IPv4: "172.20.0.2"}, {Name: "laboxpilot-b", IPv4: "172.20.0.3"}}}}
+	eng.calls, eng.netSpecs = nil, nil
+	n, err := m.SetInternet(ctx, "laboxpilot-a", true)
+	if err != nil || !n.Internet || n.Instance != "a" {
+		t.Fatalf("%+v %v", n, err)
+	}
+	want := []string{
+		"disc laboxpilot-a laboxpilot-a", "disc laboxpilot-a laboxpilot-b", "disc laboxpilot-a laboxpilot-c",
+		"net-laboxpilot-a", "net+laboxpilot-a",
+		"conn laboxpilot-a laboxpilot-a 172.20.0.2", "conn laboxpilot-a laboxpilot-b 172.20.0.3", "conn laboxpilot-a laboxpilot-c ",
+	}
+	if !slices.Equal(eng.calls, want) {
+		t.Fatalf("appels :\n%v\nattendu :\n%v", eng.calls, want)
+	}
+	if s := eng.netSpecs[0]; s.Internal || s.IPAM[0].Subnet != "172.20.0.0/16" || s.Labels[InstanceLabel] != "a" {
+		t.Fatalf("réseau recréé : %+v", s)
+	}
+	// Déjà dans l'état demandé : rien n'est fait.
+	eng.calls = nil
+	if n, err := m.SetInternet(ctx, "laboxpilot-a", false); err != nil || n.Internet || len(eng.calls) != 0 {
+		t.Fatalf("%+v %v %v", n, err, eng.calls)
+	}
+	// Échec de la recréation : le réseau d'origine est remis et les conteneurs rattachés.
+	eng.calls, eng.netSpecs = nil, nil
+	eng.netErr = errors.New("refus")
+	if _, err := m.SetInternet(ctx, "laboxpilot-a", true); err == nil {
+		t.Fatal("erreur attendue")
+	}
+	if len(eng.netSpecs) != 1 || !eng.netSpecs[0].Internal || !slices.Contains(eng.calls, "conn laboxpilot-a laboxpilot-c ") {
+		t.Fatalf("restauration : %+v %v", eng.netSpecs, eng.calls)
+	}
+	// Réseau inconnu ou non géré.
+	if _, err := m.SetInternet(ctx, "bridge", true); !errors.Is(err, ErrInvalid) {
+		t.Fatalf("inconnu : %v", err)
+	}
+	eng.netInfo["autre"] = docker.NetworkInfo{NetworkSpec: docker.NetworkSpec{Name: "autre", Internal: true}}
+	if _, err := m.SetInternet(ctx, "autre", true); !errors.Is(err, ErrInvalid) {
+		t.Fatalf("non géré : %v", err)
 	}
 }
