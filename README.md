@@ -175,6 +175,7 @@ Menu latéral « Time navigator » : frise des snapshots d'une instance, du plus
 - **Blocages** : port hôte publié depuis par une autre instance, `/work` monté ailleurs, dossier hors `BIND_ROOTS` : restauration refusée, la ligne est signalée. Un volume Docker supprimé depuis est recréé vide (signalé).
 - **Droits** : les changements réservés aux administrateurs (root, routage IP, ports, `/work`, accès Internet, dossiers de l'hôte) sont refusés à un utilisateur ; les autres éléments et le système de fichiers restent restaurables par le propriétaire.
 - **Snapshots antérieurs** (sans configuration) : marqués « fichiers seulement » ; restaurés comme avant, avec la configuration actuelle.
+- **Restaurer dans une nouvelle instance** : depuis un point de la frise, crée une autre instance (nom et description proposés) à partir du snapshot, l'instance d'origine n'étant pas touchée. Repris au choix : root, routage IP, ports, réseaux partagés, accès Internet, volumes supplémentaires (décochés : ils seraient partagés avec l'instance d'origine). `/work` est un nouveau volume ; un port hôte déjà publié n'est pas repris ; un réseau partagé supprimé ou non utilisable non plus. `POST /api/instances` accepte pour cela `forward`, `ports`, `mounts`, `networks`, `internet` (administrateurs, sauf réseaux partagés utilisables par l'appelant).
 
 ### Volume de travail (/work)
 

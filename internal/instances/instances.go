@@ -334,6 +334,15 @@ type Options struct {
 	// Snapshot : image de snapshot (laboxpilot-snap/...) dont part l'instance
 	// (clonage) ; la distribution est alors celle du snapshot.
 	Snapshot string
+	// Configuration reprise d'un snapshot (restauration dans une nouvelle
+	// instance, time navigator) ; à réserver aux administrateurs côté
+	// interface, sauf Networks (réseaux partagés utilisables par l'appelant).
+	Forward  bool
+	Ports    []Port
+	Mounts   []Mount
+	Networks []string
+	Internet bool // accès Internet du réseau propre dès la création
+	Admin    bool // l'appelant est administrateur (règles des volumes supplémentaires)
 }
 
 // Manager gère la liste des instances.
@@ -589,12 +598,15 @@ func (m *Manager) Create(ctx context.Context, name, distro string, o Options) (I
 	inst := &Instance{
 		Name: name, Description: o.Description, Owner: o.Owner, Distro: distro, Image: image,
 		MemoryMB: o.MemoryMB, CPUs: o.CPUs, Pids: o.Pids, Tools: slices.Clone(o.Tools),
-		Root: o.Root, RootCaps: o.Root, Work: work,
+		Root: o.Root, RootCaps: o.Root, Work: work, Forward: o.Forward,
+	}
+	if err := m.extraConfig(ctx, inst, o); err != nil {
+		return Instance{}, err
 	}
 	labels := map[string]string{"laboxpilot.managed": "true", "laboxpilot.instance": name}
 	// Réseau propre sans accès Internet par défaut (internal) ; ouvert ensuite
-	// par un administrateur (SetInternet).
-	if err := m.eng.CreateNetwork(ctx, docker.NetworkSpec{Name: NetworkName(name), Labels: labels, Internal: true}); err != nil {
+	// par un administrateur (SetInternet), ou dès la création (Options.Internet).
+	if err := m.eng.CreateNetwork(ctx, docker.NetworkSpec{Name: NetworkName(name), Labels: labels, Internal: !o.Internet}); err != nil {
 		return Instance{}, err
 	}
 	rollback := func(container bool) {
@@ -627,6 +639,61 @@ func (m *Manager) Create(ctx context.Context, name, distro string, o Options) (I
 		return Instance{}, err
 	}
 	return *inst, nil
+}
+
+// extraConfig valide et pose sur inst les ports, volumes supplémentaires et
+// réseaux demandés à la création. Verrou tenu, liste chargée.
+func (m *Manager) extraConfig(ctx context.Context, inst *Instance, o Options) error {
+	if len(o.Ports) > 0 {
+		ports, err := normPorts(o.Ports)
+		if err != nil {
+			return err
+		}
+		for _, other := range m.list {
+			for _, q := range other.Ports {
+				for _, p := range ports {
+					if p.clash(q) {
+						return invalid("port hôte %d/%s déjà publié par l'instance %q (%s)", p.Host, p.Proto, other.Name, q)
+					}
+				}
+			}
+		}
+		inst.Ports = ports
+	}
+	if len(o.Mounts) > 0 {
+		mounts, err := m.normMounts(inst, o.Mounts, o.Admin)
+		if err != nil {
+			return err
+		}
+		inst.Mounts = mounts
+	}
+	if len(o.Networks) > 0 {
+		managed, err := m.ManagedNetworks(ctx)
+		if err != nil {
+			return err
+		}
+		want := []string{}
+		for _, n := range o.Networks {
+			if n = strings.TrimSpace(n); n != "" && !slices.Contains(want, n) {
+				want = append(want, n)
+			}
+		}
+		if len(want) > MaxNetworks {
+			return invalid("%d réseaux supplémentaires au plus", MaxNetworks)
+		}
+		for _, n := range want {
+			k := slices.IndexFunc(managed, func(x ManagedNetwork) bool { return x.Name == n })
+			if k < 0 {
+				return invalid("réseau %q : pas un réseau géré par laBoxPilot", n)
+			}
+			if managed[k].Instance != "" {
+				return invalid("réseau %q : réseau propre de l'instance %s, réservé à elle ; utiliser un réseau partagé", n, managed[k].Instance)
+			}
+		}
+		sort.Strings(want)
+		inst.Networks = want
+	}
+	return nil
 }
 
 // ForwardCaps sont les capacités ajoutées quand le routage IP est autorisé :

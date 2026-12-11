@@ -159,3 +159,35 @@ func TestTimelinePortClash(t *testing.T) {
 		t.Fatalf("restauration bloquée attendue : %v", err)
 	}
 }
+
+func TestTimelineRestoreToNewInstance(t *testing.T) {
+	ctx := context.Background()
+	m, eng := snapManager(t)
+	eng.networks = []docker.Network{
+		{Name: "laboxpilot-dev", Labels: map[string]string{ManagedLabel: "true", InstanceLabel: "dev"}},
+		{Name: "lbpnet-lab", Labels: map[string]string{ManagedLabel: "true"}, Internal: true},
+	}
+	if _, _, err := m.SetPorts(ctx, "dev", []Port{{Host: 8080, Container: 80}}); err != nil {
+		t.Fatal(err)
+	}
+	s, _ := m.CreateSnapshot(ctx, "dev", "")
+	// Port hôte déjà publié par l'instance d'origine : refusé.
+	if _, err := m.Create(ctx, "copie", "", Options{Snapshot: s.Ref, Ports: s.Config.Ports}); !errors.Is(err, ErrInvalid) {
+		t.Fatalf("conflit de port : %v", err)
+	}
+	// Réseau propre d'une autre instance : refusé.
+	if _, err := m.Create(ctx, "copie", "", Options{Snapshot: s.Ref, Networks: []string{"laboxpilot-dev"}}); !errors.Is(err, ErrInvalid) {
+		t.Fatalf("réseau propre : %v", err)
+	}
+	eng.netSpecs = nil
+	inst, err := m.Create(ctx, "copie", "", Options{Snapshot: s.Ref, Description: "essai", Forward: true, Internet: true,
+		Ports: []Port{{Host: 8081, Container: 80}}, Networks: []string{"lbpnet-lab"}, Admin: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	sp := eng.specs["laboxpilot-copie"]
+	if inst.Image != s.Ref || !inst.Forward || len(inst.Ports) != 1 || !slices.Equal(inst.Networks, []string{"lbpnet-lab"}) ||
+		!slices.Contains(sp.CapAdd, "NET_ADMIN") || len(sp.Ports) != 1 || len(eng.netSpecs) != 1 || eng.netSpecs[0].Internal {
+		t.Fatalf("instance = %+v, spec = %+v, réseaux = %+v", inst, sp, eng.netSpecs)
+	}
+}

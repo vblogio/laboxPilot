@@ -2010,11 +2010,15 @@ function snapshotsEditor(ctx) {
 const TN_KEY = "laboxpilot-timeline-instance";
 
 async function viewTimeline(main) {
-  const items = await api("GET", "/api/instances");
-  const head = h("div", { class: "head" }, h("h1", {}, "Time navigator"), h("div", { class: "spacer" }));
+  // Seules les instances qui ont au moins un snapshot ont une frise.
+  const [all, sl] = await Promise.all([api("GET", "/api/instances"), api("GET", "/api/snapshots")]);
+  const withSnap = new Set(((sl && sl.snapshots) || []).map((sn) => sn.instance));
+  const items = all.filter((i) => withSnap.has(i.name));
+  const head = h("div", { class: "head" }, h("h1", {}, "Time navigator"));
   main.append(head);
   if (!items.length) {
-    main.append(h("div", { class: "card empty" }, "Aucune instance."));
+    main.append(h("div", { class: "card empty" }, all.length ? "Aucune instance n'a de snapshot : prenez-en un depuis Configuration › Snapshots d'une instance."
+      : "Aucune instance."));
     return;
   }
   const want = new URLSearchParams(location.search).get("i") || (() => { try { return localStorage.getItem(TN_KEY); } catch { return null; } })();
@@ -2025,7 +2029,7 @@ async function viewTimeline(main) {
     history.replaceState({}, "", `/timeline?i=${encodeURIComponent(inst.name)}`);
     load(null);
   } }, items.map((i) => h("option", { value: i.name, selected: i.name === inst.name }, i.name)));
-  head.append(h("span", { class: "muted" }, "Instance"), pick);
+  head.append(pick, h("span", { class: "muted hint" }, `${items.length} instance${items.length > 1 ? "s" : ""} avec snapshots`));
   const frise = h("div", { class: "tn-frise" });
   const detail = h("div", { class: "tn-detail" });
   main.append(h("p", { class: "muted hint" }, "Chaque point est un snapshot de l'instance. Choisissez-en un pour voir ce qui serait restauré "
@@ -2158,7 +2162,91 @@ function restorePanel(inst, sn, p, done) {
     needAdmin ? h("div", { class: "banner bad" }, "Certains changements (root, routage IP, ports, /work, accès Internet, dossiers de l'hôte) sont réservés aux administrateurs.") : null,
     blocking.length ? h("div", { class: "banner bad" }, "Restauration impossible en l'état : " + blocking.map((it) => `${it.label} (${it.warning})`).join(" ; ")) : null,
     msg,
-    h("div", { class: "tn-actions" }, go));
+    h("div", { class: "tn-actions" },
+      h("button", { title: "Créer une autre instance à partir de ce snapshot, avec sa configuration ; l'instance actuelle n'est pas touchée",
+        onclick: () => restoreNewDialog(inst, sn) }, "Restaurer dans une nouvelle instance"), go));
+}
+
+// Ports : deux publications se disputent-elles le même port de l'hôte ?
+const portClash = (p, q) => p.host === q.host && p.proto === q.proto && (p.ip === q.ip || isWildcard(p.ip) || isWildcard(q.ip));
+
+/* Restaurer un point de la frise dans une nouvelle instance : système de fichiers du snapshot et
+   configuration enregistrée, au choix élément par élément. /work est un nouveau volume. */
+async function restoreNewDialog(inst, sn) {
+  const c = sn.config;
+  const [all, nets] = await Promise.all([api("GET", "/api/instances"), api("GET", "/api/networks").catch(() => [])]);
+  const stamp = (sn.tag || "").replace(/^\d{4}(\d{4})-(\d{4}).*$/, "$1-$2");
+  const name = h("input", { value: `${inst.name}-${stamp}`.slice(0, 31), required: true, pattern: "[a-z][a-z0-9-]{0,30}" });
+  const desc = h("input", { value: `${inst.description || inst.name} · restaurée du snapshot du ${fmtDate(sn.created)}` });
+  const err = h("div", { class: "err" });
+  const rows = [];
+  // Ligne d'un élément repris : case à cocher (ou fixe), libellé, valeur, remarque.
+  const line = (label, value, o = {}) => {
+    const cb = o.fixed ? h("input", { type: "checkbox", checked: true, disabled: true })
+      : h("input", { type: "checkbox", checked: !!o.checked, disabled: !!o.disabled });
+    rows.push(h("tr", { class: o.disabled ? "same" : "" }, h("td", {}, cb), h("td", { class: "tn-el" }, label),
+      h("td", { class: "tn-val" }, value), h("td", { class: "hint" }, o.note || "")));
+    return cb;
+  };
+  const res = c || inst;
+  line("Système de fichiers", `snapshot ${sn.tag}`, { fixed: true, note: "paquets, /etc, /home/agent" });
+  line("Ressources", `${res.memoryMB} Mo · ${fmtCPU(res.cpus)} vCPU · ${res.pids} processus`, { fixed: true, note: c ? "" : "snapshot sans configuration : ressources actuelles de " + inst.name });
+  line("Volume /work", `laboxpilot-<nom>-work`, { fixed: true, note: "nouveau volume vide (le /work d'origine reste à " + inst.name + ")" });
+  const sel = {};
+  if (c) {
+    const adminNote = me.admin ? "" : "réservé aux administrateurs";
+    if (c.root) sel.root = line("Accès root", "activé", { checked: me.admin, disabled: !me.admin, note: adminNote });
+    if (c.forward) sel.forward = line("Routage IP", "activé", { checked: me.admin, disabled: !me.admin, note: adminNote });
+    if ((c.ports || []).length) {
+      const taken = c.ports.map((p) => all.find((o) => (o.ports || []).some((q) => portClash(p, q))));
+      const free = c.ports.filter((p, k) => !taken[k]);
+      sel.ports = line("Ports publiés", c.ports.map((p) => `${hostAddr(p)}:${p.container}/${p.proto}`).join(", "), {
+        checked: me.admin && free.length > 0, disabled: !me.admin || !free.length,
+        note: [adminNote, ...c.ports.map((p, k) => taken[k] ? `${p.host}/${p.proto} déjà publié par ${taken[k].name} : non repris` : "")].filter(Boolean).join(" ; ") });
+      sel.freePorts = free;
+    }
+    for (const n of c.networks || []) {
+      const cur = (nets || []).find((x) => x.name === n.name);
+      const ok = cur && cur.usable;
+      (sel.nets = sel.nets || []).push([n.name, line(`Réseau ${n.name}`, n.subnet || "partagé", { checked: ok, disabled: !ok,
+        note: !cur ? "supprimé depuis : non repris" : !ok ? "réseau non utilisable (réseau propre d'une instance ou d'un autre compte)" : "" })]);
+    }
+    if (c.internet) sel.internet = line("Accès Internet", "autorisé (réseau propre)", { checked: me.admin, disabled: !me.admin, note: adminNote });
+    if ((c.mounts || []).length) {
+      sel.mounts = line("Volumes supplémentaires", c.mounts.map((m) => `${m.source}:${m.target}${m.readOnly ? ":ro" : ""}`).join(", "), {
+        checked: false, disabled: !me.admin, note: me.admin ? "partagés avec " + inst.name + " s'ils sont repris" : adminNote });
+    }
+  }
+  const body = h("div", {},
+    h("label", {}, "Nom de la nouvelle instance"), name, h("div", { class: "hint" }, "Minuscules, chiffres et tirets."),
+    h("label", {}, "Description"), desc,
+    h("label", {}, "Repris du snapshot"),
+    h("div", { class: "tablewrap" }, h("table", { class: "tn-table tn-new" }, h("tbody", {}, rows))),
+    !c ? h("div", { class: "banner warn" }, "Snapshot sans configuration enregistrée : seul le système de fichiers est repris.") : null,
+    h("div", { class: "hint" }, `L'instance ${inst.name} n'est pas touchée. La nouvelle instance a son propre réseau et démarre aussitôt.`),
+    err);
+  const dlg = modal(`Restaurer dans une nouvelle instance · ${inst.name} au ${fmtDate(sn.created)}`, body, (d) => {
+    const go_ = h("button", { class: "primary", onclick: async () => {
+      err.textContent = "";
+      go_.disabled = true; go_.textContent = "Création…";
+      const on = (cb) => !!(cb && cb.checked && !cb.disabled);
+      try {
+        await api("POST", "/api/instances", {
+          name: name.value.trim(), description: desc.value, snapshot: sn.ref,
+          memoryMB: res.memoryMB, cpus: res.cpus, pids: res.pids,
+          tools: c ? (c.tools && c.tools.length ? c.tools : me.defaultTools) : inst.tools,
+          root: on(sel.root), forward: on(sel.forward), internet: on(sel.internet),
+          ports: on(sel.ports) ? sel.freePorts : undefined,
+          networks: (sel.nets || []).filter(([, cb]) => on(cb)).map(([n]) => n),
+          mounts: on(sel.mounts) ? c.mounts : undefined,
+        });
+        d.close();
+        toast(`Instance ${name.value.trim()} créée depuis le snapshot du ${fmtDate(sn.created)}`);
+      } catch (e) { err.textContent = e.message; go_.disabled = false; go_.textContent = "Créer l'instance"; }
+    } }, "Créer l'instance");
+    return [h("button", { onclick: () => d.close() }, "Annuler"), go_];
+  });
+  dlg.classList.add("tn-new-dialog");
 }
 
 // preset.snapshot : snapshot de départ (clonage) ; preset.from : instance dont reprendre ressources et outils.
