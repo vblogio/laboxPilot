@@ -168,6 +168,17 @@ Onglet « Snapshots » de la configuration d'instance. Un snapshot est un `docke
 - **Proxy Docker** : `COMMIT: 1` et `IMAGES: 1` sur docker-socket-proxy. `IMAGES` ouvre aussi la construction et le téléchargement d'images au serveur laBoxPilot (même limite « par route » que ci-dessous).
 - **Audit** : `ui:snapshot.create`, `ui:snapshot.restore` (avec `full`, `applied`, `skipped`, `recreatedNetworks` pour une restauration complète), `ui:snapshot.delete`, `ui:instance.create` avec `snapshot`.
 
+### Maintenance (orphelins)
+
+Paramètres › Maintenance (administrateurs) : inventaire de ce que laBoxPilot a laissé sur l'hôte Docker sans instance pour s'en servir, et purge d'une sélection (`GET /api/admin/orphans`, `POST /api/admin/orphans/purge`, audit `ui:maintenance.purge`). Seuls les objets de laBoxPilot sont examinés : images `laboxpilot-snap/*`, volumes `laboxpilot-*`, réseaux et conteneurs portant le label `laboxpilot.managed=true` (les conteneurs du déploiement compose, sans label d'instance, sont ignorés).
+
+- **Snapshots d'instances supprimées** sur lesquels ne tourne aucune instance (taille de couche affichée).
+- **Volumes** `laboxpilot-*` montés par aucune instance et dont le nom ne revient à aucune instance existante (`laboxpilot-<instance>-…`) : `/work` et volumes supplémentaires d'instances supprimées sans purge.
+- **Réseaux propres** d'instances supprimées ; **réseaux partagés** sans instance reliée (décochés par défaut).
+- **Conteneurs** laBoxPilot sans instance ; **instances** dont le conteneur a disparu (décochées par défaut ; la purge les retire de la liste sans toucher volumes ni snapshots).
+
+L'inventaire est refait au moment de la purge : un élément redevenu utilisé est ignoré. La case « Purger » de la suppression d'une instance supprime `/work`, les volumes `laboxpilot-<nom>-…` et les snapshots de l'instance (sauf ceux dont part une autre instance).
+
 ### Time navigator
 
 Menu latéral « Time navigator » : frise des snapshots d'une instance, du plus ancien à l'état actuel. Chaque snapshot enregistre aussi la configuration de l'instance au moment de la prise (label `laboxpilot.snapshot.config`, JSON) : ressources, outils MCP, accès root, routage IP, ports publiés, `/work`, volumes supplémentaires, réseaux partagés (nom, plage, propriétaire) et accès Internet du réseau propre. En choisissant un point, la vue compare élément par élément le snapshot et l'état actuel, puis « Restaurer ce point » recrée le conteneur depuis le snapshot avec cette configuration (`POST /api/instances/<nom>/restore` avec `full: true` ; plan : `GET /api/instances/<nom>/restore-plan?ref=`). L'état courant est d'abord figé dans un snapshot automatique, qui porte lui-même sa configuration : la restauration se défait depuis la même frise.

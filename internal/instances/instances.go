@@ -304,6 +304,7 @@ type Engine interface {
 	ListNetworks(ctx context.Context, key, value string) ([]docker.Network, error)
 	ConnectNetwork(ctx context.Context, network, container string) error
 	DisconnectNetwork(ctx context.Context, network, container string) error
+	ListContainers(ctx context.Context, key, value string) ([]docker.Container, error)
 	Snapshotter
 }
 

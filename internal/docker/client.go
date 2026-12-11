@@ -251,6 +251,34 @@ func (c *Client) ListNetworks(ctx context.Context, key, value string) ([]Network
 	return nets, nil
 }
 
+// Container est un conteneur listé (nom sans « / », labels, état).
+type Container struct {
+	Name   string
+	Labels map[string]string
+	State  string // running, exited, created...
+}
+
+// ListContainers renvoie les conteneurs (arrêtés compris) portant le label key=value.
+func (c *Client) ListContainers(ctx context.Context, key, value string) ([]Container, error) {
+	f, _ := json.Marshal(map[string][]string{"label": {key + "=" + value}})
+	var out []struct {
+		Names  []string          `json:"Names"`
+		Labels map[string]string `json:"Labels"`
+		State  string            `json:"State"`
+	}
+	if err := c.call(ctx, http.MethodGet, "/containers/json", url.Values{"all": {"1"}, "filters": {string(f)}}, nil, &out); err != nil {
+		return nil, err
+	}
+	list := make([]Container, 0, len(out))
+	for _, ct := range out {
+		if ct.Labels[key] != value || len(ct.Names) == 0 { // contrôle du filtre côté client
+			continue
+		}
+		list = append(list, Container{Name: strings.TrimPrefix(ct.Names[0], "/"), Labels: ct.Labels, State: ct.State})
+	}
+	return list, nil
+}
+
 // ConnectNetwork relie un conteneur (démarré ou non) à un réseau ; déjà relié : sans erreur.
 func (c *Client) ConnectNetwork(ctx context.Context, network, container string) error {
 	err := c.call(ctx, http.MethodPost, "/networks/"+url.PathEscape(network)+"/connect", nil,

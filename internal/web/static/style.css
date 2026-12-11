@@ -656,3 +656,12 @@ table.tn-new td { vertical-align: middle; }
 table.tn-new td:first-child { width: 28px; }
 table.tn-new td.hint { font-size: 12px; }
 dialog.tn-new-dialog { width: min(860px, 96vw); }
+table.orphans { margin: 4px 0 6px; table-layout: fixed; }
+table.orphans th:nth-child(3), table.orphans td:nth-child(3) { width: 90px; }
+table.orphans th:nth-child(4), table.orphans td:nth-child(4) { width: 170px; }
+table.orphans th, table.orphans td { padding: 6px 8px; vertical-align: middle; }
+table.orphans th:first-child, table.orphans td:first-child { width: 28px; }
+table.orphans td code { word-break: break-all; }
+table.orphans .num { text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; }
+table.tn-new input.tn-port { width: 88px; padding: 3px 6px; display: inline-block; }
+table.tn-new .tn-portval { white-space: nowrap; }

@@ -1515,7 +1515,7 @@ function instanceCard(i, reload) {
       h("button", { class: "icon-btn danger del", title: "Supprimer l'instance", "aria-label": `Supprimer ${i.name}`, onclick: async () => {
         const purge = h("input", { type: "checkbox" });
         const ok = await confirmBox(`Supprimer « ${i.name} » ?`, "Le conteneur et son réseau seront supprimés.", "Supprimer",
-          { node: h("label", { class: "inline" }, purge, "Supprimer aussi les fichiers de /work (irréversible)") });
+          { node: h("label", { class: "inline" }, purge, "Purger : supprimer aussi /work, les volumes laboxpilot-<nom>-… et les snapshots de l'instance (irréversible)") });
         if (ok) act(() => api("DELETE", `/api/instances/${i.name}${purge.checked ? "?purge=1" : ""}`), "Instance supprimée")();
       } }, icon("trash", 17)))));
 }
@@ -2256,19 +2256,32 @@ async function restoreNewDialog(inst, sn) {
     const adminNote = me.admin ? "" : "réservé aux administrateurs";
     if (c.root) sel.root = line("Accès root", "activé", { checked: me.admin, disabled: !me.admin, note: adminNote });
     if (c.forward) sel.forward = line("Routage IP", "activé", { checked: me.admin, disabled: !me.admin, note: adminNote });
-    if ((c.ports || []).length) {
-      const taken = c.ports.map((p) => all.find((o) => (o.ports || []).some((q) => portClash(p, q))));
-      const free = c.ports.filter((p, k) => !taken[k]);
-      sel.ports = line("Ports publiés", c.ports.map((p) => `${hostAddr(p)}:${p.container}/${p.proto}`).join(", "), {
-        checked: me.admin && free.length > 0, disabled: !me.admin || !free.length,
-        note: [adminNote, ...c.ports.map((p, k) => taken[k] ? `${p.host}/${p.proto} déjà publié par ${taken[k].name} : non repris` : "")].filter(Boolean).join(" ; ") });
-      sel.freePorts = free;
+    // Ports : une ligne par port ; un port hôte déjà publié est signalé en rouge et remplacé par
+    // le premier port voisin libre, modifiable.
+    sel.ports = [];
+    const usedPorts = all.flatMap((o) => (o.ports || []).map((q) => ({ ...q, by: o.name })));
+    for (const p of c.ports || []) {
+      const clash = usedPorts.find((q) => portClash(p, q));
+      let host = p.host;
+      if (clash) {
+        const taken = (n) => usedPorts.some((q) => portClash({ ...p, host: n }, q)) || sel.ports.some(([x]) => +x.value === n && x.dataset.proto === p.proto);
+        for (let n = p.host + 1; n <= 65535; n++) if (!taken(n)) { host = n; break; }
+      }
+      const hostIn = h("input", { type: "number", class: "tn-port", min: "1", max: "65535", value: String(host), "aria-label": "Port hôte" });
+      hostIn.dataset.proto = p.proto;
+      const value = h("span", { class: "tn-portval" }, `${p.ip}:`, hostIn, ` → ${p.container}/${p.proto}`);
+      const note = clash ? [h("span", { class: "badge bad" }, "port déjà utilisé"), ` ${p.host}/${p.proto} publié par ${clash.by} ; port voisin libre proposé`] : adminNote;
+      const cb = line("Port publié", value, { checked: me.admin, disabled: !me.admin, note });
+      hostIn.disabled = !me.admin;
+      cb.addEventListener("change", () => { hostIn.disabled = !cb.checked; });
+      sel.ports.push([hostIn, cb, p]);
     }
     for (const n of c.networks || []) {
       const cur = (nets || []).find((x) => x.name === n.name);
       const ok = cur && cur.usable;
       (sel.nets = sel.nets || []).push([n.name, line(`Réseau ${n.name}`, n.subnet || "partagé", { checked: ok, disabled: !ok,
-        note: !cur ? "supprimé depuis : non repris" : !ok ? "réseau non utilisable (réseau propre d'une instance ou d'un autre compte)" : "" })]);
+        note: !cur ? [h("span", { class: "badge bad" }, "réseau supprimé"), " non repris"]
+          : !ok ? [h("span", { class: "badge bad" }, "non utilisable"), " réseau propre d'une instance ou d'un autre compte"] : "" })]);
     }
     if (c.internet) sel.internet = line("Accès Internet", "autorisé (réseau propre)", { checked: me.admin, disabled: !me.admin, note: adminNote });
     if ((c.mounts || []).length) {
@@ -2295,7 +2308,7 @@ async function restoreNewDialog(inst, sn) {
           memoryMB: res.memoryMB, cpus: res.cpus, pids: res.pids,
           tools: c ? (c.tools && c.tools.length ? c.tools : me.defaultTools) : inst.tools,
           root: on(sel.root), forward: on(sel.forward), internet: on(sel.internet),
-          ports: on(sel.ports) ? sel.freePorts : undefined,
+          ports: (sel.ports || []).filter(([, cb]) => on(cb)).map(([hostIn, , p]) => ({ ...p, host: +hostIn.value })),
           networks: (sel.nets || []).filter(([, cb]) => on(cb)).map(([n]) => n),
           mounts: on(sel.mounts) ? c.mounts : undefined,
         });
@@ -2880,6 +2893,7 @@ const SETTINGS_TABS = [
   { id: "tokens", label: "Jetons MCP", icon: "key" },
   { id: "general", label: "Général", icon: "info", admin: true },
   { id: "users", label: "Utilisateurs", icon: "users", admin: true, badge: () => me.pending },
+  { id: "maintenance", label: "Maintenance", icon: "trash", admin: true },
 ];
 
 function settingsDialog(tab = "account") {
@@ -2917,7 +2931,88 @@ function settingsDialog(tab = "account") {
   return dlg;
 }
 
+// Maintenance : éléments orphelins de laBoxPilot sur l'hôte Docker, purge d'une sélection.
+const ORPHAN_KINDS = [
+  { kind: "instance", title: "Instances sans conteneur", hint: "Le conteneur a disparu hors de laBoxPilot. La purge retire l'instance de la liste ; ses volumes et snapshots deviennent orphelins (à purger ensuite)." },
+  { kind: "container", title: "Conteneurs sans instance", hint: "Reste d'une création ou d'une suppression interrompue." },
+  { kind: "snapshot", title: "Snapshots d'instances supprimées", hint: "Ils permettent de recréer l'instance (Nouvelle instance › Source). Aucun snapshot sur lequel tourne une instance n'est proposé." },
+  { kind: "volume", title: "Volumes sans instance", hint: "Volumes laboxpilot-* montés par aucune instance existante. Un volume /work contient les fichiers de travail : sa suppression est définitive." },
+  { kind: "network", title: "Réseaux propres d'instances supprimées", hint: "" },
+  { kind: "shared", title: "Réseaux partagés inutilisés", hint: "Aucune instance n'y est reliée ; décochés par défaut, ils peuvent être préparés à l'avance." },
+];
+
+function maintenanceTab(ctx) {
+  const box = h("div", {}, h("p", { class: "muted" }, "Analyse de l'hôte Docker…"));
+  const purgeBtn = h("button", { class: "danger", disabled: true }, "Purger la sélection");
+  const rescan = h("button", { onclick: () => load() }, "Analyser à nouveau");
+  let boxes = [];
+  const count = () => {
+    const n = boxes.filter(([cb]) => cb.checked).length;
+    purgeBtn.disabled = !n;
+    purgeBtn.textContent = n ? `Purger la sélection (${n})` : "Purger la sélection";
+  };
+  async function load() {
+    ctx.clear();
+    let r;
+    try { r = await api("GET", "/api/admin/orphans"); } catch (e) { box.replaceChildren(h("div", { class: "err" }, e.message)); return; }
+    const list = r.orphans || [];
+    boxes = [];
+    if (!list.length) {
+      box.replaceChildren(h("div", { class: "banner ok mt-ok" }, "Rien à nettoyer : aucun élément orphelin."));
+      count();
+      return;
+    }
+    const total = list.reduce((a, o) => a + (o.size > 0 ? o.size : 0), 0);
+    box.replaceChildren(h("p", { class: "muted" }, `${list.length} élément${list.length > 1 ? "s" : ""} orphelin${list.length > 1 ? "s" : ""}`
+      + (total ? ` · snapshots : ${fmtSize(total)} de couches` : "") + "."),
+      ...ORPHAN_KINDS.filter((k) => list.some((o) => o.kind === k.kind)).map((k) => {
+        const items = list.filter((o) => o.kind === k.kind);
+        const all = h("input", { type: "checkbox", "aria-label": "Tout sélectionner", onchange: () => {
+          for (const [cb, o] of boxes) if (o.kind === k.kind) cb.checked = all.checked;
+          count();
+        } });
+        const rows = items.map((o) => {
+          const cb = h("input", { type: "checkbox", checked: o.suggested, onchange: () => { all.checked = items.every((x) => boxes.find(([, y]) => y === x)[0].checked); count(); } });
+          boxes.push([cb, o]);
+          return h("tr", {}, h("td", {}, cb),
+            h("td", {}, h("code", {}, o.name), h("div", { class: "hint" }, o.detail)),
+            h("td", { class: "num" }, o.size >= 0 ? fmtSize(o.size) : ""),
+            h("td", { class: "num muted" }, o.created ? fmtDate(o.created) : ""));
+        });
+        all.checked = items.every((o) => o.suggested);
+        return cfgSection(`${k.title} (${items.length})`,
+          h("table", { class: "orphans" }, h("thead", {}, h("tr", {}, h("th", {}, all), h("th", {}, "Élément"), h("th", { class: "num" }, "Taille"), h("th", { class: "num" }, "Date"))),
+            h("tbody", {}, rows)),
+          k.hint ? h("p", { class: "hint" }, k.hint) : null);
+      }));
+    count();
+  }
+  purgeBtn.addEventListener("click", async () => {
+    const sel = boxes.filter(([cb]) => cb.checked).map(([, o]) => o);
+    const vols = sel.filter((o) => o.kind === "volume").length;
+    const ok = await confirmBox(`Purger ${sel.length} élément${sel.length > 1 ? "s" : ""} ?`,
+      "Suppression définitive sur l'hôte Docker" + (vols ? `, y compris ${vols} volume${vols > 1 ? "s" : ""} et leurs fichiers` : "")
+      + ". L'inventaire est refait juste avant : un élément redevenu utilisé est ignoré. Chaque suppression est inscrite au journal.", "Purger");
+    if (!ok) return;
+    purgeBtn.disabled = true; purgeBtn.textContent = "Purge…";
+    try {
+      const r = await api("POST", "/api/admin/orphans/purge", { items: sel.map((o) => ({ kind: o.kind, name: o.name })) });
+      const bad = (r.results || []).filter((x) => !x.ok);
+      await load();
+      if (bad.length) ctx.error(`${sel.length - bad.length} purgé(s), ${bad.length} en échec : ` + bad.map((x) => `${x.name} (${x.error})`).join(" ; "));
+      else ctx.notice(`${sel.length} élément${sel.length > 1 ? "s" : ""} purgé${sel.length > 1 ? "s" : ""}.`);
+    } catch (e) { ctx.error(e.message); count(); }
+  });
+  load();
+  return h("div", {},
+    h("p", { class: "muted" }, "Éléments de laBoxPilot restés sur l'hôte Docker sans instance pour s'en servir : snapshots et volumes d'instances supprimées sans purge, "
+      + "réseaux et conteneurs abandonnés. Seuls les objets créés par laBoxPilot sont examinés."),
+    box,
+    h("div", { class: "cfg-actions" }, rescan, purgeBtn));
+}
+
 const SETTINGS_RENDER = {
+  maintenance: maintenanceTab,
   account(ctx) {
     const u = me.user;
     const conn = me.mode === "none" ? "Sans authentification intégrée" : u.provider === "oidc" ? `Fournisseur d'identité (${me.oidcName || "OIDC"})` : "Compte local";
