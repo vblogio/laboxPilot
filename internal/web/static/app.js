@@ -118,6 +118,7 @@ const ICONS = {
   key: {"k": "line", "els": [["circle", {"cx": "8", "cy": "15", "r": "4.5"}], ["path", {"d": "m11.2 11.8 8.3-8.3M16.5 6.5l2.5 2.5M14.5 8.5l2 2"}]]},
   trash: {"k": "line", "els": [["path", {"d": "M4.5 6.5h15M9.5 6.5V4.5h5v2M6.5 6.5l.9 12.2c.1 1 .9 1.8 1.9 1.8h5.4c1 0 1.8-.8 1.9-1.8l.9-12.2M10 10.5v6M14 10.5v6"}]]},
   camera: {"k": "line", "els": [["path", {"d": "M4 8.5c0-1.1.9-2 2-2h2l1.5-2.5h5L16 6.5h2c1.1 0 2 .9 2 2V18c0 1.1-.9 2-2 2H6c-1.1 0-2-.9-2-2z"}], ["circle", {"cx": "12", "cy": "13", "r": "3.5"}]]},
+  route: {"k": "line", "els": [["path", {"d": "M4 8h15m-3.5-3.5L19 8l-3.5 3.5"}], ["path", {"d": "M20 16H5m3.5-3.5L5 16l3.5 3.5"}]]},
   globe: {"k": "line", "els": [["circle", {"cx": "12", "cy": "12", "r": "8.5"}], ["path", {"d": "M3.5 12h17M12 3.5c2.4 2.3 3.6 5.1 3.6 8.5s-1.2 6.2-3.6 8.5c-2.4-2.3-3.6-5.1-3.6-8.5s1.2-6.2 3.6-8.5z"}]]},
   shield: {"k": "line", "els": [["path", {"d": "M12 3 5 5.8v5.4c0 4.3 2.9 8 7 9.8 4.1-1.8 7-5.5 7-9.8V5.8z"}], ["path", {"d": "m9 12 2.2 2.2L15.5 10"}]]},
   sun: {"k": "fill", "els": [["circle", {"cx": "12", "cy": "12", "r": "4.5"}], ["path", {"d": "M12 2.5v1.5M12 20v1.5M2.5 12H4M20 12h1.5M5.3 5.3l1.05 1.05M17.65 17.65l1.05 1.05M5.3 18.7l1.05-1.05M17.65 6.35l1.05-1.05", "stroke": "currentColor", "stroke-width": "2.5", "stroke-linecap": "round"}]]},
@@ -967,7 +968,8 @@ function infraInstance(root, refs, i, x, r, snaps) {
   dot, svgText(cx + 28, CY + 25, clip(i.name, 18), "t-b"),
   svgText(cx + cw - 10, CY + 25, state, "t-st " + (running ? "ok" : "warn"), { "text-anchor": "end" }),
   svg("text", { x: cx + 12, y: CY + 45, class: "t-s" }, clip(`${i.distro} · ${i.pids} proc.`, 30),
-    i.root ? svg("tspan", { class: "t-root" }, " · accès root", svgTip("Commandes en root autorisées (console root, exec avec as_root)")) : null));
+    i.root ? svg("tspan", { class: "t-root" }, " · root", svgTip("Commandes en root autorisées (console root, exec avec as_root)")) : null,
+    i.forward ? svg("tspan", { class: "t-root" }, " · routage IP", svgTip("Routage IP autorisé (net.ipv4.ip_forward=1, NET_ADMIN)")) : null));
   const ram = infraGauge(cx + 12, CY + 68, cw - 24, "RAM"), cpu = infraGauge(cx + 12, CY + 88, cw - 24, "vCPU");
   g.append(ram.g, cpu.g);
   const ports = i.ports || [];
@@ -1080,7 +1082,7 @@ async function viewInfra(main) {
     }
     for (const [, l] of snaps) l.sort((a, b) => new Date(b.created) - new Date(a.created));
     // Redessin complet seulement si la topologie change ; sinon mise à jour en place.
-    const s = JSON.stringify(items.map((i) => [i.name, i.status, i.distro, i.image, i.pids, i.root, i.memoryMB, i.cpus, i.ports, i.work, i.networks, i.mounts, i.internet,
+    const s = JSON.stringify(items.map((i) => [i.name, i.status, i.distro, i.image, i.pids, i.root, i.forward, i.memoryMB, i.cpus, i.ports, i.work, i.networks, i.mounts, i.internet,
       (snaps.get(i.name) || []).map((sn) => sn.ref + (sn.note || ""))]))
       + JSON.stringify((nets || []).map((n) => [n.name, n.internet, n.subnet]))
       + (gauges.host ? `${gauges.host.cpus}/${gauges.host.memMB}` : "");
@@ -1390,23 +1392,36 @@ function composeDialog(i) {
   ]).classList.add("compose-dialog");
 }
 
-// Interrupteur « accès root » de la carte (administrateurs), aligné sur les jauges (même grille :
-// icône + libellé, puis l'interrupteur et l'état). Même confirmation que l'onglet Accès root de la
-// configuration : l'activation peut recréer le conteneur (snapshot automatique avant).
-function rootLine(i, reload) {
-  const sw = h("button", { class: "switch", role: "switch", "aria-checked": String(!!i.root), "aria-label": `Accès root de ${i.name}`,
-    title: i.root ? "Retirer l'accès root" : "Autoriser l'accès root" + (i.rootCaps ? "" : " (recrée le conteneur)"),
+// Interrupteurs « Root » et « Forward » de la carte (administrateurs), alignés sur les jauges (même
+// grille : icône + libellé, puis l'interrupteur et l'état). Même confirmation que les onglets de la
+// configuration : le changement peut recréer le conteneur (snapshot automatique avant).
+function switchLine(o) {
+  const sw = h("button", { class: "switch", role: "switch", "aria-checked": String(o.on), "aria-label": o.aria, title: o.title,
     onclick: async () => {
       sw.disabled = true;
       try {
-        const v = await setRoot(i);
-        if (v) { toast(v.root ? `${i.name} : accès root autorisé` : `${i.name} : accès root retiré`); reload(); return; }
+        const v = await o.toggle();
+        if (v) { toast(o.done(v)); o.reload(); return; }
       } catch (e) { toast(e.message); }
       sw.disabled = false;
     } }, h("span", { class: "knob" }));
-  return h("div", { class: "g-row root-row", title: "Commandes en root par la console root ou l'outil exec avec as_root, chacune journalisée" },
-    h("span", { class: "g-label" }, icon("shield", 16), h("span", {}, "Root")),
-    h("span", { class: "root-ctl" }, sw, h("span", { class: "root-state" + (i.root ? " on" : "") }, i.root ? "autorisé" : "refusé")));
+  return h("div", { class: "g-row sw-row", title: o.tip },
+    h("span", { class: "g-label" }, icon(o.icon, 16), h("span", {}, o.label)),
+    h("span", { class: "sw-ctl" }, sw, h("span", { class: "sw-state" + (o.on ? " on" : "") }, o.on ? "autorisé" : "refusé")));
+}
+
+function rootLine(i, reload) {
+  return switchLine({ label: "Root", icon: "shield", on: !!i.root, reload, aria: `Accès root de ${i.name}`,
+    title: i.root ? "Retirer l'accès root" : "Autoriser l'accès root" + (i.rootCaps ? "" : " (recrée le conteneur)"),
+    tip: "Commandes en root par la console root ou l'outil exec avec as_root, chacune journalisée",
+    toggle: () => setRoot(i), done: (v) => `${i.name} : accès root ${v.root ? "autorisé" : "retiré"}` });
+}
+
+function forwardLine(i, reload) {
+  return switchLine({ label: "Forward", icon: "route", on: !!i.forward, reload, aria: `Routage IP de ${i.name}`,
+    title: (i.forward ? "Interdire" : "Autoriser") + " le routage IP (recrée le conteneur)",
+    tip: "Routage IP (net.ipv4.ip_forward=1, capacités NET_ADMIN et NET_RAW) : instance routeur, pare-feu ou passerelle",
+    toggle: () => setForward(i), done: (v) => `${i.name} : routage IP ${v.forward ? "autorisé" : "interdit"}` });
 }
 
 // Interrupteur « accès Internet » de la carte (administrateurs) : celui du réseau propre de
@@ -1421,9 +1436,9 @@ function internetLine(i, reload) {
       try { if (await askInternet(n, ok, [i], acc)) { reload(); return; } } catch (e) { toast(e.message); }
       sw.disabled = false;
     } }, h("span", { class: "knob" }));
-  return h("div", { class: "g-row root-row inet-row", title: `Accès Internet par le réseau propre ${n} (NAT de l'hôte) ; aussi dans la vue Infra` },
+  return h("div", { class: "g-row sw-row inet-row", title: `Accès Internet par le réseau propre ${n} (NAT de l'hôte) ; aussi dans la vue Infra` },
     h("span", { class: "g-label" }, icon("globe", 16), h("span", {}, "Internet")),
-    h("span", { class: "root-ctl" }, sw, h("span", { class: "root-state" + (ok ? " ok" : "") }, ok ? "autorisé" : known ? "interdit" : "inconnu")));
+    h("span", { class: "sw-ctl" }, sw, h("span", { class: "sw-state" + (ok ? " ok" : "") }, ok ? "autorisé" : known ? "interdit" : "inconnu")));
 }
 
 function instanceCard(i, reload) {
@@ -1443,6 +1458,7 @@ function instanceCard(i, reload) {
     h("div", { class: "meta" }, h("span", {}, i.distro), h("span", {}, `${i.pids} proc.`), i.owner ? null : h("span", {}, "créée en CLI")),
     gaugesEl(i),
     me.admin ? rootLine(i, reload) : null,
+    me.admin ? forwardLine(i, reload) : null,
     me.admin ? internetLine(i, reload) : null,
     workLine(i),
     h("div", { class: "meta" }, i.tools.map((t) => h("span", { class: "badge acc" }, t)),
@@ -1484,6 +1500,7 @@ const CFG_TABS = [
   { id: "networks", label: "Réseaux", icon: "network" },
   { id: "snapshots", label: "Snapshots", icon: "camera" },
   { id: "root", label: "Accès root", icon: "shield", admin: true },
+  { id: "forward", label: "Routage IP", icon: "route", admin: true },
 ];
 
 function configDialog(i0, reload, tab = "general") {
@@ -1619,7 +1636,41 @@ const CFG_RENDER = {
       !i.root && !i.rootCaps ? h("p", { class: "warn-box" }, "L'activation recrée le conteneur à partir d'un snapshot automatique : /work, paquets installés et /home/agent sont conservés ; les processus et les consoles ouvertes sont coupés.") : null,
       h("div", { class: "cfg-actions" }, btn));
   },
+  forward(ctx) {
+    const i = ctx.inst;
+    const btn = h("button", { class: i.forward ? "danger" : "primary", onclick: async () => {
+      btn.disabled = true;
+      try {
+        const v = await setForward(i);
+        if (v) ctx.updated(v, v.forward ? "Routage IP autorisé." : "Routage IP interdit.");
+      } catch (e) { ctx.error(e.message); }
+      btn.disabled = false;
+    } }, i.forward ? "Interdire le routage IP" : "Autoriser le routage IP");
+    return h("div", {},
+      kv([
+        ["État", i.forward ? h("span", { class: "badge bad" }, "autorisé") : h("span", { class: "badge" }, "interdit")],
+        ["Sysctl", i.forward ? h("code", {}, "net.ipv4.ip_forward=1") : "aucun"],
+        ["Capacités réseau", i.forward ? h("code", {}, "NET_ADMIN NET_RAW") : "aucune"],
+      ]),
+      h("p", { class: "hint" }, "Pour une instance routeur, pare-feu ou passerelle (edge) entre ses réseaux. Les capacités ne servent qu'aux commandes root "
+        + "(iptables/nftables, ip route) : l'accès root est aussi nécessaire pour configurer. Un reverse proxy (Traefik, nginx) n'en a pas besoin."),
+      h("p", { class: "hint" }, "Les autres instances gardent la passerelle Docker de leur réseau comme route par défaut."),
+      h("p", { class: "warn-box" }, "Changer ce réglage recrée le conteneur à partir d'un snapshot automatique : /work, paquets installés et /home/agent sont conservés ; les processus et les consoles ouvertes sont coupés."),
+      h("div", { class: "cfg-actions" }, btn));
+  },
 };
+
+// Autorise ou interdit le routage IP (administrateurs) après confirmation ; renvoie l'instance mise
+// à jour (null si annulé). Recréation du conteneur dans les deux sens.
+async function setForward(i) {
+  const enable = !i.forward;
+  const text = (enable
+    ? "Le conteneur va être recréé avec net.ipv4.ip_forward=1 et les capacités NET_ADMIN et NET_RAW (routes, iptables/nftables, utilisables en root). "
+    : "Le conteneur va être recréé sans routage IP ni NET_ADMIN / NET_RAW. ")
+    + "Snapshot automatique avant : /work, paquets installés et /home/agent sont conservés ; les processus et les consoles ouvertes sont coupés.";
+  if (!(await confirmBox(enable ? `Autoriser le routage IP sur « ${i.name} » ?` : `Interdire le routage IP sur « ${i.name} » ?`, text, enable ? "Autoriser" : "Interdire"))) return null;
+  return api("POST", `/api/instances/${i.name}/forward`, { enabled: enable });
+}
 
 // Active ou retire l'accès root (administrateurs) après confirmation ; renvoie l'instance
 // mise à jour (null si annulé). L'activation recrée le conteneur s'il a été créé sans les

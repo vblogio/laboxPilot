@@ -418,7 +418,7 @@ ul.rows .grow .badge { margin-left: 4px; }
 
 /* Jauges RAM / vCPU des cartes d'instance */
 .gauges { display: grid; gap: 5px; margin: 2px 0 12px; }
-.g-row { display: grid; grid-template-columns: 60px minmax(60px, 1fr) auto; align-items: center; gap: 8px; font-size: 12px; }
+.g-row { display: grid; grid-template-columns: 70px minmax(60px, 1fr) auto; align-items: center; gap: 8px; font-size: 12px; }
 .g-label { display: inline-flex; align-items: center; gap: 5px; color: var(--muted); font-weight: 600; font-size: 11px; letter-spacing: .03em; }
 .g-label svg { display: block; flex: none; color: var(--accent); }
 .g-label span { line-height: 1; }
@@ -434,17 +434,16 @@ ul.rows .grow .badge { margin-left: 4px; }
 .g-row.idle .g-val { color: var(--muted); }
 @media (prefers-reduced-motion: reduce) { .g-fill { transition: none; } }
 
-/* Interrupteur accès root des cartes (administrateurs) : même grille que les jauges */
-.g-row.root-row { margin: -6px 0 12px; }
-.root-row .root-ctl { grid-column: 2 / -1; display: inline-flex; align-items: center; gap: 8px; }
-.root-row .root-state { font-size: 12px; color: var(--muted); }
-.root-row .root-state.on { color: var(--danger); font-weight: 600; }
-.root-row button.switch[aria-checked="true"] { background: var(--danger-soft); }
-.root-row button.switch[aria-checked="true"] .knob { background: var(--danger); }
-.g-row.root-row:has(+ .inet-row) { margin-bottom: 4px; }
-.g-row.inet-row { margin: 0 0 12px; }
-.inet-row .root-state.ok { color: var(--ok); font-weight: 600; }
-.inet-row button.switch[aria-checked="true"] { background: var(--ok-soft, var(--accent-soft)); }
+/* Interrupteurs Root / Forward / Internet des cartes (administrateurs) : même grille que les jauges */
+.g-row.sw-row { margin: -6px 0 12px; }
+.g-row.sw-row + .g-row.sw-row { margin-top: -10px; }
+.sw-row .sw-ctl { grid-column: 2 / -1; display: inline-flex; align-items: center; gap: 8px; }
+.sw-row .sw-state { font-size: 12px; color: var(--muted); }
+.sw-row .sw-state.on { color: var(--danger); font-weight: 600; }
+.sw-row button.switch[aria-checked="true"] { background: var(--danger-soft); }
+.sw-row button.switch[aria-checked="true"] .knob { background: var(--danger); }
+.inet-row .sw-state.ok { color: var(--ok); font-weight: 600; }
+.inet-row button.switch[aria-checked="true"] { background: var(--ok-soft); }
 .inet-row button.switch[aria-checked="true"] .knob { background: var(--ok); }
 
 /* Volume de travail (/work) */
