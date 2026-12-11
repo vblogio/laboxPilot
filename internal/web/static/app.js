@@ -3248,9 +3248,9 @@ function hostAddrsTab(ctx) {
 function limitsSection(ctx) {
   const L = me.limits, known = L.hostMemoryMB > 0;
   const mem = h("input", { type: "number", class: "res-in res-max", min: String(L.minMemoryMB), max: String(known ? L.hostMemoryMB : L.maxMemoryMB), step: "256",
-    value: L.setMaxMemoryMB ? String(L.setMaxMemoryMB) : "", placeholder: `auto : ${L.maxMemoryMB}`, "aria-label": "Mémoire maximale (Mo)" });
+    value: L.setMaxMemoryMB ? String(L.setMaxMemoryMB) : "", placeholder: `défaut : ${L.defaultMaxMemoryMB || L.maxMemoryMB}`, "aria-label": "Mémoire maximale (Mo)" });
   const cpus = h("input", { type: "number", class: "res-in res-max", min: String(L.minCPUs), max: String(known ? L.hostCPUs : L.maxCPUs), step: "0.5",
-    value: L.setMaxCPUs ? String(L.setMaxCPUs) : "", placeholder: `auto : ${L.maxCPUs}`, "aria-label": "vCPU maximum" });
+    value: L.setMaxCPUs ? String(L.setMaxCPUs) : "", placeholder: `défaut : ${L.defaultMaxCPUs || L.maxCPUs}`, "aria-label": "vCPU maximum" });
   const send = async (m, c) => {
     ctx.clear();
     try {
@@ -3258,21 +3258,23 @@ function limitsSection(ctx) {
       ctx.notice(`Maximums par instance : ${fmtMB(me.limits.maxMemoryMB)}, ${fmtCPU(me.limits.maxCPUs)} vCPU.`);
       mem.value = me.limits.setMaxMemoryMB ? String(me.limits.setMaxMemoryMB) : "";
       cpus.value = me.limits.setMaxCPUs ? String(me.limits.setMaxCPUs) : "";
-      mem.placeholder = `auto : ${me.limits.autoMaxMemoryMB || me.limits.maxMemoryMB}`;
-      cpus.placeholder = `auto : ${me.limits.autoMaxCPUs || me.limits.maxCPUs}`;
+      mem.placeholder = `défaut : ${me.limits.defaultMaxMemoryMB || me.limits.maxMemoryMB}`;
+      cpus.placeholder = `défaut : ${me.limits.defaultMaxCPUs || me.limits.maxCPUs}`;
     } catch (e) { ctx.error(e.message); }
   };
   return cfgSection("Ressources maximales par instance",
     kv([
       ["Hôte Docker", known ? `${fmtMB(L.hostMemoryMB)}, ${L.hostCPUs} vCPU` : h("span", { class: "muted" }, "inconnu (Docker injoignable ou INFO=0 sur le proxy)")],
       known ? ["Automatique", `${fmtMB(L.autoMaxMemoryMB)} (RAM de l'hôte - 10 %), ${fmtCPU(L.autoMaxCPUs)} vCPU`] : null,
+      L.envMaxMemoryMB || L.envMaxCPUs ? [".env", [L.envMaxMemoryMB ? `INSTANCE_MAX_MEMORY_MB=${L.envMaxMemoryMB}` : null, L.envMaxMemoryMB && L.envMaxCPUs ? " · " : null,
+        L.envMaxCPUs ? `INSTANCE_MAX_CPUS=${L.envMaxCPUs}` : null, h("span", { class: "muted" }, " (remplace l'automatique)")]] : null,
       ["Mémoire maximale", [mem, " Mo"]],
       ["vCPU maximum", cpus],
     ]),
-    h("p", { class: "hint" }, "Vide : automatique. Plafond : le physique de l'hôte. Les maximums bornent la création, la restauration et la modification à chaud "
+    h("p", { class: "hint" }, "Vide : valeur par défaut (INSTANCE_MAX_MEMORY_MB / INSTANCE_MAX_CPUS du .env s'ils sont renseignés, sinon automatique). Plafond : le physique de l'hôte. Les maximums bornent la création, la restauration et la modification à chaud "
       + "des ressources (onglet Ressources) ; les instances existantes au-delà ne sont pas touchées. Effet immédiat, sans redémarrage."),
     me.admin ? h("div", { class: "cfg-actions" },
-      h("button", { onclick: () => send(0, 0) }, "Revenir à l'automatique"),
+      h("button", { onclick: () => send(0, 0) }, "Revenir au défaut"),
       h("button", { class: "primary", onclick: () => send(+mem.value || 0, +cpus.value || 0) }, "Enregistrer")) : null);
 }
 

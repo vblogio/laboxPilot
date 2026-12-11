@@ -45,9 +45,11 @@ type config struct {
 	Images      map[string]string
 	MaxBodyMB   int
 	MaxOutputKB int
-	WorkRoot    string // racine des dossiers de l'hôte montables sur /work ; vide : désactivé
-	BindRoots   string // racines (séparées par :) des dossiers de l'hôte montables en volume supplémentaire ; vide : WorkRoot
-	MaxSnap     int    // snapshots gardés par instance (SNAPSHOT_MAX)
+	WorkRoot    string  // racine des dossiers de l'hôte montables sur /work ; vide : désactivé
+	BindRoots   string  // racines (séparées par :) des dossiers de l'hôte montables en volume supplémentaire ; vide : WorkRoot
+	MaxSnap     int     // snapshots gardés par instance (SNAPSHOT_MAX)
+	MaxInstMem  int     // INSTANCE_MAX_MEMORY_MB : maximum de mémoire par instance (0 : automatique)
+	MaxInstCPUs float64 // INSTANCE_MAX_CPUS : maximum de vCPU par instance (0 : automatique)
 }
 
 func env(key, def string) string {
@@ -79,7 +81,22 @@ func loadConfig() config {
 		WorkRoot:    os.Getenv("WORK_ROOT"),
 		BindRoots:   os.Getenv("BIND_ROOTS"),
 		MaxSnap:     envInt("SNAPSHOT_MAX", instances.DefaultMaxSnapshots),
+		MaxInstMem:  envInt("INSTANCE_MAX_MEMORY_MB", 0),
+		MaxInstCPUs: envFloat("INSTANCE_MAX_CPUS"),
 	}
+}
+
+// envFloat lit un nombre décimal (point ou virgule) ; vide : 0.
+func envFloat(key string) float64 {
+	v := strings.TrimSpace(os.Getenv(key))
+	if v == "" {
+		return 0
+	}
+	f, err := strconv.ParseFloat(strings.Replace(v, ",", ".", 1), 64)
+	if err != nil {
+		fatal(fmt.Errorf("%s invalide (nombre attendu, ex. 4 ou 2.5)", key))
+	}
+	return f
 }
 
 // workOption traduit --work-volume / --work-bind (exclusifs).
@@ -166,6 +183,9 @@ func serve() {
 		fatal(err)
 	}
 	mgr.SetMaxSnapshots(cfg.MaxSnap)
+	if err := mgr.SetDefaultLimits(cfg.MaxInstMem, cfg.MaxInstCPUs); err != nil {
+		fatal(err)
+	}
 	// Installation du systemctl de remplacement dans les conteneurs dont l'image ne l'a pas.
 	mgr.SetRunner(eng, filepath.Join(cfg.DataDir, "boot"))
 	go func() {
@@ -332,6 +352,9 @@ func manager() (*instances.Manager, config) {
 		fatal(err)
 	}
 	m.SetMaxSnapshots(cfg.MaxSnap)
+	if err := m.SetDefaultLimits(cfg.MaxInstMem, cfg.MaxInstCPUs); err != nil {
+		fatal(err)
+	}
 	return m, cfg
 }
 

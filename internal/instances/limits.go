@@ -18,6 +18,8 @@ import (
 // mémoire physique moins HostReservePct % laissés à l'hôte et à laBoxPilot,
 // et tous les vCPU. Un administrateur peut les abaisser ou les relever,
 // jamais au-delà du physique. Réglage dans DATA_DIR/resource-limits.json.
+// Précédence : réglage de l'interface > .env (INSTANCE_MAX_MEMORY_MB,
+// INSTANCE_MAX_CPUS) > automatique.
 
 // HostReservePct : part de la mémoire de l'hôte gardée hors des instances
 // dans le maximum par défaut.
@@ -41,6 +43,12 @@ type ResourceLimits struct {
 	HostCPUs     int     `json:"hostCPUs"`
 	AutoMemoryMB int     `json:"autoMaxMemoryMB"`
 	AutoCPUs     float64 `json:"autoMaxCPUs"`
+	// Valeurs du .env (0 : non renseignées) et maximums appliqués sans réglage
+	// de l'interface (.env, sinon automatique).
+	EnvMemoryMB     int     `json:"envMaxMemoryMB"`
+	EnvCPUs         float64 `json:"envMaxCPUs"`
+	DefaultMemoryMB int     `json:"defaultMaxMemoryMB"`
+	DefaultCPUs     float64 `json:"defaultMaxCPUs"`
 }
 
 type limitsConf struct {
@@ -77,6 +85,22 @@ func (m *Manager) hostInfo(ctx context.Context) (docker.HostInfo, bool) {
 	return info, true
 }
 
+// SetDefaultLimits fixe les maximums lus dans le .env (0 : automatique). Ils
+// remplacent le calcul automatique, plafonnés au physique de l'hôte, et cèdent
+// devant un réglage fait dans l'interface.
+func (m *Manager) SetDefaultLimits(maxMemoryMB int, maxCPUs float64) error {
+	switch {
+	case maxMemoryMB < 0 || (maxMemoryMB > 0 && maxMemoryMB < MinMemoryMB):
+		return fmt.Errorf("INSTANCE_MAX_MEMORY_MB : au moins %d Mo (vide ou 0 : automatique)", MinMemoryMB)
+	case math.IsNaN(maxCPUs) || maxCPUs < 0 || (maxCPUs > 0 && maxCPUs < MinCPUs):
+		return fmt.Errorf("INSTANCE_MAX_CPUS : au moins %g (vide ou 0 : automatique)", float64(MinCPUs))
+	}
+	m.limMu.Lock()
+	m.envMem, m.envCPUs = maxMemoryMB, maxCPUs
+	m.limMu.Unlock()
+	return nil
+}
+
 func (m *Manager) limitsPath() string { return filepath.Join(filepath.Dir(m.file), limitsFile) }
 
 func (m *Manager) readLimitsConf() (limitsConf, error) {
@@ -94,30 +118,37 @@ func (m *Manager) readLimitsConf() (limitsConf, error) {
 	return c, nil
 }
 
-// Limits renvoie les bornes en vigueur. Hôte inconnu : bornes fixes du code.
+// Limits renvoie les bornes en vigueur : réglage de l'interface, sinon .env,
+// sinon automatique (hôte connu) ou bornes fixes du code (hôte inconnu).
+// Toujours plafonnées au physique de l'hôte quand il est connu.
 func (m *Manager) Limits(ctx context.Context) ResourceLimits {
 	l := ResourceLimits{MinMemoryMB: MinMemoryMB, MaxMemoryMB: MaxMemoryMB, MinCPUs: MinCPUs, MaxCPUs: MaxCPUs,
 		MinPids: MinPids, MaxPids: MaxPids}
 	conf, _ := m.readLimitsConf()
 	l.SetMemoryMB, l.SetCPUs = conf.MaxMemoryMB, conf.MaxCPUs
+	m.limMu.Lock()
+	l.EnvMemoryMB, l.EnvCPUs = m.envMem, m.envCPUs
+	m.limMu.Unlock()
+	memCap, cpuCap := math.MaxInt, math.Inf(1)
 	if hi, ok := m.hostInfo(ctx); ok {
 		l.HostMemoryMB, l.HostCPUs = int(hi.MemBytes>>20), hi.CPUs
 		l.AutoMemoryMB = max(MinMemoryMB, l.HostMemoryMB*(100-HostReservePct)/100)
 		l.AutoCPUs = float64(hi.CPUs)
 		l.MaxMemoryMB, l.MaxCPUs = l.AutoMemoryMB, l.AutoCPUs
-		if conf.MaxMemoryMB > 0 {
-			l.MaxMemoryMB = min(conf.MaxMemoryMB, l.HostMemoryMB)
-		}
-		if conf.MaxCPUs > 0 {
-			l.MaxCPUs = min(conf.MaxCPUs, l.AutoCPUs)
-		}
-	} else {
-		if conf.MaxMemoryMB > 0 {
-			l.MaxMemoryMB = conf.MaxMemoryMB
-		}
-		if conf.MaxCPUs > 0 {
-			l.MaxCPUs = conf.MaxCPUs
-		}
+		memCap, cpuCap = l.HostMemoryMB, l.AutoCPUs
+	}
+	if l.EnvMemoryMB > 0 {
+		l.MaxMemoryMB = min(l.EnvMemoryMB, memCap)
+	}
+	if l.EnvCPUs > 0 {
+		l.MaxCPUs = min(l.EnvCPUs, cpuCap)
+	}
+	l.DefaultMemoryMB, l.DefaultCPUs = l.MaxMemoryMB, l.MaxCPUs
+	if conf.MaxMemoryMB > 0 {
+		l.MaxMemoryMB = min(conf.MaxMemoryMB, memCap)
+	}
+	if conf.MaxCPUs > 0 {
+		l.MaxCPUs = min(conf.MaxCPUs, cpuCap)
 	}
 	return l
 }

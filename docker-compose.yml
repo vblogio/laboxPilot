@@ -46,7 +46,10 @@ services:
       OIDC_GROUPS_CLAIM: ${OIDC_GROUPS_CLAIM:-}
       OIDC_NAME: ${OIDC_NAME:-}
       OIDC_LOGOUT: ${OIDC_LOGOUT:-}
-      # Limites : taille d'une requête (Mo), sortie conservée par commande (Ko).
+      # Maximums par instance (Mo, vCPU) ; vide : automatique (RAM hôte - 10 %, tous les vCPU).
+      INSTANCE_MAX_MEMORY_MB: ${INSTANCE_MAX_MEMORY_MB:-}
+      INSTANCE_MAX_CPUS: ${INSTANCE_MAX_CPUS:-}
+      # Limites MCP : corps d'une requête (Mio, borne write_file), sortie gardée par flux pour exec (Kio).
       MAX_BODY_MB: ${MAX_BODY_MB:-8}
       MAX_OUTPUT_KB: ${MAX_OUTPUT_KB:-256}
     volumes:

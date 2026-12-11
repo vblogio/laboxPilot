@@ -34,7 +34,7 @@ Oui, dans l'onglet « Ressources » de la configuration (propriétaire ou admini
 
 ### Quels sont les maximums de ressources par instance ?
 
-Par défaut, la RAM physique de l'hôte Docker moins 10 % et tous ses vCPU. Un administrateur peut les abaisser dans Paramètres › Général (jamais au-delà du physique ; 0 = automatique). Ils s'appliquent à la création, à la restauration et à la modification à chaud ; une instance existante déjà au-delà n'est pas touchée. À la restauration, des ressources de snapshot au-delà des maximums sont signalées et décochées : l'instance garde alors ses ressources actuelles.
+Par défaut, la RAM physique de l'hôte Docker moins 10 % et tous ses vCPU. Le `.env` peut les fixer au lancement (`INSTANCE_MAX_MEMORY_MB` en Mo, `INSTANCE_MAX_CPUS`). Un administrateur peut les changer dans Paramètres › Général, ce qui l'emporte sur le `.env` (jamais au-delà du physique ; vide = revenir au défaut). Ils s'appliquent à la création, à la restauration et à la modification à chaud ; une instance existante déjà au-delà n'est pas touchée. À la restauration, des ressources de snapshot au-delà des maximums sont signalées et décochées : l'instance garde alors ses ressources actuelles.
 
 ### Pourquoi le conteneur est-il « recréé » si souvent ?
 
