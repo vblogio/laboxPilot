@@ -248,6 +248,7 @@ function mcpURL(name) { return `${(me.publicUrl || location.origin).replace(/\/$
 const ROUTES = [
   { path: "/", label: "Instances", icon: "▣", view: viewInstances },
   { path: "/infra", label: "Infra", icon: "⬡", view: viewInfra },
+  { path: "/timeline", label: "Time navigator", icon: "◷", view: viewTimeline },
   { path: "/recordings", label: "Sessions", icon: "◉", view: viewRecordings },
   { path: "/audit", label: "Journal", icon: "☰", view: viewAudit },
 ];
@@ -1970,6 +1971,167 @@ function snapshotsEditor(ctx) {
         + "Au-delà du maximum, les snapshots automatiques les plus anciens sont supprimés ; les manuels jamais. "
         + "Les snapshots restent après la suppression de l'instance (sauf purge) et permettent de la recréer depuis « Nouvelle instance »."),
       h("p", { class: "hint" }, "Couche : place ajoutée par le snapshot sur l'hôte Docker (les couches précédentes sont partagées).")));
+}
+
+// --- Time navigator ------------------------------------------------------------------------------
+/* Frise des snapshots d'une instance. Chaque snapshot enregistre aussi la configuration de
+   l'instance (ressources, ports, volumes, root, routage IP, réseaux, accès Internet) : en
+   choisissant un point, on voit élément par élément ce qui serait remis à l'état du snapshot,
+   puis on restaure en un clic (snapshot automatique de l'état courant avant). Les snapshots pris
+   avant l'enregistrement de la configuration se restaurent en fichiers seulement. */
+
+const TN_KEY = "laboxpilot-timeline-instance";
+
+async function viewTimeline(main) {
+  const items = await api("GET", "/api/instances");
+  const head = h("div", { class: "head" }, h("h1", {}, "Time navigator"), h("div", { class: "spacer" }));
+  main.append(head);
+  if (!items.length) {
+    main.append(h("div", { class: "card empty" }, "Aucune instance."));
+    return;
+  }
+  const want = new URLSearchParams(location.search).get("i") || (() => { try { return localStorage.getItem(TN_KEY); } catch { return null; } })();
+  let inst = items.find((i) => i.name === want) || items[0];
+  const pick = h("select", { class: "tn-pick", "aria-label": "Instance", onchange: () => {
+    inst = items.find((i) => i.name === pick.value);
+    try { localStorage.setItem(TN_KEY, inst.name); } catch { /* stockage indisponible */ }
+    history.replaceState({}, "", `/timeline?i=${encodeURIComponent(inst.name)}`);
+    load(null);
+  } }, items.map((i) => h("option", { value: i.name, selected: i.name === inst.name }, i.name)));
+  head.append(h("span", { class: "muted" }, "Instance"), pick);
+  const frise = h("div", { class: "tn-frise" });
+  const detail = h("div", { class: "tn-detail" });
+  main.append(h("p", { class: "muted hint" }, "Chaque point est un snapshot de l'instance. Choisissez-en un pour voir ce qui serait restauré "
+      + "(système de fichiers et configuration enregistrée), puis restaurez-le en un clic. L'état courant est toujours figé avant."),
+    h("div", { class: "card tn-card" }, frise, h("div", { class: "tn-legend muted" },
+      h("span", {}, h("i", { class: "tn-dot manual" }), "manuel"),
+      h("span", {}, h("i", { class: "tn-dot auto" }), "automatique (avant une recréation)"),
+      h("span", {}, h("i", { class: "tn-dot legacy" }), "fichiers seulement (sans configuration)"),
+      h("span", {}, h("i", { class: "tn-dot now" }), "état actuel"))),
+    detail);
+
+  async function load(select) {
+    frise.replaceChildren(h("div", { class: "muted" }, "Chargement…"));
+    detail.replaceChildren();
+    let r;
+    try { r = await api("GET", `/api/instances/${inst.name}/snapshots`); } catch (e) {
+      frise.replaceChildren(h("div", { class: "err" }, e.message));
+      return;
+    }
+    const list = (r.snapshots || []).slice().sort((a, b) => new Date(a.created) - new Date(b.created));
+    if (!list.length) {
+      frise.replaceChildren(h("div", { class: "muted" }, `Aucun snapshot pour ${inst.name} : prenez-en un depuis Configuration › Snapshots. `
+        + "Un snapshot automatique est aussi pris avant chaque recréation du conteneur."));
+      return;
+    }
+    const pts = list.map((sn) => {
+      const current = (sn.usedBy || []).includes(inst.name);
+      const btn = h("button", { class: "tn-pt", type: "button", title: `${sn.tag}${sn.note ? " · " + sn.note : ""}`, onclick: () => choose(sn, btn) },
+        h("span", { class: "tn-kind" }, sn.kind === "auto" ? "auto" : "manuel"),
+        h("i", { class: "tn-dot " + (!sn.config ? "legacy" : sn.kind === "auto" ? "auto" : "manual") + (current ? " cur" : "") }),
+        h("span", { class: "tn-date" }, shortDate(sn.created)),
+        h("span", { class: "tn-note" }, sn.note || (current ? "en cours" : "")));
+      btn.dataset.ref = sn.ref;
+      return btn;
+    });
+    frise.replaceChildren(h("div", { class: "tn-track" }, h("div", { class: "tn-line" }), pts,
+      h("div", { class: "tn-pt now", title: "Configuration et système de fichiers actuels" },
+        h("span", { class: "tn-kind" }, inst.status === "running" ? "démarrée" : inst.status),
+        h("i", { class: "tn-dot now" }), h("span", { class: "tn-date" }, "Maintenant"), h("span", { class: "tn-note" }, ""))));
+    const sel = pts.find((b) => b.dataset.ref === select) || pts[pts.length - 1];
+    sel.click();
+    sel.scrollIntoView({ block: "nearest", inline: "center" });
+  }
+
+  async function choose(sn, btn) {
+    frise.querySelectorAll(".tn-pt.sel").forEach((b) => b.classList.remove("sel"));
+    btn.classList.add("sel");
+    detail.replaceChildren(h("div", { class: "card muted" }, "Comparaison avec l'état actuel…"));
+    let p;
+    try { p = await api("GET", `/api/instances/${inst.name}/restore-plan?ref=${encodeURIComponent(sn.ref)}`); } catch (e) {
+      detail.replaceChildren(h("div", { class: "banner bad" }, e.message));
+      return;
+    }
+    if (!btn.classList.contains("sel")) return; // autre point choisi entre-temps
+    detail.replaceChildren(restorePanel(inst, sn, p, async (res) => {
+      const items2 = await api("GET", "/api/instances");
+      inst = items2.find((i) => i.name === inst.name) || inst;
+      await load(sn.ref);
+      return res;
+    }));
+  }
+  await load(null);
+}
+
+function restoreStatus(it) {
+  if (it.blocking && it.changed) return h("span", { class: "badge bad" }, "bloquant");
+  if (it.missing) return h("span", { class: "badge warn" }, "supprimé");
+  if (it.ignored) return h("span", { class: "badge" }, "ignoré");
+  if (!it.changed) return h("span", { class: "muted tn-same" }, "identique");
+  if (it.admin && !me.admin) return h("span", { class: "badge warn", title: "Changement réservé aux administrateurs" }, "admin");
+  return h("span", { class: "badge acc" }, "restauré");
+}
+
+function restorePanel(inst, sn, p, done) {
+  const msg = h("div", {});
+  const changed = p.items.filter((it) => it.changed && !it.ignored);
+  const blocking = p.items.filter((it) => it.changed && it.blocking);
+  const needAdmin = !me.admin && p.items.some((it) => it.changed && it.admin);
+  const missing = p.items.filter((it) => it.missing);
+  const recreate = missing.length ? h("input", { type: "checkbox", checked: true }) : null;
+  const start = h("input", { type: "checkbox", checked: inst.status === "running" });
+  const onlyDiff = h("input", { type: "checkbox", checked: false, onchange: () => rows.classList.toggle("only-diff", onlyDiff.checked) });
+  const rows = h("tbody", {}, p.items.map((it) => h("tr", { class: (it.changed && !it.ignored ? "chg" : "same") + (it.blocking && it.changed ? " block" : "") },
+    h("td", { class: "tn-el" }, it.label),
+    h("td", { class: "tn-val" }, it.snapshot),
+    h("td", { class: "tn-val" }, it.current),
+    h("td", { class: "tn-st" }, restoreStatus(it), it.warning ? h("div", { class: "hint" }, it.warning) : null))));
+  const none = changed.length === 0;
+  const go = h("button", { class: "primary", disabled: none || blocking.length > 0 || needAdmin,
+    title: none ? "L'instance est déjà dans cet état" : null, onclick: async () => {
+    const n = changed.length;
+    const ok = await confirmBox(`Restaurer ${inst.name} au ${fmtDate(sn.created)} ?`,
+      (p.full ? `${n} élément${n > 1 ? "s" : ""} remis à l'état du snapshot ${sn.tag}. ` : `Système de fichiers du snapshot ${sn.tag} seulement (configuration actuelle gardée). `)
+      + "L'état courant est d'abord figé dans un snapshot automatique. /work n'est pas touché ; processus et consoles ouvertes sont coupés.", "Restaurer");
+    if (!ok) return;
+    go.disabled = true; go.textContent = "Restauration…";
+    msg.replaceChildren(h("div", { class: "banner" }, "Restauration en cours…"));
+    try {
+      const r = await api("POST", `/api/instances/${inst.name}/restore`, { ref: sn.ref, full: true,
+        recreateNetworks: !!(recreate && recreate.checked), start: start.checked });
+      const rs = r.restore || {};
+      toast(`${inst.name} restaurée au ${fmtDate(sn.created)}`
+        + ((rs.recreated || []).length ? ` · réseau recréé : ${rs.recreated.join(", ")}` : "")
+        + ((rs.skipped || []).length ? ` · ignoré : ${rs.skipped.map((k) => k.replace(/^net:/, "")).join(", ")}` : ""));
+      await done(r);
+    } catch (e) {
+      msg.replaceChildren(h("div", { class: "banner bad" }, e.message));
+      go.disabled = false; go.textContent = "Restaurer ce point";
+    }
+  } }, "Restaurer ce point");
+  return h("div", { class: "card" },
+    h("div", { class: "tn-dh" },
+      h("h2", {}, `Snapshot du ${fmtDate(sn.created)}`),
+      snapKind(sn),
+      p.full ? h("span", { class: "badge ok", title: "Configuration de l'instance enregistrée avec le snapshot" }, "configuration")
+        : h("span", { class: "badge warn", title: "Snapshot pris avant l'enregistrement de la configuration" }, "fichiers seulement"),
+      (sn.usedBy || []).includes(inst.name) ? h("span", { class: "badge ok", title: "Le conteneur actuel tourne sur ce snapshot" }, "en cours") : null,
+      h("div", { class: "spacer" }), h("code", { class: "muted" }, sn.tag)),
+    sn.note ? h("p", { class: "tn-notetext" }, sn.note) : null,
+    h("h4", { class: "tn-h4" }, "Ce qui sera restauré",
+      h("span", { class: "muted tn-count" }, ` · ${changed.length} changement${changed.length > 1 ? "s" : ""} sur ${p.items.length} élément${p.items.length > 1 ? "s" : ""}`),
+      h("label", { class: "inline tn-only" }, onlyDiff, "Changements seulement")),
+    h("div", { class: "tablewrap" }, h("table", { class: "tn-table" },
+      h("thead", {}, h("tr", {}, h("th", {}, "Élément"), h("th", {}, "Dans le snapshot"), h("th", {}, "Actuellement"), h("th", {}, "Restauration"))),
+      rows)),
+    h("ul", { class: "tn-notes hint" }, p.notes.map((n) => h("li", {}, n))),
+    h("div", { class: "tn-opts" },
+      recreate ? h("label", { class: "inline" }, recreate, `Recréer ${missing.length > 1 ? "les réseaux partagés supprimés" : "le réseau partagé supprimé"} (${missing.map((it) => it.key.slice(4)).join(", ")})`) : null,
+      h("label", { class: "inline" }, start, "Démarrer l'instance après restauration")),
+    needAdmin ? h("div", { class: "banner bad" }, "Certains changements (root, routage IP, ports, /work, accès Internet, dossiers de l'hôte) sont réservés aux administrateurs.") : null,
+    blocking.length ? h("div", { class: "banner bad" }, "Restauration impossible en l'état : " + blocking.map((it) => `${it.label} (${it.warning})`).join(" ; ")) : null,
+    msg,
+    h("div", { class: "tn-actions" }, go));
 }
 
 // preset.snapshot : snapshot de départ (clonage) ; preset.from : instance dont reprendre ressources et outils.
