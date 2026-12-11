@@ -102,7 +102,7 @@ Désactivé par défaut, autorisé par un **administrateur** (case « Accès roo
 - **Services (systemctl)** : pas de systemd dans les instances. Les images embarquent à la place [docker-systemctl-replacement](https://github.com/gdraheim/docker-systemctl-replacement) en `/usr/bin/systemctl` (script Python, version figée et vérifiée par SHA-256), qui lit les unit files livrés par les paquets : `systemctl start|stop|restart|status|enable|disable <service>` marche en root pour ssh, nginx, postgresql, redis… sans connaître la commande du démon. `apt install` active (`enable`) les services du paquet comme sur une Debian classique, sans les démarrer : `systemctl start <service>` la première fois.
 - **Relance au démarrage** : avec l'accès root, le processus principal du conteneur est `lbp-boot` en root (sous l'init `tini`, qui récupère les zombies) au lieu de `sleep infinity` en agent. Il lance `systemctl default` (services activés), puis attend ; à l'arrêt du conteneur, `systemctl halt` arrête proprement les services. Aucun processus Python ne reste en mémoire. Les services activés repartent donc après un redémarrage de l'hôte, une recréation (s'ils sont dans l'image) ou la restauration d'un `docker commit`. Un conteneur root créé avant cette fonction garde `sleep infinity` : le recréer (changement de ports, par exemple) ; l'onglet Général de la configuration le signale. Retirer root ne recrée rien : les services activés continuent de repartir.
 - **Recréation** : Docker ne modifie pas les capacités d'un conteneur existant. Autoriser root sur une instance créée sans le recrée, à partir d'un snapshot automatique de son état : `/work`, paquets et `/home/agent` sont conservés (voir « Snapshots »). Retirer root ne recrée rien (les paquets restent, les commandes root sont refusées).
-- **Réseau** : apt a besoin d'un réseau de l'instance dont l'accès Internet est autorisé (vue Infra ; interdit par défaut, voir « Accès Internet par réseau »). Si l'hôte filtre la sortie des instances, autoriser au moins les miroirs Debian/Ubuntu (HTTP 80/HTTPS 443) et le DNS.
+- **Réseau** : apt a besoin de l'accès Internet de l'instance (interrupteur de sa carte ou vue Infra ; interdit par défaut, voir « Accès Internet par instance »). Si l'hôte filtre la sortie des instances, autoriser au moins les miroirs Debian/Ubuntu (HTTP 80/HTTPS 443) et le DNS.
 - **Paquets** : ce qui est installé hors de `/work` vit dans la couche inscriptible du conteneur. Il survit aux recréations (snapshot automatique) mais disparaît avec l'instance, sauf snapshot gardé. Pour un outil commun à toutes les instances, l'ajouter à l'image (`EXTRA_PACKAGES`).
 - **Paquets de base** : la liste est dans l'argument `BASE_PACKAGES` du Dockerfile de l'image ; elle est recopiée, avec `EXTRA_PACKAGES`, dans le label `laboxpilot.packages`, et la version du systemctl dans `laboxpilot.systemctl`. L'onglet Général de la configuration d'instance les affiche (lus sur le conteneur, donc ceux de l'image qui l'a créé). Une image personnalisée (`IMAGE_DEBIAN`/`IMAGE_UBUNTU`) peut poser ces labels elle aussi.
 - **Audit** : `ui:instance.root` (activation, recréation), `ui:console.open` avec `user: root`, `exec` avec `as_root: true`.
@@ -117,22 +117,28 @@ Réservé aux **administrateurs** (onglet « Ports » de la configuration d'inst
 - **Limites** : 32 ports par instance, tcp ou udp, 1 à 65535.
 - **Audit** : `ui:instance.ports` (liste appliquée au format `IP:HÔTE:CONTENEUR/proto`, recréation).
 
-### Réseaux supplémentaires (option)
+### Réseaux (modèle façon segments NSX)
 
-Chaque instance a son réseau bridge isolé `laboxpilot-<nom>`. L'onglet « Réseaux » de la configuration la relie **en plus** à d'autres réseaux gérés par laBoxPilot (label `laboxpilot.managed=true` : réseau isolé d'une autre instance, ou autre réseau portant ce label). `GET /api/networks`, `PUT /api/instances/<nom>/networks`.
+Deux sortes de réseaux, tous des bridges Docker gérés par laBoxPilot (label `laboxpilot.managed=true`) :
+
+- **Réseau propre** `laboxpilot-<nom>` : créé avec l'instance, **réservé à elle**. C'est le seul qui puisse ouvrir l'accès Internet de l'instance (voir plus bas).
+- **Réseau partagé** `lbpnet-<nom>` : objet créé explicitement dans la vue Infra (panneau « Réseaux », bouton « + Nouveau » : nom, sous-réseau IPv4 facultatif de /16 à /29, passerelle = première adresse), **toujours interne** : il ne sert qu'aux échanges entre instances (est-ouest). `POST /api/networks` (`{"name": "back", "subnet": "10.20.0.0/24"}`), `DELETE /api/networks/<réseau>`.
+
+L'onglet « Réseaux » de la configuration d'une instance la branche **en plus** sur des réseaux partagés. `GET /api/networks`, `PUT /api/instances/<nom>/networks`.
 
 - **À chaud** : `docker network connect` / `disconnect`, sans recréer le conteneur. Les réseaux sont enregistrés et rebranchés quand le conteneur est recréé (ports, accès root).
-- **Droits** : un utilisateur ne peut relier une instance qu'aux réseaux isolés de ses propres instances ; un administrateur, à tout réseau géré. Aucun réseau hors laBoxPilot (`bridge`, `host`, réseau Traefik...).
-- **Résolution** : sur un même réseau, les instances se joignent par le nom de leur conteneur (`laboxpilot-<nom>`). Relier deux instances lève l'isolement réseau entre elles.
-- **Suppression** : supprimer une instance détache d'abord de son réseau les instances qui y étaient reliées.
-- **Limites** : 8 réseaux supplémentaires par instance. **Audit** : `ui:instance.networks`.
+- **Réseau propre d'une autre instance** : on ne peut pas y brancher une instance. Les rattachements de ce type faits avant ce modèle restent actifs mais sont signalés (« hérité », dans la vue Infra et l'onglet Réseaux) : pour les remplacer, brancher les instances sur un réseau partagé puis décocher l'ancien rattachement.
+- **Droits** : tout utilisateur crée ses réseaux partagés et y branche ses instances ; il ne voit ni n'utilise ceux des autres comptes. Un administrateur voit et utilise tous les réseaux partagés. Aucun réseau hors laBoxPilot (`bridge`, `host`, réseau Traefik...).
+- **Suppression** : un réseau partagé se supprime quand plus aucune instance n'y est branchée (par son créateur ou un administrateur). Supprimer une instance détache d'abord de son réseau propre les instances qui y étaient reliées (rattachements hérités).
+- **Résolution** : sur un même réseau, les instances se joignent par le nom de leur conteneur (`laboxpilot-<nom>`).
+- **Limites** : 8 réseaux supplémentaires par instance. **Audit** : `ui:instance.networks`, `ui:network.create`, `ui:network.delete`.
 
-### Accès Internet par réseau
+### Accès Internet par instance
 
-Tout réseau créé par laBoxPilot l'est en `internal` : ni passerelle par défaut ni NAT, donc aucune sortie vers Internet (ni vers le LAN). Un administrateur l'autorise ou l'interdit réseau par réseau, par l'interrupteur de la vue Infra (`PUT /api/networks/<réseau>/internet`, `{"allowed": true}`).
+Tout réseau créé par laBoxPilot l'est en `internal` : ni passerelle par défaut ni NAT, donc aucune sortie vers Internet (ni vers le LAN). Un administrateur ouvre ou coupe l'accès Internet d'une instance par l'interrupteur « Internet » de sa carte, ou celui de son réseau propre dans la vue Infra (`PUT /api/networks/laboxpilot-<nom>/internet`, `{"allowed": true}`).
 
-- **Une instance sort sur Internet si l'un de ses réseaux est autorisé** (son réseau propre ou un réseau supplémentaire) : Docker lui donne la route par défaut de ce réseau.
-- **Ports publiés** : Docker ne publie pas de port sur un réseau `internal`. Les ports d'une instance dont aucun réseau n'est autorisé sont inopérants (pastilles barrées dans la vue Infra) ; ils reviennent dès qu'un de ses réseaux est autorisé.
+- **Seul le réseau propre peut être ouvert** : un réseau partagé reste interne (la demande est refusée). Un réseau partagé ou personnalisé déjà autorisé (créé avant ce modèle) est signalé « ⚠ Internet » et son interrupteur ne sert plus qu'à le couper.
+- **Ports publiés** : Docker ne publie pas de port sur un réseau `internal`. Les ports d'une instance dont le réseau propre est interdit sont inopérants (pastilles barrées dans la vue Infra) ; ils reviennent dès qu'il est autorisé.
 - **Bascule** : Docker ne modifie pas l'option `internal` d'un réseau existant. laBoxPilot détache ses conteneurs (instances arrêtées comprises), recrée le réseau avec les mêmes labels et la même plage d'adresses, puis les rattache à chaud dans l'ordre de leurs adresses (l'IPAM de Docker les attribuant dans l'ordre, chacun retrouve en général la sienne ; pas d'adresse fixe, que Docker ne réserve pas pour un conteneur arrêté). Les connexions ouvertes sur ce réseau sont coupées ; en cas d'échec, le réseau d'origine est remis.
 - **Réseaux existants** : ceux créés avant cette fonction gardent leur état (en général autorisé) ; l'interrupteur affiche l'état réel lu dans Docker.
 - **Audit** : `ui:instance.internet` (réseau, état demandé).
