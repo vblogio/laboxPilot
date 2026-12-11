@@ -677,3 +677,6 @@ table.addr-edit, table.addr-found { margin: 4px 0 8px; }
 table.addr-edit th, table.addr-edit td, table.addr-found th, table.addr-found td { padding: 5px 8px; }
 table.addr-edit td:last-child, table.addr-found td:last-child { width: 1%; white-space: nowrap; }
 table.addr-found .num { text-align: right; }
+input.res-in { width: 96px; padding: 4px 7px; display: inline-block; }
+table.tn-new .tn-res { white-space: nowrap; }
+table.tn-new .tn-res input.res-in { width: 82px; padding: 3px 6px; }
