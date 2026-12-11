@@ -75,3 +75,39 @@ func TestLimitsAndSetResources(t *testing.T) {
 		t.Fatalf("automatique : %+v %v", l, err)
 	}
 }
+
+func TestLimitsFromEnv(t *testing.T) {
+	ctx := context.Background()
+	eng := &hostEngine{fakeEngine: &fakeEngine{}, info: docker.HostInfo{CPUs: 8, MemBytes: 16 << 30}}
+	m, _ := Open(t.TempDir(), eng, images)
+	if err := m.SetDefaultLimits(100, 0); err == nil {
+		t.Fatal("mémoire sous le minimum acceptée")
+	}
+	// .env au-delà du physique : plafonné.
+	if err := m.SetDefaultLimits(32768, 12); err != nil {
+		t.Fatal(err)
+	}
+	if l := m.Limits(ctx); l.MaxMemoryMB != 16384 || l.MaxCPUs != 8 {
+		t.Fatalf(".env plafonné : %+v", l)
+	}
+	// .env remplace l'automatique.
+	if err := m.SetDefaultLimits(8192, 4); err != nil {
+		t.Fatal(err)
+	}
+	if l := m.Limits(ctx); l.MaxMemoryMB != 8192 || l.MaxCPUs != 4 || l.DefaultMemoryMB != 8192 || l.EnvCPUs != 4 || l.AutoMemoryMB != 16384*90/100 {
+		t.Fatalf(".env : %+v", l)
+	}
+	// L'interface l'emporte sur le .env, puis on y revient.
+	if l, err := m.SetLimits(ctx, 12288, 6); err != nil || l.MaxMemoryMB != 12288 || l.MaxCPUs != 6 || l.DefaultCPUs != 4 {
+		t.Fatalf("interface > .env : %+v %v", l, err)
+	}
+	if l, _ := m.SetLimits(ctx, 0, 0); l.MaxMemoryMB != 8192 || l.MaxCPUs != 4 {
+		t.Fatalf("retour au .env : %+v", l)
+	}
+	// Hôte inconnu : le .env remplace les bornes fixes.
+	m2, _ := Open(t.TempDir(), &fakeEngine{}, images)
+	_ = m2.SetDefaultLimits(4096, 2)
+	if l := m2.Limits(ctx); l.MaxMemoryMB != 4096 || l.MaxCPUs != 2 {
+		t.Fatalf("hôte inconnu : %+v", l)
+	}
+}

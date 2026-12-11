@@ -381,8 +381,10 @@ type Manager struct {
 	sysErr, sysLatest, sysLatestErr string
 	sysChecked                      time.Time
 	// host : ressources de l'hôte Docker, lues une fois (bornes des ressources).
-	limMu sync.Mutex
-	host  *docker.HostInfo
+	limMu   sync.Mutex
+	host    *docker.HostInfo
+	envMem  int     // INSTANCE_MAX_MEMORY_MB (0 : automatique)
+	envCPUs float64 // INSTANCE_MAX_CPUS (0 : automatique)
 }
 
 // SetWorkRoot autorise les montages de sous-dossiers de dir (chemin absolu sur
