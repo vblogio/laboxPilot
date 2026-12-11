@@ -120,6 +120,10 @@ const ICONS = {
   camera: {"k": "line", "els": [["path", {"d": "M4 8.5c0-1.1.9-2 2-2h2l1.5-2.5h5L16 6.5h2c1.1 0 2 .9 2 2V18c0 1.1-.9 2-2 2H6c-1.1 0-2-.9-2-2z"}], ["circle", {"cx": "12", "cy": "13", "r": "3.5"}]]},
   route: {"k": "line", "els": [["path", {"d": "M4 8h15m-3.5-3.5L19 8l-3.5 3.5"}], ["path", {"d": "M20 16H5m3.5-3.5L5 16l3.5 3.5"}]]},
   globe: {"k": "line", "els": [["circle", {"cx": "12", "cy": "12", "r": "8.5"}], ["path", {"d": "M3.5 12h17M12 3.5c2.4 2.3 3.6 5.1 3.6 8.5s-1.2 6.2-3.6 8.5c-2.4-2.3-3.6-5.1-3.6-8.5s1.2-6.2 3.6-8.5z"}]]},
+  // Boutons des cartes qui ouvrent une fenêtre : configuration (réglages), compose (fichier), assistant.
+  sliders: {"k": "line", "els": [["path", {"d": "M4 7h8.5M17.5 7H20M4 17h2.5M11.5 17H20"}], ["circle", {"cx": "15", "cy": "7", "r": "2.5"}], ["circle", {"cx": "9", "cy": "17", "r": "2.5"}]]},
+  filecode: {"k": "line", "els": [["path", {"d": "M6.5 3.5h7.5l4.5 4.5v11a1.5 1.5 0 0 1-1.5 1.5h-10.5a1.5 1.5 0 0 1-1.5-1.5V5a1.5 1.5 0 0 1 1.5-1.5z"}], ["path", {"d": "m10 11.5-2 2 2 2M14 11.5l2 2-2 2"}]]},
+  bot: {"k": "line", "els": [["rect", {"x": "4.5", "y": "8", "width": "15", "height": "11", "rx": "3"}], ["path", {"d": "M12 4.5V8M9.5 12.5v2M14.5 12.5v2M2.5 12.5v2.5M21.5 12.5v2.5"}]]},
   shield: {"k": "line", "els": [["path", {"d": "M12 3 5 5.8v5.4c0 4.3 2.9 8 7 9.8 4.1-1.8 7-5.5 7-9.8V5.8z"}], ["path", {"d": "m9 12 2.2 2.2L15.5 10"}]]},
   sun: {"k": "fill", "els": [["circle", {"cx": "12", "cy": "12", "r": "4.5"}], ["path", {"d": "M12 2.5v1.5M12 20v1.5M2.5 12H4M20 12h1.5M5.3 5.3l1.05 1.05M17.65 17.65l1.05 1.05M5.3 18.7l1.05-1.05M17.65 6.35l1.05-1.05", "stroke": "currentColor", "stroke-width": "2.5", "stroke-linecap": "round"}]]},
 };
@@ -1471,12 +1475,16 @@ function instanceCard(i, reload) {
       class: "badge net" + (n.startsWith("laboxpilot-") ? " legacy" : ""),
       title: n.startsWith("laboxpilot-") ? `Rattachement hérité au réseau propre de ${n.slice(11)} : à remplacer par un réseau partagé` : `Branché aussi sur le réseau partagé ${n}`,
     }, (n.startsWith("laboxpilot-") ? "⚠ " : "⇄ ") + n))) : null,
+    // Première ligne : boutons qui ouvrent une fenêtre (même taille, icône), Configuration en avant.
+    h("div", { class: "actions win-actions" },
+      h("button", { class: "primary win-btn", title: "Ports, volumes, réseaux, ressources, accès root, routage IP", onclick: () => configDialog(i, reload) },
+        icon("sliders", 16), "Configuration"),
+      h("button", { class: "win-btn", title: "Voir le docker-compose équivalent", onclick: () => composeDialog(i) }, icon("filecode", 16), "Compose"),
+      h("button", { class: "win-btn", title: "Connecter un assistant : configurer un client MCP (Claude, ChatGPT…)", onclick: () => connectDialog(i) }, icon("bot", 16), "Assistant")),
+    // Seconde ligne : actions directes sur l'instance.
     h("div", { class: "actions" },
-      h("button", { class: "primary small", onclick: () => connectDialog(i) }, "Connecter un assistant"),
       me.console && running ? h("button", { class: "small", onclick: () => go(`/console/${i.name}`) }, "Console") : null,
       me.console && running && i.root ? h("button", { class: "small", onclick: () => go(`/console/${i.name}?root=1`) }, "Console root") : null,
-      h("button", { class: "small", title: "Voir le docker-compose équivalent", onclick: () => composeDialog(i) }, "Compose"),
-      h("button", { class: "small", title: "Ports, volumes, réseaux, ressources, accès root", onclick: () => configDialog(i, reload) }, "Configuration"),
       running ? h("button", { class: "small", onclick: act(() => api("POST", `/api/instances/${i.name}/stop`), "Instance arrêtée") }, "Arrêter")
         : h("button", { class: "small", onclick: act(() => api("POST", `/api/instances/${i.name}/start`), "Instance démarrée") }, "Démarrer"),
       h("button", { class: "small danger", onclick: async () => {
