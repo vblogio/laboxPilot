@@ -1244,6 +1244,28 @@ function paintNetAccess(panel, items, nets, refresh, hide, newNet) {
    crayonnés, Excalifont). Le fichier .excalidraw s'ouvre dans Excalidraw et s'importe dans
    Excalicloud. Les petites icônes (appareil photo) ne sont pas reprises. */
 
+/* Largeur des textes dans les polices d'Excalidraw 0.18 et non dans celle de l'écran : Excalidraw
+   rogne à droite un texte plus large que son élément (Excalifont est bien plus large que la police
+   de l'interface). Avance des caractères en 1/1000 em, lue dans les woff2 du paquet
+   @excalidraw/excalidraw 0.18.1 : Excalifont (main levée) et Liberation Sans (Helvetica, classique) ;
+   Cascadia Code est à chasse fixe (0,586 em). Hors table (flèches, symboles) : 1 em, police de secours. */
+const XC_CHARS = " !\"#$%&'()*+,-./0123456789:;<=>?@ABCDEFGHIJKLMNOPQRSTUVWXYZ[\\]^_`abcdefghijklmnopqrstuvwxyz{|}~ ¡¢£¤¥¦§¨©ª«¬®¯°±²³´µ¶·¸¹º»¼½¾¿ÀÁÂÃÄÅÆÇÈÉÊËÌÍÎÏÐÑÒÓÔÕÖ×ØÙÚÛÜÝÞßàáâãäåæçèéêëìíîïðñòóôõö÷øùúûüýþÿ·→←↔«»…–—’‘“”•€œŒ";
+const XC_HAND = [400,314,371,783,721,928,718,218,441,402,525,550,257,411,274,561,664,427,700,608,585,618,640,558,636,629,264,298,550,550,550,466,829,676,761,629,780,707,661,780,573,545,569,613,543,766,632,767,698,768,736,622,857,730,592,786,628,564,832,472,589,497,510,670,600,576,555,504,605,537,497,555,567,244,328,533,225,663,526,600,537,539,412,543,553,548,525,693,591,530,572,504,299,544,669,400,290,489,710,0,656,299,0,600,858,422,649,0,650,600,412,550,0,0,600,0,643,200,600,0,422,668,762,762,868,455,676,676,676,676,676,676,1028,629,707,707,707,707,545,545,545,545,815,632,767,767,767,767,767,550,772,730,730,730,730,564,678,573,542,542,542,542,542,542,909,504,551,551,551,551,244,244,244,244,514,526,561,561,561,561,561,550,617,508,508,508,508,522,568,522,200,0,0,0,649,668,709,702,935,304,267,412,428,522,713,920,1210];
+const XC_SANS = [278,278,355,556,556,889,667,191,333,333,389,584,278,333,278,278,556,556,556,556,556,556,556,556,556,556,278,278,584,584,584,556,1015,667,667,722,722,667,611,778,722,278,500,667,556,833,722,778,667,778,722,667,611,722,667,944,667,667,611,278,278,278,469,556,333,556,556,500,556,556,278,556,556,222,222,500,222,833,556,556,556,556,333,500,278,556,500,722,500,500,500,334,260,334,584,278,333,556,556,556,556,260,556,333,737,370,556,584,737,552,400,549,333,333,333,576,537,278,333,333,365,556,834,834,834,611,667,667,667,667,667,667,1000,722,667,667,667,667,278,278,278,278,722,722,778,778,778,778,778,584,778,722,722,722,722,667,667,611,556,556,556,556,556,556,889,500,556,556,556,556,278,278,278,278,556,556,556,556,556,556,556,549,611,556,556,556,556,500,556,500,278,1000,1000,1000,556,556,1000,556,1000,222,222,333,333,350,556,944,1000];
+const XC_LINE = { 2: 1.15, 3: 1.2, 5: 1.25 }; // hauteur de ligne par police (Helvetica, Cascadia, Excalifont)
+function xcTextWidth(text, fam, fs) {
+  const t = fam === 5 ? XC_HAND : XC_SANS;
+  let u = 0;
+  for (const ch of text) {
+    if (fam === 3) { u += 586; continue; }
+    const k = XC_CHARS.indexOf(ch);
+    u += k >= 0 && t[k] ? t[k] : 1000;
+  }
+  return Math.ceil(u * fs / 1000) + 2;
+}
+// Texte affiché d'un élément SVG, sans les infobulles (<title>) des tspan.
+const svgPlainText = (n) => [...n.childNodes].map((c) => c.nodeType === 3 ? c.data : c.nodeName === "title" ? "" : svgPlainText(c)).join("");
+
 function excalidrawDialog(svgEl) {
   const go = (hand, d) => {
     const doc = excalidrawFromSvg(svgEl, hand);
@@ -1363,15 +1385,25 @@ function excalidrawFromSvg(root, hand) {
         if (!closed) e.backgroundColor = "transparent";
         els.push(e);
       } else if (tag === "text") {
-        const text = el.textContent;
+        const text = svgPlainText(el);
         if (!text.trim()) continue;
-        const b = el.getBBox(), cs = getComputedStyle(el);
-        const e = base(el, "text", b.x, b.y, b.width, b.height);
+        // Boîte recalculée pour la police d'Excalidraw, ancrée comme à l'écran (début, milieu, fin).
+        // Plus large qu'à l'écran, le texte déborderait sur ses voisins : taille de police réduite
+        // pour garder la largeur affichée (jusqu'à 70 %).
+        const b = el.getBBox(), cs = getComputedStyle(el), fam = hand ? 5 : /mono/i.test(cs.fontFamily) ? 3 : 2, lh = XC_LINE[fam];
+        let fs = parseFloat(cs.fontSize) || 12, w = xcTextWidth(text, fam, fs);
+        if (w > b.width + 2) {
+          fs = Math.round(fs * Math.max(0.7, b.width / w) * 2) / 2;
+          w = xcTextWidth(text, fam, fs);
+        }
+        const th = fs * lh, anchor = cs.textAnchor;
+        const x = anchor === "end" ? b.x + b.width - w : anchor === "middle" ? b.x + (b.width - w) / 2 : b.x;
+        const e = base(el, "text", x, b.y + (b.height - th) / 2, w, th);
         Object.assign(e, {
           strokeColor: e.backgroundColor === "transparent" ? "#1e1e1e" : e.backgroundColor, backgroundColor: "transparent", strokeStyle: "solid",
-          text, originalText: text, fontSize: parseFloat(cs.fontSize) || 12,
-          fontFamily: hand ? 5 : /mono/i.test(cs.fontFamily) ? 3 : 2,
-          textAlign: "left", verticalAlign: "top", containerId: null, autoResize: true, lineHeight: 1.25,
+          text, originalText: text, fontSize: fs, fontFamily: fam,
+          textAlign: anchor === "end" ? "right" : anchor === "middle" ? "center" : "left",
+          verticalAlign: "top", containerId: null, autoResize: true, lineHeight: lh,
         });
         els.push(e);
       }
