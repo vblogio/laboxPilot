@@ -303,6 +303,11 @@ const (
 	InstanceLabel = "laboxpilot.instance"
 )
 
+// SharedPrefix préfixe le nom Docker des réseaux partagés (jamais confondu
+// avec le réseau propre laboxpilot-<instance> d'une instance). Le compte
+// propriétaire d'un réseau partagé est dans le label OwnerLabel.
+const SharedPrefix = "lbpnet-"
+
 // MaxNetworks borne le nombre de réseaux supplémentaires par instance.
 const MaxNetworks = 8
 
@@ -915,6 +920,11 @@ func (m *Manager) Remove(ctx context.Context, name string, purge bool) error {
 type ManagedNetwork struct {
 	Name     string `json:"name"`
 	Instance string `json:"instance,omitempty"` // instance dont c'est le réseau isolé ; vide : autre réseau géré
+	// Shared : réseau partagé (segment créé à part, auquel se branchent des
+	// instances) ; Owner : compte qui l'a créé ; Subnet : plage IPv4.
+	Shared bool   `json:"shared,omitempty"`
+	Owner  string `json:"owner,omitempty"`
+	Subnet string `json:"subnet,omitempty"`
 	// Internet : sortie autorisée (bridge avec passerelle et NAT) ; faux :
 	// réseau internal (ni sortie, ni ports publiés par Docker sur ce réseau).
 	Internet bool `json:"internet"`
@@ -928,7 +938,8 @@ func (m *Manager) ManagedNetworks(ctx context.Context) ([]ManagedNetwork, error)
 	}
 	out := make([]ManagedNetwork, 0, len(nets))
 	for _, n := range nets {
-		out = append(out, ManagedNetwork{Name: n.Name, Instance: n.Labels[InstanceLabel], Internet: !n.Internal})
+		out = append(out, ManagedNetwork{Name: n.Name, Instance: n.Labels[InstanceLabel], Internet: !n.Internal,
+			Shared: n.Labels[InstanceLabel] == "", Owner: n.Labels[OwnerLabel], Subnet: n.Subnet})
 	}
 	sort.Slice(out, func(a, b int) bool { return out[a].Name < out[b].Name })
 	return out, nil
@@ -957,9 +968,10 @@ func (m *Manager) SetNetworks(ctx context.Context, name string, nets []string) (
 	if err != nil {
 		return Instance{}, err
 	}
-	known := map[string]bool{}
+	known, owned := map[string]bool{}, map[string]string{}
 	for _, n := range managed {
 		known[n.Name] = true
+		owned[n.Name] = n.Instance
 	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -968,8 +980,16 @@ func (m *Manager) SetNetworks(ctx context.Context, name string, nets []string) (
 	}
 	i := m.find(name)
 	for _, n := range want {
-		if !known[n] && !slices.Contains(i.Networks, n) {
+		if slices.Contains(i.Networks, n) {
+			continue // rattachement existant : gardé tel quel
+		}
+		if !known[n] {
 			return *i, invalid("réseau %q : pas un réseau géré par laBoxPilot", n)
+		}
+		// Le réseau propre d'une instance lui est réservé : relier des
+		// instances passe par un réseau partagé.
+		if o := owned[n]; o != "" {
+			return *i, invalid("réseau %q : réseau propre de l'instance %s, réservé à elle ; utiliser un réseau partagé", n, o)
 		}
 	}
 	cn := ContainerName(name)
@@ -1037,6 +1057,11 @@ func (m *Manager) SetInternet(ctx context.Context, network string, allowed bool)
 		return ManagedNetwork{}, invalid("réseau %q : pas un réseau géré par laBoxPilot", network)
 	}
 	mn := ManagedNetwork{Name: network, Instance: info.Labels[InstanceLabel], Internet: !info.Internal}
+	// L'accès Internet ne s'ouvre que sur le réseau propre d'une instance ; un
+	// réseau partagé reste interne (on peut seulement couper un accès hérité).
+	if allowed && mn.Instance == "" && !mn.Internet {
+		return mn, invalid("réseau %q : réseau partagé, toujours interne ; l'accès Internet s'ouvre sur le réseau propre de l'instance", network)
+	}
 	if mn.Internet == allowed {
 		return mn, nil
 	}
@@ -1109,4 +1134,91 @@ func (m *Manager) SetInternet(ctx context.Context, network string, allowed bool)
 	}
 	mn.Internet = allowed
 	return mn, nil
+}
+
+// sharedNameRe : nom court d'un réseau partagé (comme un nom d'instance).
+var sharedNameRe = nameRe
+
+// SharedNetworkOptions décrit un réseau partagé à créer.
+type SharedNetworkOptions struct {
+	Name   string // nom court ; le réseau Docker s'appelle SharedPrefix+Name
+	Subnet string // plage IPv4 (ex. 10.20.0.0/24) ; vide : choisie par Docker
+	Owner  string // compte propriétaire
+}
+
+// CreateSharedNetwork crée un réseau partagé : un bridge géré par laBoxPilot,
+// propre à aucune instance, auquel les instances se branchent (SetNetworks).
+// Toujours interne (sans passerelle ni NAT) : il ne sert qu'aux échanges entre
+// instances ; l'accès Internet passe par le réseau propre de chaque instance.
+func (m *Manager) CreateSharedNetwork(ctx context.Context, o SharedNetworkOptions) (ManagedNetwork, error) {
+	name := strings.TrimPrefix(strings.TrimSpace(o.Name), SharedPrefix)
+	if !sharedNameRe.MatchString(name) {
+		return ManagedNetwork{}, invalid("nom de réseau %q : lettres minuscules, chiffres et tirets, 1 à 32 caractères, commençant par une lettre", o.Name)
+	}
+	spec := docker.NetworkSpec{Name: SharedPrefix + name, Internal: true,
+		Labels: map[string]string{ManagedLabel: "true", OwnerLabel: o.Owner}}
+	if o.Owner == "" {
+		delete(spec.Labels, OwnerLabel)
+	}
+	subnet := strings.TrimSpace(o.Subnet)
+	if subnet != "" {
+		p, err := netip.ParsePrefix(subnet)
+		if err != nil || !p.Addr().Is4() {
+			return ManagedNetwork{}, invalid("sous-réseau %q : notation CIDR IPv4 attendue (ex. 10.20.0.0/24)", subnet)
+		}
+		if p.Bits() < 16 || p.Bits() > 29 {
+			return ManagedNetwork{}, invalid("sous-réseau %q : masque entre /16 et /29", subnet)
+		}
+		if p.Masked() != p {
+			return ManagedNetwork{}, invalid("sous-réseau %q : adresse de réseau attendue (%s)", subnet, p.Masked())
+		}
+		subnet = p.String()
+		spec.IPAM = []docker.IPAMPool{{Subnet: subnet, Gateway: p.Addr().Next().String()}}
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	managed, err := m.ManagedNetworks(ctx)
+	if err != nil {
+		return ManagedNetwork{}, err
+	}
+	if slices.ContainsFunc(managed, func(n ManagedNetwork) bool { return n.Name == spec.Name }) {
+		return ManagedNetwork{}, invalid("le réseau %s existe déjà", spec.Name)
+	}
+	if err := m.eng.CreateNetwork(ctx, spec); err != nil {
+		return ManagedNetwork{}, err
+	}
+	return ManagedNetwork{Name: spec.Name, Shared: true, Owner: o.Owner, Subnet: subnet}, nil
+}
+
+// RemoveSharedNetwork supprime un réseau partagé que plus aucun conteneur
+// n'utilise (instances arrêtées comprises).
+func (m *Manager) RemoveSharedNetwork(ctx context.Context, network string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	info, err := m.eng.InspectNetwork(ctx, network)
+	if err != nil {
+		if docker.IsNotFound(err) {
+			return invalid("réseau %q introuvable", network)
+		}
+		return err
+	}
+	if info.Labels[ManagedLabel] != "true" || info.Labels[InstanceLabel] != "" {
+		return invalid("réseau %q : pas un réseau partagé géré par laBoxPilot", network)
+	}
+	var users []string
+	for _, i := range m.list {
+		if slices.Contains(i.Networks, network) {
+			users = append(users, i.Name)
+		}
+	}
+	for _, c := range info.Members {
+		if n := strings.TrimPrefix(c.Name, "laboxpilot-"); !slices.Contains(users, n) {
+			users = append(users, n)
+		}
+	}
+	if len(users) > 0 {
+		sort.Strings(users)
+		return invalid("réseau %s encore utilisé par : %s", network, strings.Join(users, ", "))
+	}
+	return m.eng.RemoveNetwork(ctx, network)
 }

@@ -118,6 +118,7 @@ const ICONS = {
   key: {"k": "line", "els": [["circle", {"cx": "8", "cy": "15", "r": "4.5"}], ["path", {"d": "m11.2 11.8 8.3-8.3M16.5 6.5l2.5 2.5M14.5 8.5l2 2"}]]},
   trash: {"k": "line", "els": [["path", {"d": "M4.5 6.5h15M9.5 6.5V4.5h5v2M6.5 6.5l.9 12.2c.1 1 .9 1.8 1.9 1.8h5.4c1 0 1.8-.8 1.9-1.8l.9-12.2M10 10.5v6M14 10.5v6"}]]},
   camera: {"k": "line", "els": [["path", {"d": "M4 8.5c0-1.1.9-2 2-2h2l1.5-2.5h5L16 6.5h2c1.1 0 2 .9 2 2V18c0 1.1-.9 2-2 2H6c-1.1 0-2-.9-2-2z"}], ["circle", {"cx": "12", "cy": "13", "r": "3.5"}]]},
+  globe: {"k": "line", "els": [["circle", {"cx": "12", "cy": "12", "r": "8.5"}], ["path", {"d": "M3.5 12h17M12 3.5c2.4 2.3 3.6 5.1 3.6 8.5s-1.2 6.2-3.6 8.5c-2.4-2.3-3.6-5.1-3.6-8.5s1.2-6.2 3.6-8.5z"}]]},
   shield: {"k": "line", "els": [["path", {"d": "M12 3 5 5.8v5.4c0 4.3 2.9 8 7 9.8 4.1-1.8 7-5.5 7-9.8V5.8z"}], ["path", {"d": "m9 12 2.2 2.2L15.5 10"}]]},
   sun: {"k": "fill", "els": [["circle", {"cx": "12", "cy": "12", "r": "4.5"}], ["path", {"d": "M12 2.5v1.5M12 20v1.5M2.5 12H4M20 12h1.5M5.3 5.3l1.05 1.05M17.65 17.65l1.05 1.05M5.3 18.7l1.05-1.05M17.65 6.35l1.05-1.05", "stroke": "currentColor", "stroke-width": "2.5", "stroke-linecap": "round"}]]},
 };
@@ -612,8 +613,9 @@ function xnetColors(items) {
 
 // Accès Internet des réseaux (nom → autorisé), d'après l'état Docker renvoyé avec chaque instance.
 // Un réseau internal n'a ni passerelle ni NAT : seuls les réseaux autorisés sont reliés à Internet.
-function netAccess(items) {
+function netAccess(items, nets) {
   const m = new Map();
+  for (const n of nets || []) m.set(n.name, !!n.internet);
   for (const i of items) for (const [n, ok] of Object.entries(i.internet || {})) m.set(n, ok);
   return m;
 }
@@ -724,7 +726,7 @@ function paintInfraGauges(ref) {
 
 // Construit le schéma pour une largeur disponible (instances sur plusieurs rangées au besoin) ;
 // renvoie le SVG et les références des éléments vivants.
-function infraDiagram(items, avail, snaps) {
+function infraDiagram(items, avail, snaps, nets) {
   const { PAD, CP, CW, GAP, PILL, MAXPILLS, CH, TRUNK } = INFRA;
   const refs = new Map(); // instance → { inst, ram, cpu, exec, dot }
   const ax = PAD + 16, aw = CP; // laBoxPilot, en haut à gauche du cadre de l'hôte
@@ -735,7 +737,7 @@ function infraDiagram(items, avail, snaps) {
   const TX = W - PAD - 18; // descente de la sortie Internet (NAT), à droite des rangées
   const HY = 92; // haut du cadre de l'hôte
   const LY = HY + 18; // haut de laBoxPilot
-  const rows = [], xc = xnetColors(items), acc = netAccess(items);
+  const rows = [], xc = xnetColors(items), acc = netAccess(items, nets);
   let top = LY + 68 + 22;
   for (let k = 0; k < Math.max(items.length, 1); k += cols) {
     const row = items.slice(k, k + cols);
@@ -867,11 +869,11 @@ function infraNetZone(root, r, x0, x1, tx) {
     const y = r.sharedY + k * LANE, others = ln.all.filter((n) => !ln.members.includes(r.items.find((i) => i.name === n)));
     const ok = r.acc.get(ln.name) === true;
     bars.append(svg("g", { class: "netbar" + (ok ? "" : " closed"), "data-xc": ln.color },
-      svgTip(`Réseau ${ln.name}${ln.owner ? ` (réseau propre de ${ln.owner}, rejoint par d'autres instances)` : " (réseau géré partagé)"}\n`
+      svgTip(`Réseau ${ln.name}${ln.owner ? ` (réseau propre de ${ln.owner}, rejoint par d'autres instances : rattachement hérité, à remplacer par un réseau partagé)` : " (réseau partagé, toujours interne)"}\n`
         + `Accès Internet : ${ok ? "autorisé (NAT)" : r.acc.get(ln.name) === false ? "interdit (internal)" : "inconnu"}\n`
         + `Instances reliées : ${ln.all.join(", ")}\nConnexions par l'onglet Réseaux de la configuration d'instance`),
       svg("rect", { x: x0 - 22, y, width: x1 - x0 + 22, height: 22, rx: 11 })));
-    labels.append(svgText(x0 - 8, y + 15, clip(`${ln.name} · ${netState(r.acc, ln.name)} · ${ln.owner ? `propre à ${ln.owner}` : "partagé"}`
+    labels.append(svgText(x0 - 8, y + 15, clip(`${ln.name} · ${netState(r.acc, ln.name)} · ${ln.owner ? `propre à ${ln.owner} · ⚠ hérité` : "partagé"}`
       + (others.length ? ` · aussi : ${others.join(", ")}` : ""), 64), "t-netbar", { "data-xc": ln.color }));
   });
   return labels;
@@ -1035,22 +1037,22 @@ async function viewInfra(main) {
   const conn = h("span", { class: "conn", title: "Suivi en direct du journal : schéma redessiné à chaque action sur une instance" });
   const box = h("div", { class: "infra-box" });
   const netPanel = h("section", { class: "net-access" });
-  // Panneau des accès Internet : masquable, état gardé dans le navigateur ; le schéma reprend la largeur.
+  // Panneau Réseaux : masquable, état gardé dans le navigateur ; le schéma reprend la largeur.
   const wrap = h("div", { class: "infra-wrap" + (netPanelHidden() ? " no-side" : "") }, box, netPanel);
-  const sideBtn = h("button", { class: "small", onclick: () => setSide(wrap.classList.contains("no-side")) }, "Accès Internet");
+  const sideBtn = h("button", { class: "small", onclick: () => setSide(wrap.classList.contains("no-side")) }, "Réseaux");
   const setSide = (show) => {
     wrap.classList.toggle("no-side", !show);
     sideBtn.setAttribute("aria-pressed", String(show));
-    sideBtn.title = show ? "Masquer le panneau des accès Internet" : "Afficher le panneau des accès Internet";
+    sideBtn.title = show ? "Masquer le panneau Réseaux" : "Afficher le panneau Réseaux (réseaux partagés, accès Internet)";
     try { localStorage.setItem(NETPANEL_KEY, show ? "0" : "1"); } catch { /* stockage indisponible */ }
     window.dispatchEvent(new Event("resize")); // redessin : nombre de colonnes selon la nouvelle largeur
   };
   sideBtn.setAttribute("aria-pressed", String(!netPanelHidden()));
-  sideBtn.title = netPanelHidden() ? "Afficher le panneau des accès Internet" : "Masquer le panneau des accès Internet";
+  sideBtn.title = netPanelHidden() ? "Afficher le panneau Réseaux (réseaux partagés, accès Internet)" : "Masquer le panneau Réseaux";
   main.append(h("div", { class: "head" }, h("h1", {}, "Infra"), h("div", { class: "spacer" }), conn, sideBtn,
     h("button", { class: "small", title: "Télécharger le schéma au format .excalidraw (Excalidraw, Excalicloud)",
       onclick: () => { const el = box.querySelector("svg.infra"); if (el) excalidrawDialog(el); } }, "Exporter en Excalidraw")),
-    h("p", { class: "muted hint" }, "Instances, réseaux (propres et supplémentaires), ports publiés vers l'hôte, volumes de travail et snapshots, en direct. Survolez un élément pour le détail."),
+    h("p", { class: "muted hint" }, "Instances, réseaux (propres et partagés), ports publiés vers l'hôte, volumes de travail et snapshots, en direct. Survolez un élément pour le détail."),
     wrap,
     h("div", { class: "infra-legend muted" },
       h("span", {}, h("i", { class: "lg exec" }), "docker exec (clignote à chaque appel MCP)"),
@@ -1066,8 +1068,10 @@ async function viewInfra(main) {
       h("span", {}, h("i", { class: "lg port off" }), "port publié inopérant (aucun réseau autorisé)"),
       h("span", {}, h("i", { class: "lg xnet" }), "réseau partagé, une couleur par réseau")));
   let refs = new Map(), sig = "", hostDrawn = false;
+  const newNet = sharedNetForm(() => { sig = ""; return reload(); });
   async function reload() {
-    const [items, sl] = await Promise.all([api("GET", "/api/instances"), api("GET", "/api/snapshots").catch(() => null)]);
+    const [items, sl, nets] = await Promise.all([api("GET", "/api/instances"), api("GET", "/api/snapshots").catch(() => null),
+      api("GET", "/api/networks").catch(() => null)]);
     // Snapshots par instance, du plus récent au plus ancien.
     const snaps = new Map();
     for (const sn of (sl && sl.snapshots) || []) {
@@ -1078,14 +1082,15 @@ async function viewInfra(main) {
     // Redessin complet seulement si la topologie change ; sinon mise à jour en place.
     const s = JSON.stringify(items.map((i) => [i.name, i.status, i.distro, i.image, i.pids, i.root, i.memoryMB, i.cpus, i.ports, i.work, i.networks, i.mounts, i.internet,
       (snaps.get(i.name) || []).map((sn) => sn.ref + (sn.note || ""))]))
+      + JSON.stringify((nets || []).map((n) => [n.name, n.internet, n.subnet]))
       + (gauges.host ? `${gauges.host.cpus}/${gauges.host.memMB}` : "");
     if (s === sig) return;
     sig = s;
     hostDrawn = !!gauges.host;
-    const d = infraDiagram(items, box.clientWidth || 1200, snaps);
+    const d = infraDiagram(items, box.clientWidth || 1200, snaps, nets);
     refs = d.refs;
     box.replaceChildren(d.el);
-    paintNetAccess(netPanel, items, () => { sig = ""; return reload(); }, () => setSide(false));
+    paintNetAccess(netPanel, items, nets, () => { sig = ""; return reload(); }, () => setSide(false), newNet);
   }
   await reload();
   if (!main.isConnected) return;
@@ -1094,7 +1099,7 @@ async function viewInfra(main) {
   const onResize = debounce(() => { sig = ""; again(); }, 200); // nombre de colonnes selon la largeur
   window.addEventListener("resize", onResize);
   const stopBeats = followBeats(conn, (e) => {
-    if (e.tool.startsWith("ui:instance.") || e.tool.startsWith("ui:snapshot.")) again();
+    if (e.tool.startsWith("ui:instance.") || e.tool.startsWith("ui:snapshot.") || e.tool.startsWith("ui:network.")) again();
     else if (isMcpEvent(e)) {
       beats.last.set(e.instance, e);
       const ref = refs.get(e.instance);
@@ -1113,45 +1118,117 @@ function netPanelHidden() {
   try { return localStorage.getItem(NETPANEL_KEY) === "1"; } catch { return false; }
 }
 
-// Accès Internet par réseau : un interrupteur par réseau dessiné (administrateurs ; lecture seule
-// sinon). Docker ne change pas l'option internal d'un réseau existant : laBoxPilot le recrée (même
-// plage) et y rattache ses conteneurs à chaud, dans l'ordre de leurs adresses.
-function paintNetAccess(panel, items, refresh, hide) {
-  const acc = netAccess(items), names = [...new Set(items.flatMap((i) => [`laboxpilot-${i.name}`, ...(i.networks || [])]))].sort();
-  const members = (n) => items.filter((i) => `laboxpilot-${i.name}` === n || (i.networks || []).includes(n));
-  const rows = names.map((n) => {
-    const ok = acc.get(n) === true, known = acc.has(n), m = members(n), owner = items.find((i) => `laboxpilot-${i.name}` === n);
-    const sw = h("button", { class: "switch", role: "switch", "aria-checked": String(ok), "aria-label": `Accès Internet de ${n}`,
-      disabled: !me.admin || !known, title: !me.admin ? "Réservé aux administrateurs" : known ? (ok ? "Interdire l'accès Internet" : "Autoriser l'accès Internet") : "État inconnu (Docker n'a pas répondu)",
-      onclick: async () => {
-        const list = m.map((i) => i.name).join(", ") || "aucune instance";
-        // Instances dont les ports publiés ne marcheront plus : plus aucun réseau autorisé une fois celui-ci fermé.
-        const lost = ok ? m.filter((i) => (i.ports || []).length && ![`laboxpilot-${i.name}`, ...(i.networks || [])].some((x) => x !== n && acc.get(x) === true)) : [];
-        const go = await confirmBox(ok ? "Interdire l'accès Internet" : "Autoriser l'accès Internet",
-          `${ok ? "Couper" : "Ouvrir"} l'accès Internet du réseau ${n} (instances : ${list}) ? Le réseau est recréé avec la même plage d'adresses, `
-          + "ses conteneurs y sont rattachés à chaud (adresses en général conservées) ; les connexions ouvertes sur ce réseau sont coupées.",
-          ok ? "Interdire" : "Autoriser",
-          lost.length ? { node: h("p", { class: "warn-box" }, `Ports publiés inopérants ensuite pour ${lost.map((i) => i.name).join(", ")} : `
-            + "Docker ne publie pas de port sur un réseau sans accès Internet (internal).") } : null);
-        if (!go) return;
-        sw.disabled = true;
-        try {
-          await api("PUT", `/api/networks/${encodeURIComponent(n)}/internet`, { allowed: !ok });
-          toast(`${n} : accès Internet ${ok ? "interdit" : "autorisé"}`);
-          await refresh();
-        } catch (e) { toast(e.message); sw.disabled = false; }
-      } }, h("span", { class: "knob" }));
-    return h("div", { class: "net-acc-row" }, sw,
-      h("span", { class: "net-main" }, h("code", {}, n),
-        h("span", { class: "hint" }, (owner ? `réseau propre de ${owner.name}` : "réseau géré partagé")
-          + (m.length > (owner ? 1 : 0) ? ` · reliées : ${m.map((i) => i.name).join(", ")}` : ""))),
-      h("span", { class: "badge " + (ok ? "ok" : known ? "" : "warn") }, ok ? "autorisé" : known ? "interdit" : "inconnu"));
+// Modèle façon segments NSX : chaque instance a son réseau propre, réservé à elle, seul à pouvoir
+// ouvrir l'accès Internet (interdit par défaut). Les réseaux partagés, créés dans la vue Infra, sont
+// toujours internes : ils ne servent qu'aux échanges entre instances (est-ouest).
+// Bascule de l'accès Internet (administrateurs) : Docker ne change pas l'option internal d'un
+// réseau existant, laBoxPilot le recrée (même plage) et y rattache ses conteneurs à chaud, dans
+// l'ordre de leurs adresses. Renvoie vrai si la bascule a eu lieu.
+async function askInternet(n, ok, m, acc) {
+  const list = m.map((i) => i.name).join(", ") || "aucune instance";
+  // Instances dont les ports publiés ne marcheront plus : plus aucun réseau autorisé une fois celui-ci fermé.
+  const lost = ok ? m.filter((i) => (i.ports || []).length && ![`laboxpilot-${i.name}`, ...(i.networks || [])].some((x) => x !== n && acc.get(x) === true)) : [];
+  const go = await confirmBox(ok ? "Interdire l'accès Internet" : "Autoriser l'accès Internet",
+    `${ok ? "Couper" : "Ouvrir"} l'accès Internet du réseau ${n} (instances : ${list}) ? Le réseau est recréé avec la même plage d'adresses, `
+    + "ses conteneurs y sont rattachés à chaud (adresses en général conservées) ; les connexions ouvertes sur ce réseau sont coupées.",
+    ok ? "Interdire" : "Autoriser",
+    lost.length ? { node: h("p", { class: "warn-box" }, `Ports publiés inopérants ensuite pour ${lost.map((i) => i.name).join(", ")} : `
+      + "Docker ne publie pas de port sur un réseau sans accès Internet (internal).") } : null);
+  if (!go) return false;
+  await api("PUT", `/api/networks/${encodeURIComponent(n)}/internet`, { allowed: !ok });
+  toast(`${n} : accès Internet ${ok ? "interdit" : "autorisé"}`);
+  return true;
+}
+
+// shared : réseau partagé, toujours interne ; l'interrupteur ne sert qu'à couper un accès hérité.
+function netSwitch(n, ok, known, m, acc, refresh, shared) {
+  const locked = shared && !ok;
+  const sw = h("button", { class: "switch", role: "switch", "aria-checked": String(ok), "aria-label": `Accès Internet de ${n}`,
+    disabled: !me.admin || !known || locked,
+    title: locked ? "Réseau partagé : toujours interne (l'accès Internet passe par le réseau propre de chaque instance)"
+      : !me.admin ? "Accès Internet : réservé aux administrateurs" : known ? (ok ? "Interdire l'accès Internet" : "Autoriser l'accès Internet") : "État inconnu (Docker n'a pas répondu)",
+    onclick: async () => {
+      sw.disabled = true;
+      try { if (await askInternet(n, ok, m, acc)) { await refresh(); return; } } catch (e) { toast(e.message); }
+      sw.disabled = false;
+    } }, h("span", { class: "knob" }));
+  return sw;
+}
+
+const netBadge = (ok, known, shared) => h("span", { class: "badge " + (ok ? (shared ? "warn" : "ok") : known ? "" : "warn"),
+  title: ok && shared ? "Accès Internet hérité d'avant les réseaux partagés : à couper" : "" }, ok ? (shared ? "⚠ Internet" : "Internet") : known ? "interne" : "inconnu");
+
+// Formulaire de création d'un réseau partagé (gardé entre deux redessins du panneau).
+function sharedNetForm(refresh) {
+  const err = h("p", { class: "err hidden" });
+  const name = h("input", { placeholder: "nom (ex. back)", maxlength: "32", "aria-label": "Nom du réseau", autocomplete: "off" });
+  const subnet = h("input", { placeholder: "sous-réseau facultatif (ex. 10.20.0.0/24)", "aria-label": "Sous-réseau", autocomplete: "off" });
+  const prev = h("code", { class: "muted" }, "lbpnet-…");
+  name.addEventListener("input", () => { prev.textContent = "lbpnet-" + (name.value.trim() || "…"); });
+  const form = h("form", { class: "net-new hidden" },
+    h("div", { class: "net-new-line" }, name, prev), subnet,
+    h("p", { class: "hint" }, "Toujours interne : échanges entre instances seulement."),
+    err,
+    h("div", { class: "cfg-actions" },
+      h("button", { type: "button", class: "small", onclick: () => { form.classList.add("hidden"); err.classList.add("hidden"); } }, "Annuler"),
+      h("button", { type: "submit", class: "small primary" }, "Créer")));
+  form.addEventListener("submit", async (ev) => {
+    ev.preventDefault();
+    err.classList.add("hidden");
+    try {
+      const n = await api("POST", "/api/networks", { name: name.value.trim(), subnet: subnet.value.trim() });
+      toast(`Réseau ${n.name} créé`);
+      name.value = subnet.value = ""; prev.textContent = "lbpnet-…";
+      form.classList.add("hidden");
+      await refresh();
+    } catch (e) { err.textContent = e.message; err.classList.remove("hidden"); }
   });
-  panel.replaceChildren(h("div", { class: "net-access-head" }, h("h2", {}, "Accès Internet des réseaux"),
+  return { form, open: () => { form.classList.remove("hidden"); name.focus(); } };
+}
+
+function paintNetAccess(panel, items, nets, refresh, hide, newNet) {
+  const acc = netAccess(items, nets);
+  const members = (n) => items.filter((i) => `laboxpilot-${i.name}` === n || (i.networks || []).includes(n));
+  // Réseaux partagés : ceux que l'API renvoie, plus ceux reliés à une instance visible (droits).
+  const shared = new Map();
+  for (const n of nets || []) if (n.shared) shared.set(n.name, n);
+  for (const i of items) for (const n of i.networks || []) if (!n.startsWith("laboxpilot-") && !shared.has(n)) shared.set(n, { name: n, shared: true });
+  const sharedRows = [...shared.values()].sort((a, b) => a.name.localeCompare(b.name)).map((n) => {
+    const ok = acc.get(n.name) === true, known = acc.has(n.name), m = members(n.name);
+    const del = n.usable && !m.length ? h("button", { class: "small danger icon-del", title: `Supprimer ${n.name}`, "aria-label": `Supprimer ${n.name}`,
+      onclick: async () => {
+        if (!(await confirmBox("Supprimer le réseau", `Supprimer le réseau partagé ${n.name} ? Aucune instance n'y est branchée.`, "Supprimer"))) return;
+        try { await api("DELETE", `/api/networks/${encodeURIComponent(n.name)}`); toast(`Réseau ${n.name} supprimé`); await refresh(); } catch (e) { toast(e.message); }
+      } }, "✕") : null;
+    return h("div", { class: "net-acc-row" + (ok ? " legacy" : "") }, netSwitch(n.name, ok, known, m, acc, refresh, true),
+      h("span", { class: "net-main" }, h("code", {}, n.name),
+        h("span", { class: "hint" }, [n.subnet, m.length ? `instances : ${m.map((i) => i.name).join(", ")}` : "aucune instance branchée"].filter(Boolean).join(" · "))),
+      netBadge(ok, known, true), del);
+  });
+  const own = items.map((i) => `laboxpilot-${i.name}`).sort();
+  const ownRows = own.map((n) => {
+    const ok = acc.get(n) === true, known = acc.has(n), m = members(n), owner = n.slice("laboxpilot-".length);
+    const legacy = m.filter((i) => i.name !== owner);
+    return h("div", { class: "net-acc-row" + (legacy.length ? " legacy" : "") }, netSwitch(n, ok, known, m, acc, refresh),
+      h("span", { class: "net-main" }, h("code", {}, n),
+        h("span", { class: "hint" }, `réseau propre de ${owner}`),
+        legacy.length ? h("span", { class: "hint warn-text", title: "Rattachement d'avant les réseaux partagés : il reste actif. Pour relier ces instances, "
+          + "créer un réseau partagé, les y brancher, puis décocher ce réseau dans l'onglet Réseaux de leur configuration." },
+        `⚠ aussi relié : ${legacy.map((i) => i.name).join(", ")} (hérité)`) : null),
+      netBadge(ok, known));
+  });
+  panel.replaceChildren(h("div", { class: "net-access-head" }, h("h2", {}, "Réseaux"),
       h("button", { class: "small", onclick: hide, "aria-label": "Masquer le panneau", title: "Masquer le panneau" }, "✕")),
-    h("p", { class: "muted hint" }, "Interdit par défaut à la création : réseau internal, sans passerelle ni NAT. Une instance sort sur Internet "
-      + "si l'un de ses réseaux est autorisé ; ses ports publiés n'existent qu'à cette condition." + (me.admin ? "" : " Bascule réservée aux administrateurs.")),
-    rows.length ? h("div", { class: "net-acc-list" }, rows) : h("p", { class: "muted" }, "Aucun réseau."));
+    h("p", { class: "muted hint" }, "Les réseaux partagés relient des instances entre elles et restent internes. L'accès Internet "
+      + "(interdit par défaut) s'ouvre sur le réseau propre de chaque instance ; ses ports publiés n'existent qu'à cette condition."),
+    h("div", { class: "net-sec-head" }, h("h3", {}, "Réseaux partagés"),
+      h("button", { class: "small", onclick: newNet.open, title: "Créer un réseau partagé, auquel brancher des instances" }, "+ Nouveau")),
+    newNet.form,
+    sharedRows.length ? h("div", { class: "net-acc-list" }, sharedRows)
+      : h("p", { class: "muted hint" }, "Aucun réseau partagé. Créez-en un, puis branchez-y des instances (onglet Réseaux de leur configuration)."),
+    h("div", { class: "net-sec-head" }, h("h3", {}, "Réseaux propres des instances")),
+    h("p", { class: "muted hint" }, "Créé avec l'instance, réservé à elle ; porte son accès Internet (aussi sur sa carte)."),
+    ownRows.length ? h("div", { class: "net-acc-list" }, ownRows) : h("p", { class: "muted" }, "Aucune instance."));
 }
 
 // --- Export Excalidraw ---------------------------------------------------------------------------
@@ -1332,6 +1409,23 @@ function rootLine(i, reload) {
     h("span", { class: "root-ctl" }, sw, h("span", { class: "root-state" + (i.root ? " on" : "") }, i.root ? "autorisé" : "refusé")));
 }
 
+// Interrupteur « accès Internet » de la carte (administrateurs) : celui du réseau propre de
+// l'instance, le seul qui puisse sortir (les réseaux partagés restent internes).
+function internetLine(i, reload) {
+  const n = `laboxpilot-${i.name}`, acc = new Map(Object.entries(i.internet || {}));
+  const ok = acc.get(n) === true, known = acc.has(n);
+  const sw = h("button", { class: "switch", role: "switch", "aria-checked": String(ok), "aria-label": `Accès Internet de ${i.name}`,
+    disabled: !known, title: known ? (ok ? "Interdire l'accès Internet" : "Autoriser l'accès Internet") : "État inconnu (Docker n'a pas répondu)",
+    onclick: async () => {
+      sw.disabled = true;
+      try { if (await askInternet(n, ok, [i], acc)) { reload(); return; } } catch (e) { toast(e.message); }
+      sw.disabled = false;
+    } }, h("span", { class: "knob" }));
+  return h("div", { class: "g-row root-row inet-row", title: `Accès Internet par le réseau propre ${n} (NAT de l'hôte) ; aussi dans la vue Infra` },
+    h("span", { class: "g-label" }, icon("globe", 16), h("span", {}, "Internet")),
+    h("span", { class: "root-ctl" }, sw, h("span", { class: "root-state" + (ok ? " ok" : "") }, ok ? "autorisé" : known ? "interdit" : "inconnu")));
+}
+
 function instanceCard(i, reload) {
   const act = (fn, msg) => async () => {
     try { await fn(); if (msg) toast(msg); } catch (e) { toast(e.message); }
@@ -1349,6 +1443,7 @@ function instanceCard(i, reload) {
     h("div", { class: "meta" }, h("span", {}, i.distro), h("span", {}, `${i.pids} proc.`), i.owner ? null : h("span", {}, "créée en CLI")),
     gaugesEl(i),
     me.admin ? rootLine(i, reload) : null,
+    me.admin ? internetLine(i, reload) : null,
     workLine(i),
     h("div", { class: "meta" }, i.tools.map((t) => h("span", { class: "badge acc" }, t)),
       i.root && !me.admin ? h("span", { class: "badge bad", title: "Commandes en root autorisées (console root, exec avec as_root)" }, "accès root") : null),
@@ -1357,8 +1452,9 @@ function instanceCard(i, reload) {
       title: `Publié sur l'hôte : ${p.ip}:${p.host} → conteneur ${p.container}/${p.proto}` + (isWildcard(p.ip) ? " (toutes les interfaces)" : ""),
     }, `${hostAddr(p)} → ${p.container}/${p.proto}`))) : null,
     nets.length ? h("div", { class: "meta nets" }, nets.map((n) => h("span", {
-      class: "badge net", title: `Relié en plus au réseau ${n}`,
-    }, "⇄ " + n))) : null,
+      class: "badge net" + (n.startsWith("laboxpilot-") ? " legacy" : ""),
+      title: n.startsWith("laboxpilot-") ? `Rattachement hérité au réseau propre de ${n.slice(11)} : à remplacer par un réseau partagé` : `Branché aussi sur le réseau partagé ${n}`,
+    }, (n.startsWith("laboxpilot-") ? "⚠ " : "⇄ ") + n))) : null,
     h("div", { class: "actions" },
       h("button", { class: "primary small", onclick: () => connectDialog(i) }, "Connecter un assistant"),
       me.console && running ? h("button", { class: "small", onclick: () => go(`/console/${i.name}`) }, "Console") : null,
@@ -1679,31 +1775,37 @@ function networksEditor(ctx) {
   const current = new Set(i.networks || []);
   const dirty = () => { save.disabled = !checks.some((c) => c.checked !== current.has(c.value)); };
   api("GET", "/api/networks").then((nets) => {
-    const others = nets.filter((n) => n.name !== own);
+    // Réseaux partagés utilisables, plus les rattachements actuels (réseau propre d'une autre
+    // instance : rattachement hérité, gardé tant qu'on ne le décoche pas).
+    const others = nets.filter((n) => n.name !== own && (n.usable || current.has(n.name)));
     for (const n of current) if (!others.some((o) => o.name === n)) others.push({ name: n, attached: [i.name], gone: true });
     if (!others.length) {
-      list.replaceChildren(h("p", { class: "muted" }, "Aucun autre réseau géré par laBoxPilot n'est disponible."));
+      list.replaceChildren(h("p", { class: "muted" }, "Aucun réseau partagé disponible : créez-en un dans la vue Infra (panneau Réseaux)."));
       return;
     }
     list.replaceChildren(...others.map((n) => {
       const cb = h("input", { type: "checkbox", value: n.name, checked: current.has(n.name), onchange: dirty });
       checks.push(cb);
       const peers = (n.attached || []).filter((a) => a !== i.name);
-      return h("label", { class: "net-row" }, cb,
+      const legacy = !n.gone && !!n.instance;
+      return h("label", { class: "net-row" + (legacy ? " legacy" : "") }, cb,
         h("span", { class: "net-main" }, h("code", {}, n.name),
-          h("span", { class: "hint" }, n.gone ? "réseau introuvable (retirer la coche pour le détacher)"
-            : (n.instance ? `réseau isolé de l'instance ${n.instance}` : "réseau géré par laBoxPilot") + (n.internet ? " · accès Internet" : " · sans accès Internet"),
-            peers.length ? ` · aussi relié : ${peers.join(", ")}` : "")));
+          h("span", { class: "hint" }, n.gone ? "réseau introuvable ou d'un autre compte (retirer la coche pour le détacher)"
+            : (n.instance ? `réseau propre de l'instance ${n.instance}` : "réseau partagé" + (n.subnet ? ` ${n.subnet}` : "")) + (n.internet ? " · accès Internet" : n.instance ? " · sans accès Internet" : " · interne"),
+            peers.length ? ` · aussi relié : ${peers.join(", ")}` : ""),
+          legacy ? h("span", { class: "hint warn-text" }, "⚠ Rattachement hérité : un réseau propre est réservé à son instance. "
+            + "Pour relier ces instances, passer par un réseau partagé, puis décocher celui-ci.") : null));
     }));
   }).catch((e) => list.replaceChildren(h("p", { class: "err" }, e.message)));
   return h("div", {},
-    cfgSection("Réseau isolé",
-      h("div", { class: "net-row fixed" }, h("input", { type: "checkbox", checked: true, disabled: true, "aria-label": "Réseau isolé (toujours relié)" }),
-        h("span", { class: "net-main" }, h("code", {}, own), h("span", { class: "hint" }, "bridge dédié, toujours relié ; accès Internet "
+    cfgSection("Réseau propre",
+      h("div", { class: "net-row fixed" }, h("input", { type: "checkbox", checked: true, disabled: true, "aria-label": "Réseau propre (toujours relié)" }),
+        h("span", { class: "net-main" }, h("code", {}, own), h("span", { class: "hint" }, "bridge dédié, réservé à cette instance, toujours relié ; accès Internet "
           + (i.internet && i.internet[own] === true ? "autorisé (NAT)" : i.internet && i.internet[own] === false ? "interdit (internal)" : "inconnu")
-          + " : bascule dans la vue Infra")))),
-    cfgSection("Réseaux supplémentaires", list,
-      h("p", { class: "hint" }, `Les instances d'un même réseau se joignent par le nom de leur conteneur (laboxpilot-<nom>, ici ${own}). `
+          + " : interrupteur sur la carte de l'instance ou dans la vue Infra")))),
+    cfgSection("Réseaux partagés", list,
+      h("p", { class: "hint" }, "Les réseaux partagés se créent dans la vue Infra (panneau Réseaux) ; toujours internes, ils ne servent qu'aux échanges entre instances. "
+        + `Les instances d'un même réseau se joignent par le nom de leur conteneur (laboxpilot-<nom>, ici ${own}). `
         + "Appliqué à chaud, sans recréer le conteneur : les consoles et /work ne sont pas touchés."),
       h("p", { class: "warn-box" }, "Relier deux instances lève l'isolement réseau entre elles : tous leurs ports sont joignables l'une depuis l'autre."),
       h("div", { class: "cfg-actions" }, save)));

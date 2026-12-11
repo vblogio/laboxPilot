@@ -109,6 +109,8 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("PUT /api/instances/{name}/mounts", s.setMounts)
 	mux.HandleFunc("GET /api/networks", s.listNetworks)
 	mux.HandleFunc("PUT /api/networks/{name}/internet", s.setInternet)
+	mux.HandleFunc("POST /api/networks", s.createNetwork)
+	mux.HandleFunc("DELETE /api/networks/{name}", s.deleteNetwork)
 	mux.HandleFunc("GET /api/instances/{name}/snapshots", s.listInstanceSnapshots)
 	mux.HandleFunc("POST /api/instances/{name}/snapshots", s.createSnapshot)
 	mux.HandleFunc("POST /api/instances/{name}/restore", s.restoreSnapshot)
@@ -739,16 +741,29 @@ func (s *Server) setMounts(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, s.view(ctx, updated))
 }
 
-// networkView est un réseau géré que l'appelant peut relier à ses instances.
+// networkView est un réseau géré visible de l'appelant.
 type networkView struct {
 	instances.ManagedNetwork
 	Attached []string `json:"attached"` // instances visibles qui y sont reliées en réseau supplémentaire
+	// Usable : l'appelant peut y brancher ses instances (réseau partagé à lui,
+	// ou tout réseau partagé pour un administrateur).
+	Usable bool `json:"usable"`
 }
 
-// canUseNetwork : un administrateur peut relier une instance à tout réseau géré ;
-// un utilisateur, seulement au réseau isolé d'une de ses instances.
+// canUseNetwork : brancher une instance sur un réseau supplémentaire n'est
+// possible que sur un réseau partagé (le réseau propre d'une instance lui est
+// réservé) ; un administrateur les utilise tous, un utilisateur les siens.
 func (s *Server) canUseNetwork(c Caller, n instances.ManagedNetwork) bool {
-	if c.Admin {
+	if !n.Shared {
+		return false
+	}
+	return c.Admin || (n.Owner != "" && n.Owner == c.ID)
+}
+
+// canSeeNetwork : un administrateur voit tout réseau géré ; un utilisateur,
+// ses réseaux partagés et les réseaux propres de ses instances.
+func (s *Server) canSeeNetwork(c Caller, n instances.ManagedNetwork) bool {
+	if c.Admin || s.canUseNetwork(c, n) {
 		return true
 	}
 	if n.Instance == "" {
@@ -758,7 +773,7 @@ func (s *Server) canUseNetwork(c Caller, n instances.ManagedNetwork) bool {
 	return ok && c.CanSee(o)
 }
 
-// listNetworks renvoie les réseaux gérés par laBoxPilot que l'appelant peut utiliser.
+// listNetworks renvoie les réseaux gérés par laBoxPilot que l'appelant voit.
 func (s *Server) listNetworks(w http.ResponseWriter, r *http.Request) {
 	c, ok := s.need(w, r)
 	if !ok {
@@ -774,10 +789,10 @@ func (s *Server) listNetworks(w http.ResponseWriter, r *http.Request) {
 	list := s.Instances.List()
 	out := []networkView{}
 	for _, n := range nets {
-		if !s.canUseNetwork(c, n) {
+		if !s.canSeeNetwork(c, n) {
 			continue
 		}
-		v := networkView{ManagedNetwork: n, Attached: []string{}}
+		v := networkView{ManagedNetwork: n, Attached: []string{}, Usable: s.canUseNetwork(c, n)}
 		for _, i := range list {
 			if c.CanSee(i) && slices.Contains(i.Networks, n.Name) {
 				v.Attached = append(v.Attached, i.Name)
@@ -813,6 +828,10 @@ func (s *Server) setNetworks(w http.ResponseWriter, r *http.Request) {
 			continue // déjà relié : le garder ou le retirer est toujours permis
 		}
 		k := slices.IndexFunc(nets, func(m instances.ManagedNetwork) bool { return m.Name == n })
+		if k >= 0 && nets[k].Instance != "" && s.canSeeNetwork(c, nets[k]) {
+			writeErr(w, http.StatusForbidden, fmt.Sprintf("réseau %q : réseau propre de l'instance %s, réservé à elle ; brancher les instances sur un réseau partagé (vue Infra)", n, nets[k].Instance))
+			return
+		}
 		if k < 0 || !s.canUseNetwork(c, nets[k]) {
 			writeErr(w, http.StatusForbidden, fmt.Sprintf("réseau %q non autorisé", n))
 			return
@@ -829,6 +848,63 @@ func (s *Server) setNetworks(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, s.view(ctx, updated))
+}
+
+// createNetwork crée un réseau partagé, toujours interne (échanges entre
+// instances seulement). Tout utilisateur peut créer les siens.
+func (s *Server) createNetwork(w http.ResponseWriter, r *http.Request) {
+	c, ok := s.need(w, r)
+	if !ok {
+		return
+	}
+	var req struct {
+		Name   string `json:"name"`
+		Subnet string `json:"subnet"`
+	}
+	if !decode(w, r, &req) {
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), 30*time.Second)
+	defer cancel()
+	n, err := s.Instances.CreateSharedNetwork(ctx, instances.SharedNetworkOptions{Name: req.Name, Subnet: req.Subnet, Owner: c.ID})
+	s.Record(c, "ui:network.create", "", map[string]any{"network": n.Name, "requested": req.Name, "subnet": req.Subnet}, err)
+	if err != nil {
+		instanceErr(w, err)
+		return
+	}
+	writeJSON(w, http.StatusCreated, networkView{ManagedNetwork: n, Attached: []string{}, Usable: true})
+}
+
+// deleteNetwork supprime un réseau partagé inutilisé (administrateur ou propriétaire).
+func (s *Server) deleteNetwork(w http.ResponseWriter, r *http.Request) {
+	c, ok := s.need(w, r)
+	if !ok {
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), 30*time.Second)
+	defer cancel()
+	name := r.PathValue("name")
+	nets, err := s.Instances.ManagedNetworks(ctx)
+	if err != nil {
+		instanceErr(w, err)
+		return
+	}
+	k := slices.IndexFunc(nets, func(n instances.ManagedNetwork) bool { return n.Name == name })
+	if k < 0 || !s.canSeeNetwork(c, nets[k]) {
+		writeErr(w, http.StatusNotFound, "réseau introuvable")
+		return
+	}
+	if !nets[k].Shared || !s.canUseNetwork(c, nets[k]) {
+		writeErr(w, http.StatusForbidden, "seul un réseau partagé se supprime, par son propriétaire ou un administrateur")
+		return
+	}
+	err = s.Instances.RemoveSharedNetwork(ctx, name)
+	s.Record(c, "ui:network.delete", "", map[string]any{"network": name}, err)
+	if err != nil {
+		instanceErr(w, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
 }
 
 // setInternet autorise ou coupe l'accès Internet d'un réseau géré

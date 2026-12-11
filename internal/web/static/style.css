@@ -366,6 +366,19 @@ label.net-row:hover { border-color: var(--accent); }
 .infra-wrap.no-side { grid-template-columns: minmax(0, 1fr); }
 .infra-wrap.no-side .net-access { display: none; }
 .net-access-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.net-sec-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-top: 14px; }
+.net-sec-head h3 { font-size: 12px; text-transform: uppercase; letter-spacing: .05em; color: var(--muted); margin: 0; }
+.net-new { display: flex; flex-direction: column; gap: 6px; margin-top: 8px; padding: 8px; border: 1px dashed var(--accent); border-radius: var(--radius-sm); }
+.net-new.hidden { display: none; }
+.net-new input:not([type]) { width: 100%; min-width: 0; }
+.net-new-line { display: flex; align-items: center; gap: 6px; }
+.net-new-line code { flex: none; font-size: 11.5px; }
+.net-new .cfg-actions { margin-top: 2px; }
+.net-new .err { margin: 0; }
+.net-acc-row .icon-del { padding: 2px 7px; }
+.net-acc-row.legacy, .net-row.legacy { border-color: var(--warn); }
+.warn-text { color: var(--warn); }
+.badge.net.legacy { color: var(--warn); background: var(--warn-soft); }
 button.small[aria-pressed="true"] { background: var(--accent-soft); color: var(--accent); border-color: var(--accent); }
 .net-access { position: sticky; top: 12px; background: var(--panel); border: 1px solid var(--border); border-radius: var(--radius); box-shadow: var(--shadow); padding: 12px; }
 .net-access h2 { font-size: 15px; margin: 0 0 2px; }
@@ -428,6 +441,11 @@ ul.rows .grow .badge { margin-left: 4px; }
 .root-row .root-state.on { color: var(--danger); font-weight: 600; }
 .root-row button.switch[aria-checked="true"] { background: var(--danger-soft); }
 .root-row button.switch[aria-checked="true"] .knob { background: var(--danger); }
+.g-row.root-row:has(+ .inet-row) { margin-bottom: 4px; }
+.g-row.inet-row { margin: 0 0 12px; }
+.inet-row .root-state.ok { color: var(--ok); font-weight: 600; }
+.inet-row button.switch[aria-checked="true"] { background: var(--ok-soft, var(--accent-soft)); }
+.inet-row button.switch[aria-checked="true"] .knob { background: var(--ok); }
 
 /* Volume de travail (/work) */
 .work-line { display: flex; align-items: center; gap: 6px; margin: -4px 0 12px; font-size: 12px; min-width: 0; }
