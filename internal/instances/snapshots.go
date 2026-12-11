@@ -221,6 +221,9 @@ func (m *Manager) commit(ctx context.Context, i *Instance, kind, note string, ex
 	}
 	// Note toujours posée (vide comprise) : ne pas hériter de celle du snapshot parent.
 	labels[SnapshotNoteLabel] = note
+	for k, v := range m.snapLabels {
+		labels[k] = v
+	}
 	// Configuration à la prise (time navigator) ; toujours posée, pour ne pas
 	// hériter de celle du snapshot dont part le conteneur.
 	if b, err := json.Marshal(m.snapConfig(ctx, i)); err == nil {

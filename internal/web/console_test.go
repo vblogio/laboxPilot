@@ -435,6 +435,10 @@ func TestAccesRoot(t *testing.T) {
 
 	// Services au démarrage : réservés aux administrateurs.
 	bob.want(403, "POST", "/api/instances/bobbox/services", map[string]any{"enabled": false})
+	bob.want(403, "GET", "/api/instances/bobbox/services/plan", nil)
+	bob.want(403, "GET", "/api/admin/systemctl", nil)
+	alice.want(200, "GET", "/api/admin/systemctl", nil)
+	alice.want(400, "GET", "/api/instances/bobbox/services/plan", nil) // pas d'installation sans Runner
 	v = instanceView{}
 	json.Unmarshal(alice.want(200, "POST", "/api/instances/bobbox/services", map[string]any{"enabled": false}), &v)
 	if v.Services || !v.NoBoot {

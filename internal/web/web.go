@@ -106,6 +106,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /api/instances/{name}/root", s.setRoot)
 	mux.HandleFunc("POST /api/instances/{name}/forward", s.setForward)
 	mux.HandleFunc("POST /api/instances/{name}/services", s.setServices)
+	mux.HandleFunc("GET /api/instances/{name}/services/plan", s.servicesPlan)
 	mux.HandleFunc("PUT /api/instances/{name}/ports", s.setPorts)
 	mux.HandleFunc("PUT /api/instances/{name}/networks", s.setNetworks)
 	mux.HandleFunc("PUT /api/instances/{name}/description", s.setDescription)
@@ -122,6 +123,8 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("DELETE /api/snapshots", s.deleteSnapshot)
 	mux.HandleFunc("GET /api/admin/orphans", s.listOrphans)
 	mux.HandleFunc("POST /api/admin/orphans/purge", s.purgeOrphans)
+	mux.HandleFunc("GET /api/admin/systemctl", s.systemctlStatus)
+	mux.HandleFunc("POST /api/admin/systemctl/check", s.checkSystemctl)
 	mux.HandleFunc("GET /api/host-addresses", s.listHostAddrs)
 	mux.HandleFunc("PUT /api/admin/host-addresses", s.setHostAddrs)
 	mux.HandleFunc("POST /api/admin/host-addresses/detect", s.detectHostAddrs)
@@ -722,6 +725,57 @@ func (s *Server) setRoot(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, s.view(ctx, updated))
 }
 
+// systemctlStatus : état de systemctl3.py côté serveur (cache, empreinte), administrateurs.
+func (s *Server) systemctlStatus(w http.ResponseWriter, r *http.Request) {
+	if _, ok := s.needAdmin(w, r); !ok {
+		return
+	}
+	writeJSON(w, http.StatusOK, s.Instances.SystemctlStatus())
+}
+
+// checkSystemctl revérifie le cache (le récupère à nouveau si besoin) et lit la
+// dernière version publiée en amont.
+func (s *Server) checkSystemctl(w http.ResponseWriter, r *http.Request) {
+	c, ok := s.needAdmin(w, r)
+	if !ok {
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), 2*time.Minute)
+	defer cancel()
+	st := s.Instances.CheckSystemctl(ctx)
+	var err error
+	if !st.Valid {
+		err = errors.New(st.Error)
+	}
+	s.Record(c, "ui:systemctl.check", "", map[string]any{"valid": st.Valid, "latest": st.Latest}, err)
+	writeJSON(w, http.StatusOK, st)
+}
+
+// installTimeout borne l'installation du systemctl de remplacement (apt, dnf…).
+const installTimeout = 10 * time.Minute
+
+// servicesPlan renvoie ce que l'activation de systemctl fera dans le conteneur
+// (distribution détectée, commandes, fichiers, équivalent Dockerfile).
+// Administrateurs ; le conteneur doit tourner (détection en agent, sans rien modifier).
+func (s *Server) servicesPlan(w http.ResponseWriter, r *http.Request) {
+	inst, c, ok := s.Instance(w, r)
+	if !ok {
+		return
+	}
+	if !c.Admin {
+		writeErr(w, http.StatusForbidden, "systemctl est réservé aux administrateurs")
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), 30*time.Second)
+	defer cancel()
+	p, err := s.Instances.ServicesPlan(ctx, inst.Name)
+	if err != nil {
+		instanceErr(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, p)
+}
+
 // setServices active ou coupe le démarrage des services d'une instance
 // (administrateurs : l'activation donne les capacités root au conteneur). Le
 // conteneur est recréé : /work est conservé, le reste repart d'un snapshot
@@ -732,7 +786,7 @@ func (s *Server) setServices(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if !c.Admin {
-		writeErr(w, http.StatusForbidden, "les services au démarrage sont réservés aux administrateurs")
+		writeErr(w, http.StatusForbidden, "systemctl est réservé aux administrateurs")
 		return
 	}
 	var req struct {
@@ -741,7 +795,8 @@ func (s *Server) setServices(w http.ResponseWriter, r *http.Request) {
 	if !decode(w, r, &req) {
 		return
 	}
-	ctx, cancel := context.WithTimeout(r.Context(), snapshotTimeout) // snapshot automatique + recréation
+	// Snapshots automatiques + recréations, et installation éventuelle (paquets) du systemctl de remplacement.
+	ctx, cancel := context.WithTimeout(r.Context(), 2*snapshotTimeout+installTimeout)
 	defer cancel()
 	updated, recreated, err := s.Instances.SetServices(ctx, inst.Name, req.Enabled)
 	s.Record(c, "ui:instance.services", inst.Name, map[string]any{"enabled": req.Enabled, "recreated": recreated}, err)
