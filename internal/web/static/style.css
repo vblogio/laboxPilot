@@ -551,7 +551,6 @@ svg.infra .inst.stopped .nas-led { fill: var(--muted); }
 svg.infra .fd-back { fill: color-mix(in srgb, var(--warn) 35%, var(--panel)); stroke: var(--warn); stroke-width: 1.5; stroke-linejoin: round; }
 svg.infra .fd-front { fill: var(--warn-soft); stroke: var(--warn); stroke-width: 1.5; }
 svg.infra .fd-line { stroke: var(--warn); stroke-width: 1.5; stroke-linecap: round; }
-svg.infra .ctr-snap { fill: var(--panel-2); stroke: var(--accent); stroke-width: 1.2; stroke-opacity: .55; }
 svg.infra .ctr-sep { stroke: var(--border); }
 svg.infra .snap-ico { color: var(--accent); }
 svg.infra .snap-line.none .snap-ico { color: var(--muted); opacity: .7; }
@@ -595,8 +594,6 @@ svg.infra .ig-min { stroke: var(--fg); stroke-width: 1.5; }
 .infra-legend .lg.net { width: 22px; height: 10px; border: 1.5px dashed var(--accent); border-radius: 6px; background: var(--accent-soft); }
 .infra-legend .lg.xnet { width: 30px; height: 10px; border-radius: 6px; border: 0;
   background: linear-gradient(90deg, var(--xc0) 0 25%, var(--xc1) 25% 50%, var(--xc2) 50% 75%, var(--xc3) 75%); }
-.infra-legend .lg.snaps { width: 16px; height: 11px; border: 1.5px solid var(--accent); border-radius: 2px; background: var(--panel);
-  box-shadow: 3px 3px 0 -1.5px var(--panel-2), 3px 3px 0 0 color-mix(in srgb, var(--accent) 55%, transparent); }
 
 /* Snapshots d'instance (onglet de la configuration) */
 .snap-take { display: flex; gap: 8px; align-items: center; }

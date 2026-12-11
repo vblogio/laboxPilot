@@ -590,7 +590,7 @@ function followGauges(onPoll) {
    laBoxPilot (point d'entrée MCP, docker exec via le socket-proxy), un réseau bridge par instance
    avec son conteneur (état, jauges RAM / vCPU, accès root), les ports publiés sur l'hôte (adresse
    d'écoute → port du conteneur), le volume de travail monté sur /work (NAS : volume nommé, dossier :
-   dossier de l'hôte) et les snapshots de l'instance (copies empilées derrière le conteneur). Couleurs par variables CSS : lisible en clair et en sombre.
+   dossier de l'hôte) et le nombre de snapshots de l'instance (ligne au bas du conteneur). Couleurs par variables CSS : lisible en clair et en sombre.
    En direct : le flux SSE du journal redessine le schéma après chaque action sur une instance
    (création, ports, arrêt...) et fait clignoter le lien exec à chaque appel MCP ; états et
    mesures sont relus toutes les 5 à 8 s. */
@@ -961,15 +961,12 @@ function infraInstance(root, refs, i, x, r, snaps) {
   const cx = x + 12, cw = CW - 24;
   const dot = svg("circle", { cx: cx + 16, cy: CY + 20, r: 5, class: "i-dot" });
   const state = running ? "démarrée" : i.status === "exited" ? "arrêtée" : i.status;
-  // Snapshots : copies du conteneur empilées derrière lui (jusqu'à 3), détail sur la dernière ligne.
+  // Snapshots : nombre et date du dernier sur la dernière ligne du conteneur, détail au survol.
   const nsnap = snaps.length, snapTip = nsnap
     ? `${nsnap} snapshot(s) de ${i.name} (images laboxpilot-snap/${i.name}) :\n`
       + snaps.slice(0, 6).map((sn) => `${fmtDate(sn.created)} · ${sn.kind === "auto" ? "auto" : "manuel"}${sn.note ? " · " + sn.note : ""}`).join("\n")
       + (nsnap > 6 ? `\n+ ${nsnap - 6} autres` : "") + "\nGestion : Configuration → Snapshots (vue Instances)"
     : `Aucun snapshot de ${i.name} : un snapshot automatique sera pris avant toute recréation du conteneur`;
-  for (let k = Math.min(nsnap, 3); k >= 1; k--) {
-    g.append(svg("rect", { x: cx + 3.5 * k, y: CY + 3.5 * k, width: cw, height: CH, rx: 8, class: "ctr-snap" }, svgTip(snapTip)));
-  }
   g.append(svg("rect", { x: cx, y: CY, width: cw, height: CH, rx: 8, class: "ctr" },
     svgTip(`Conteneur laboxpilot-${i.name} (${i.image}) : cap_drop ALL, no-new-privileges, utilisateur 1000`)),
   dot, svgText(cx + 28, CY + 25, clip(i.name, 18), "t-b"),
@@ -1072,7 +1069,6 @@ async function viewInfra(main) {
       h("span", {}, h("i", { class: "lg work" }), "montage de volume (/work, volumes supplémentaires)"),
       h("span", {}, h("i", { class: "lg nas" }), "volume Docker nommé"),
       h("span", {}, h("i", { class: "lg folder" }), "dossier de l'hôte"),
-      h("span", {}, h("i", { class: "lg snaps" }), "snapshots (copies empilées)"),
       h("span", {}, h("i", { class: "lg net" }), "réseau propre à l'instance"),
       h("span", {}, h("i", { class: "lg nat" }), "sortie Internet (NAT) des réseaux autorisés"),
       h("span", {}, h("i", { class: "lg port off" }), "port publié inopérant (aucun réseau autorisé)"),
@@ -1246,8 +1242,7 @@ function paintNetAccess(panel, items, nets, refresh, hide, newNet) {
    traits, flèches, tracés simples), avec les couleurs du thème clair (Excalidraw gère lui-même son
    mode sombre). Deux styles : classique (traits nets, Helvetica / Cascadia) ou main levée (traits
    crayonnés, Excalifont). Le fichier .excalidraw s'ouvre dans Excalidraw et s'importe dans
-   Excalicloud. Les petites icônes (appareil photo) ne sont pas reprises, ni les copies empilées
-   des snapshots : la ligne « N snapshots · dernier » de l'instance suffit et allège le schéma. */
+   Excalicloud. Les petites icônes (appareil photo) ne sont pas reprises. */
 
 function excalidrawDialog(svgEl) {
   const go = (hand, d) => {
@@ -1341,8 +1336,7 @@ function excalidrawFromSvg(root, hand) {
       return { pts, closed };
     };
     for (const el of root.querySelectorAll("rect, line, circle, ellipse, path, text")) {
-      if (el.closest("defs, title") || el.ownerSVGElement !== root || el.classList.contains("halo")
-        || el.classList.contains("ctr-snap")) continue;
+      if (el.closest("defs, title") || el.ownerSVGElement !== root || el.classList.contains("halo")) continue;
       const tag = el.tagName;
       if (tag === "rect") {
         const e = base(el, "rectangle", num(el, "x"), num(el, "y"), num(el, "width"), num(el, "height"));
