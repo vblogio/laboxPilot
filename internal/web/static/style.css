@@ -439,7 +439,7 @@ ul.rows .grow .badge { margin-left: 4px; }
 
 /* Jauges RAM / vCPU des cartes d'instance */
 .gauges { display: grid; gap: 5px; margin: 2px 0 12px; }
-.g-row { display: grid; grid-template-columns: 70px minmax(60px, 1fr) auto; align-items: center; gap: 8px; font-size: 12px; }
+.g-row { display: grid; grid-template-columns: 78px minmax(60px, 1fr) auto; align-items: center; gap: 8px; font-size: 12px; }
 .g-label { display: inline-flex; align-items: center; gap: 5px; color: var(--muted); font-weight: 600; font-size: 11px; letter-spacing: .03em; }
 .g-label svg { display: block; flex: none; color: var(--accent); }
 .g-label span { line-height: 1; }
@@ -467,7 +467,14 @@ ul.rows .grow .badge { margin-left: 4px; }
 .svc-row button.switch[aria-checked="true"] { background: var(--ok-soft); }
 .svc-row button.switch[aria-checked="true"] .knob { background: var(--ok); }
 .cfg-section { margin-top: 18px; padding-top: 12px; border-top: 1px solid var(--border); }
-.cfg-section h3 { margin: 0 0 6px; font-size: 14px; }
+.cfg-section h3 { margin: 0 0 6px; font-size: 14px; display: flex; align-items: center; gap: 6px; }
+button.info-btn { display: inline-flex; align-items: center; justify-content: center; padding: 0; width: 20px; height: 20px; border: 0; border-radius: 50%; background: none; color: var(--muted); cursor: pointer; }
+button.info-btn:hover, button.info-btn:focus-visible { color: var(--accent); background: var(--accent-soft, transparent); }
+.plan-steps { padding-left: 20px; margin: 8px 0; }
+.plan-steps li { margin: 6px 0; }
+pre.plan-cmds, .plan-df pre { margin: 6px 0; padding: 8px 10px; border-radius: 6px; background: var(--code-bg, rgba(127,127,127,.12)); font-size: 12px; white-space: pre-wrap; overflow-wrap: anywhere; }
+.plan-df { margin-top: 10px; }
+.plan-df summary { cursor: pointer; font-weight: 600; }
 .inet-row .sw-state.ok { color: var(--ok); font-weight: 600; }
 .inet-row button.switch[aria-checked="true"] { background: var(--ok-soft); }
 .inet-row button.switch[aria-checked="true"] .knob { background: var(--ok); }
