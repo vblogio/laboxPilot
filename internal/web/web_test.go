@@ -81,6 +81,9 @@ func (f *fakeEngine) RemoveContainer(_ context.Context, name string, _ bool) err
 	delete(f.running, name)
 	return nil
 }
+func (f *fakeEngine) ListContainers(context.Context, string, string) ([]docker.Container, error) {
+	return nil, nil
+}
 func (f *fakeEngine) ListVolumes(context.Context, string) ([]string, error) {
 	return []string{"laboxpilot-ancienne-work", "laboxpilot-web-work", "laboxpilot-data", "autre-work"}, nil
 }

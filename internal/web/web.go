@@ -119,6 +119,8 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/instances/{name}/restore-plan", s.restorePlan)
 	mux.HandleFunc("GET /api/snapshots", s.listSnapshots)
 	mux.HandleFunc("DELETE /api/snapshots", s.deleteSnapshot)
+	mux.HandleFunc("GET /api/admin/orphans", s.listOrphans)
+	mux.HandleFunc("POST /api/admin/orphans/purge", s.purgeOrphans)
 	mux.HandleFunc("GET /api/tokens", s.listTokens)
 	mux.HandleFunc("POST /api/tokens", s.createToken)
 	mux.HandleFunc("DELETE /api/tokens/{id}", s.revokeToken)

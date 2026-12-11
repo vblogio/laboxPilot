@@ -11,21 +11,25 @@ import (
 )
 
 type fakeEngine struct {
-	calls     []string
-	specs     map[string]docker.Spec
-	failStart bool
-	createErr error
-	volumes   []string
-	networks  []docker.Network
-	connErr   error
-	netSpecs  []docker.NetworkSpec // réseaux créés
-	netInfo   map[string]docker.NetworkInfo
-	netErr    error // échec de la création suivante d'un réseau
+	calls      []string
+	specs      map[string]docker.Spec
+	failStart  bool
+	createErr  error
+	volumes    []string
+	networks   []docker.Network
+	connErr    error
+	netSpecs   []docker.NetworkSpec // réseaux créés
+	netInfo    map[string]docker.NetworkInfo
+	netErr     error // échec de la création suivante d'un réseau
+	containers []docker.Container
 	fakeImages
 }
 
 func (f *fakeEngine) ListNetworks(_ context.Context, k, v string) ([]docker.Network, error) {
 	return f.networks, nil
+}
+func (f *fakeEngine) ListContainers(_ context.Context, k, v string) ([]docker.Container, error) {
+	return f.containers, nil
 }
 func (f *fakeEngine) ConnectNetwork(_ context.Context, n, c string) error {
 	f.rec("conn " + n + " " + c)
