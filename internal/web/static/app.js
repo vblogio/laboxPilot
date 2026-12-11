@@ -1295,6 +1295,25 @@ function composeDialog(i) {
   ]).classList.add("compose-dialog");
 }
 
+// Interrupteur « accès root » de la carte (administrateurs), aligné sur les jauges (même grille :
+// icône + libellé, puis l'interrupteur et l'état). Même confirmation que l'onglet Accès root de la
+// configuration : l'activation peut recréer le conteneur (snapshot automatique avant).
+function rootLine(i, reload) {
+  const sw = h("button", { class: "switch", role: "switch", "aria-checked": String(!!i.root), "aria-label": `Accès root de ${i.name}`,
+    title: i.root ? "Retirer l'accès root" : "Autoriser l'accès root" + (i.rootCaps ? "" : " (recrée le conteneur)"),
+    onclick: async () => {
+      sw.disabled = true;
+      try {
+        const v = await setRoot(i);
+        if (v) { toast(v.root ? `${i.name} : accès root autorisé` : `${i.name} : accès root retiré`); reload(); return; }
+      } catch (e) { toast(e.message); }
+      sw.disabled = false;
+    } }, h("span", { class: "knob" }));
+  return h("div", { class: "g-row root-row", title: "Commandes en root par la console root ou l'outil exec avec as_root, chacune journalisée" },
+    h("span", { class: "g-label" }, icon("shield", 16), h("span", {}, "Root")),
+    h("span", { class: "root-ctl" }, sw, h("span", { class: "root-state" + (i.root ? " on" : "") }, i.root ? "autorisé" : "refusé")));
+}
+
 function instanceCard(i, reload) {
   const act = (fn, msg) => async () => {
     try { await fn(); if (msg) toast(msg); } catch (e) { toast(e.message); }
@@ -1311,9 +1330,10 @@ function instanceCard(i, reload) {
     i.description ? h("p", { class: "muted" }, i.description) : null,
     h("div", { class: "meta" }, h("span", {}, i.distro), h("span", {}, `${i.pids} proc.`), i.owner ? null : h("span", {}, "créée en CLI")),
     gaugesEl(i),
+    me.admin ? rootLine(i, reload) : null,
     workLine(i),
     h("div", { class: "meta" }, i.tools.map((t) => h("span", { class: "badge acc" }, t)),
-      i.root ? h("span", { class: "badge bad", title: "Commandes en root autorisées (console root, exec avec as_root)" }, "accès root") : null),
+      i.root && !me.admin ? h("span", { class: "badge bad", title: "Commandes en root autorisées (console root, exec avec as_root)" }, "accès root") : null),
     i.ports && i.ports.length ? h("div", { class: "meta ports" }, i.ports.map((p) => h("span", {
       class: "badge port" + (isWildcard(p.ip) ? " open" : ""),
       title: `Publié sur l'hôte : ${p.ip}:${p.host} → conteneur ${p.container}/${p.proto}` + (isWildcard(p.ip) ? " (toutes les interfaces)" : ""),
