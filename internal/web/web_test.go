@@ -10,6 +10,7 @@ import (
 	"net/http/cookiejar"
 	"net/http/httptest"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -508,5 +509,51 @@ func TestReseauxSupplementaires(t *testing.T) {
 	json.Unmarshal(bob.want(200, "GET", "/api/instances", nil), &list)
 	if len(list) != 1 || len(list[0].Networks) != 0 {
 		t.Fatalf("après suppression de back : %+v", list)
+	}
+}
+
+func TestVolumesSupplementaires(t *testing.T) {
+	ts, s := setup(t)
+	admin := newClient(t, ts.URL)
+	admin.want(201, "POST", "/auth/local/register", map[string]string{"username": "alice", "name": "Alice", "password": "motdepasse-alice"})
+	admin.want(201, "POST", "/api/admin/users", map[string]string{"username": "bob", "name": "Bob", "password": "motdepasse-bob-1"})
+	bob := login(t, ts.URL, "bob", "motdepasse-bob-1")
+	bob.want(201, "POST", "/api/instances", map[string]any{"name": "bobbox", "distro": "debian"})
+	admin.want(201, "POST", "/api/instances", map[string]any{"name": "web", "distro": "debian"})
+	if err := s.Instances.SetBindRoots([]string{"/srv/partage"}); err != nil {
+		t.Fatal(err)
+	}
+	var vr volumesResponse
+	json.Unmarshal(admin.want(200, "GET", "/api/volumes", nil), &vr)
+	if len(vr.BindRoots) != 1 || vr.BindRoots[0] != "/srv/partage" || vr.Volumes == nil || slices.Contains(vr.Volumes, "laboxpilot-ancienne-work") {
+		t.Fatalf("volumes : %+v", vr)
+	}
+	mount := func(src, dst string) map[string]any {
+		return map[string]any{"mounts": []map[string]any{{"source": src, "target": dst}}}
+	}
+	// Utilisateur : volume Docker préfixé seulement, sur ses instances.
+	bob.want(400, "PUT", "/api/instances/bobbox/mounts", mount("/srv/partage/x", "/mnt/x"))
+	bob.want(400, "PUT", "/api/instances/bobbox/mounts", mount("donnees", "/srv/data"))
+	bob.want(404, "PUT", "/api/instances/web/mounts", mount("laboxpilot-web-data", "/srv/data"))
+	var v instanceView
+	json.Unmarshal(bob.want(200, "PUT", "/api/instances/bobbox/mounts", mount("laboxpilot-bobbox-data", "/srv/data")), &v)
+	if len(v.Mounts) != 1 || v.Mounts[0].Type != "volume" || !strings.Contains(v.Compose, "vol1:/srv/data") {
+		t.Fatalf("volume : %+v", v)
+	}
+	// Administrateur : dossier de l'hôte sous BIND_ROOTS, chemin complet.
+	admin.want(400, "PUT", "/api/instances/web/mounts", mount("/etc", "/mnt/etc"))
+	v = instanceView{}
+	json.Unmarshal(admin.want(200, "PUT", "/api/instances/web/mounts", mount("/srv/partage/site", "/var/www")), &v)
+	if len(v.Mounts) != 1 || v.Mounts[0].Type != "bind" || v.Mounts[0].Source != "/srv/partage/site" {
+		t.Fatalf("bind : %+v", v)
+	}
+	var evs []audit.Event
+	json.Unmarshal(admin.want(200, "GET", "/api/audit", nil), &evs)
+	found := false
+	for _, e := range evs {
+		found = found || e.Tool == "ui:instance.mounts" && e.OK && strings.Contains(fmt.Sprint(e.Args["mounts"]), "/srv/partage/site:/var/www")
+	}
+	if !found {
+		t.Fatalf("audit ui:instance.mounts absent : %+v", evs)
 	}
 }

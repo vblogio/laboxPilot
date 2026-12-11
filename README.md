@@ -151,9 +151,22 @@ Onglet « Snapshots » de la configuration d'instance. Un snapshot est un `docke
 - **Dossier de l'hôte** (administrateurs, si `WORK_ROOT` est défini) : un sous-dossier de `WORK_ROOT` est monté en bind (`instance create --work-bind projets/x`). Le chemin est validé (segments simples, pas de `..`), un dossier déjà monté par une autre instance, ou imbriqué avec lui, est refusé. Le dossier doit exister et appartenir à l'uid 1000 (`sudo install -d -o 1000 -g 1000 $WORK_ROOT/projets/x`) ; il n'est jamais effacé, même avec `--purge`.
 - **Audit** : `ui:instance.create` porte `work` (`volume:<nom>` ou `bind:<chemin>`).
 
+### Volumes supplémentaires
+
+En plus de `/work`, une instance peut monter jusqu'à 8 volumes (onglet **Volumes** de la configuration, `PUT /api/instances/{nom}/mounts`, `instance mounts <nom> SOURCE:CIBLE[:ro]...`). Ils servent aux commandes et aux services de l'instance ; les outils de fichiers MCP restent limités à `/work`.
+
+- **Volume Docker nommé** : créé par Docker s'il n'existe pas. Un utilisateur ne monte que des volumes `laboxpilot-<instance>-...` non montés par une autre instance ; un administrateur peut monter tout volume existant (hors volumes de travail `laboxpilot-*-work`).
+- **Dossier de l'hôte** (administrateurs seulement) : chemin complet sur l'hôte Docker, sous une des racines de `BIND_ROOTS` (séparées par `:`, défaut `WORK_ROOT` ; les deux vides : désactivé). Le dossier doit exister et appartenir à l'uid 1000 pour être modifiable par l'agent. Un utilisateur peut garder ou retirer un dossier monté par un administrateur, pas en ajouter.
+- **Cible** : chemin absolu, ni `/`, ni `/work`, ni un dossier système (`/bin`, `/etc`, `/usr`, `/proc`...). Option lecture seule.
+- **Recréation** : Docker ne modifie pas les montages d'un conteneur existant ; un snapshot automatique est pris, puis le conteneur est recréé (comme pour les ports).
+- **Purge** : `instance rm --purge` efface les volumes `laboxpilot-<instance>-...` que plus aucune instance ne monte ; jamais un autre volume ni un dossier de l'hôte.
+- **Audit** : `ui:instance.mounts`.
+
 ### Vue Infra
 
-Menu **Infra** : schéma SVG, dessiné dans le navigateur (aucune bibliothèque externe), de l'hôte Docker (vCPU et mémoire), de laBoxPilot (point d'entrée MCP, `docker exec` via le socket-proxy) et, pour chaque instance visible, son réseau bridge (sortie Internet en NAT), son conteneur (état, jauges RAM / vCPU, accès root), ses ports publiés (adresse d'écoute → port du conteneur ; en orange : toutes les interfaces) et son volume de travail `/work` (volume nommé, volume repris ou dossier de l'hôte). Le survol donne le détail.
+Menu **Infra** : schéma SVG, dessiné dans le navigateur (aucune bibliothèque externe), de l'hôte Docker (vCPU et mémoire), de laBoxPilot (point d'entrée MCP, `docker exec` via le socket-proxy) et, pour chaque instance visible, son réseau bridge (sortie Internet en NAT), son conteneur (état, jauges RAM / vCPU, accès root), ses ports publiés (adresse d'écoute → port du conteneur ; en orange : toutes les interfaces), son volume de travail `/work` (volume nommé, volume repris ou dossier de l'hôte) et ses volumes supplémentaires. Le survol donne le détail.
+
+- **Conventions** : les connexions réseau (MCP, `docker exec`, ports publiés, interfaces, sortie NAT) se terminent par un point de jonction ; seules les liaisons de volumes portent une flèche. La sortie Internet descend le long du bord droit et chaque réseau propre `laboxpilot-<instance>` y est relié (NAT).
 
 - **En direct** : le flux du journal (`/api/audit/stream`) redessine le schéma après chaque action sur une instance (création, ports, arrêt...) et fait clignoter le lien `docker exec` à chaque appel MCP ; états et mesures sont relus toutes les 5 à 8 s.
 - Lisible en thème clair et sombre ; les instances passent sur plusieurs rangées selon la largeur.

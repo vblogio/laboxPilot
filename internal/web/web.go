@@ -106,6 +106,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /api/instances/{name}/root", s.setRoot)
 	mux.HandleFunc("PUT /api/instances/{name}/ports", s.setPorts)
 	mux.HandleFunc("PUT /api/instances/{name}/networks", s.setNetworks)
+	mux.HandleFunc("PUT /api/instances/{name}/mounts", s.setMounts)
 	mux.HandleFunc("GET /api/networks", s.listNetworks)
 	mux.HandleFunc("GET /api/instances/{name}/snapshots", s.listInstanceSnapshots)
 	mux.HandleFunc("POST /api/instances/{name}/snapshots", s.createSnapshot)
@@ -409,9 +410,14 @@ func (s *Server) listInstances(w http.ResponseWriter, r *http.Request) {
 type volumesResponse struct {
 	Free     []string `json:"free"`               // volumes de travail existants non montés
 	WorkRoot string   `json:"workRoot,omitempty"` // racine des dossiers de l'hôte montables (WORK_ROOT)
+	// Volumes supplémentaires : volumes Docker existants (hors volumes de
+	// travail) et racines des dossiers de l'hôte montables (BIND_ROOTS).
+	Volumes   []string `json:"volumes"`
+	BindRoots []string `json:"bindRoots,omitempty"`
 }
 
-// listVolumes donne aux administrateurs les choix possibles pour /work à la création.
+// listVolumes donne aux administrateurs les choix possibles pour /work à la
+// création et pour les volumes supplémentaires.
 func (s *Server) listVolumes(w http.ResponseWriter, r *http.Request) {
 	if _, ok := s.needAdmin(w, r); !ok {
 		return
@@ -423,7 +429,12 @@ func (s *Server) listVolumes(w http.ResponseWriter, r *http.Request) {
 		slog.Warn("liste des volumes", "err", err)
 		free = []string{}
 	}
-	writeJSON(w, http.StatusOK, volumesResponse{Free: free, WorkRoot: s.Instances.WorkRoot()})
+	vols, err := s.Instances.Volumes(ctx)
+	if err != nil {
+		slog.Warn("liste des volumes", "err", err)
+		vols = []string{}
+	}
+	writeJSON(w, http.StatusOK, volumesResponse{Free: free, WorkRoot: s.Instances.WorkRoot(), Volumes: vols, BindRoots: s.Instances.BindRoots()})
 }
 
 type usageView struct {
@@ -661,6 +672,40 @@ func (s *Server) setPorts(w http.ResponseWriter, r *http.Request) {
 		args["requested"] = req.Ports
 	}
 	s.Record(c, "ui:instance.ports", inst.Name, args, err)
+	if err != nil {
+		instanceErr(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, s.view(ctx, updated))
+}
+
+// setMounts remplace les volumes supplémentaires d'une instance (recréation du
+// conteneur, snapshot automatique avant). Administrateur : tout volume Docker
+// et dossiers de l'hôte sous BIND_ROOTS ; utilisateur : volumes Docker
+// laboxpilot-<instance>-... seulement (règles dans instances.SetMounts).
+func (s *Server) setMounts(w http.ResponseWriter, r *http.Request) {
+	inst, c, ok := s.Instance(w, r)
+	if !ok {
+		return
+	}
+	var req struct {
+		Mounts []instances.Mount `json:"mounts"`
+	}
+	if !decode(w, r, &req) {
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), snapshotTimeout) // snapshot automatique + recréation
+	defer cancel()
+	updated, recreated, err := s.Instances.SetMounts(ctx, inst.Name, req.Mounts, c.Admin)
+	list := make([]string, 0, len(updated.Mounts))
+	for _, m := range updated.Mounts {
+		list = append(list, m.String())
+	}
+	args := map[string]any{"recreated": recreated, "mounts": list}
+	if err != nil {
+		args["requested"] = req.Mounts
+	}
+	s.Record(c, "ui:instance.mounts", inst.Name, args, err)
 	if err != nil {
 		instanceErr(w, err)
 		return
