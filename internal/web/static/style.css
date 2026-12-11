@@ -415,6 +415,14 @@ ul.rows .grow .badge { margin-left: 4px; }
 .g-row.idle .g-val { color: var(--muted); }
 @media (prefers-reduced-motion: reduce) { .g-fill { transition: none; } }
 
+/* Interrupteur accès root des cartes (administrateurs) : même grille que les jauges */
+.g-row.root-row { margin: -6px 0 12px; }
+.root-row .root-ctl { grid-column: 2 / -1; display: inline-flex; align-items: center; gap: 8px; }
+.root-row .root-state { font-size: 12px; color: var(--muted); }
+.root-row .root-state.on { color: var(--danger); font-weight: 600; }
+.root-row button.switch[aria-checked="true"] { background: var(--danger-soft); }
+.root-row button.switch[aria-checked="true"] .knob { background: var(--danger); }
+
 /* Volume de travail (/work) */
 .work-line { display: flex; align-items: center; gap: 6px; margin: -4px 0 12px; font-size: 12px; min-width: 0; }
 .work-line .wk-path { font-family: var(--mono); font-weight: 600; color: var(--fg); }
