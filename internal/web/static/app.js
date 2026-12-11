@@ -586,7 +586,7 @@ function followGauges(onPoll) {
    (création, ports, arrêt...) et fait clignoter le lien exec à chaque appel MCP ; états et
    mesures sont relus toutes les 5 à 8 s. */
 
-const INFRA = { PAD: 20, CP: 180, CW: 272, GAP: 26, PILL: 26, MAXPILLS: 3, CH: 150, VH: 56, LANE: 34 };
+const INFRA = { PAD: 20, CP: 180, CW: 272, GAP: 26, PILL: 26, MAXPILLS: 3, CH: 150, VH: 56, LANE: 34, MH: 34, TRUNK: 44 };
 
 /* Zone réseaux : tous les réseaux bridge d'une rangée sont dessinés au même endroit, sous les
    conteneurs, en barres (bus) ; chaque interface d'instance y descend avec un point de jonction.
@@ -664,6 +664,19 @@ function infraFolder(x, y) {
     svg("rect", { x: x - 3, y: y + 14, width: 52, height: 38, rx: 3, class: "fd-front" }),
     svg("path", { d: `M${x + 5} ${y + 24}h18`, class: "fd-line" }));
 }
+// Petites icônes des volumes supplémentaires (24 × 26), centrées sur x.
+function infraMiniNAS(x, y) {
+  const g = svg("g", { class: "nas" }, svg("rect", { x: x - 12, y, width: 24, height: 26, rx: 3, class: "nas-body" }));
+  for (let k = 0; k < 3; k++) g.append(svg("rect", { x: x - 9 + k * 6.5, y: y + 7, width: 5, height: 16, rx: 1, class: "nas-bay" }));
+  return g;
+}
+function infraMiniFolder(x, y) {
+  return svg("g", { class: "folder" },
+    svg("path", { d: `M${x - 13} ${y + 8}v-4a2 2 0 0 1 2 -2h7l3 3h13a2 2 0 0 1 2 2v1z`, class: "fd-back" }),
+    svg("rect", { x: x - 13, y: y + 8, width: 26, height: 18, rx: 2, class: "fd-front" }));
+}
+// Point de jonction d'une connexion réseau (MCP, docker exec, port publié, NAT, interfaces).
+const jdot = (x, y, cls) => svg("circle", { cx: x, cy: y, r: 3.5, class: "jdot" + (cls ? " " + cls : "") });
 const clip = (s, n) => (s.length > n ? s.slice(0, n - 1) + "…" : s);
 
 // Bloc de jauge SVG (allocation = largeur, usage = remplissage, trait = minimum) ; mis à jour en place.
@@ -700,13 +713,14 @@ function paintInfraGauges(ref) {
 // Construit le schéma pour une largeur disponible (instances sur plusieurs rangées au besoin) ;
 // renvoie le SVG et les références des éléments vivants.
 function infraDiagram(items, avail, snaps) {
-  const { PAD, CP, CW, GAP, PILL, MAXPILLS, CH } = INFRA;
+  const { PAD, CP, CW, GAP, PILL, MAXPILLS, CH, TRUNK } = INFRA;
   const refs = new Map(); // instance → { inst, ram, cpu, exec, dot }
   const ax = PAD + 16, aw = CP; // laBoxPilot, en haut à gauche du cadre de l'hôte
   const spine = ax + 24; // descente de la ligne docker exec vers chaque rangée
   const X0 = ax + 40; // première colonne d'instance
-  const cols = Math.max(1, Math.min(items.length || 1, Math.floor((avail - X0 - 16 - PAD + GAP) / (CW + GAP))));
-  const W = Math.max(X0 + cols * (CW + GAP) - GAP + 16 + PAD, 620);
+  const cols = Math.max(1, Math.min(items.length || 1, Math.floor((avail - X0 - TRUNK - PAD + GAP) / (CW + GAP))));
+  const W = Math.max(X0 + cols * (CW + GAP) - GAP + TRUNK + PAD, 620);
+  const TX = W - PAD - 18; // descente de la sortie Internet (NAT), à droite des rangées
   const HY = 92; // haut du cadre de l'hôte
   const LY = HY + 18; // haut de laBoxPilot
   const rows = [], xc = xnetColors(items);
@@ -719,11 +733,13 @@ function infraDiagram(items, avail, snaps) {
     r.CY = r.BUS + 30; // haut des conteneurs
     r.lanes = infraLanes(row, items);
     for (const ln of r.lanes.shared) ln.color = xc.get(ln.name) || 0;
-    r.NZ = r.CY + CH + 30; // haut de la zone réseaux
+    r.NATY = r.CY + CH + 21; // ligne de sortie NAT, au-dessus de la zone réseaux
+    r.NZ = r.CY + CH + 36; // haut de la zone réseaux
     r.privY = r.lanes.private.length ? r.NZ : null; // ligne des réseaux propres non partagés
     r.sharedY = r.NZ + (r.lanes.private.length ? INFRA.LANE : 0);
     r.VY = r.sharedY + r.lanes.shared.length * INFRA.LANE + 26; // haut des volumes
-    top = r.VY + INFRA.VH + 26;
+    r.mounts = Math.max(0, ...row.map((i) => (i.mounts || []).length)); // volumes supplémentaires, empilés sous /work
+    top = r.VY + INFRA.VH + 26 + (r.mounts ? r.mounts * INFRA.MH + 4 : 0);
     rows.push(r);
   }
   const HB = top - 6; // bas de l'hôte
@@ -739,15 +755,22 @@ function infraDiagram(items, avail, snaps) {
     svgTip("Clients MCP (claude.ai, Claude Code, ChatGPT...) : un jeton Bearer par instance"),
     svg("rect", { x: ax, y: PAD - 6, width: aw, height: 40, rx: 8 }),
     svgText(ax + aw / 2, PAD + 19, "Assistants IA (clients MCP)", "t-b", { "text-anchor": "middle" })));
-  root.append(svg("line", { x1: ax + 60, y1: PAD + 34, x2: ax + 60, y2: LY, class: "lk mcp", "marker-end": "url(#ia-arrow)" }),
+  root.append(svg("line", { x1: ax + 60, y1: PAD + 34, x2: ax + 60, y2: LY, class: "lk mcp" }),
+    jdot(ax + 60, PAD + 34, "mcp"), jdot(ax + 60, LY, "mcp"),
     svgText(ax + 68, HY - 10, "HTTPS /mcp/<instance>", "t-s"));
-  const ix = W - PAD - 16 - 180;
+  const ix = W - PAD - 160;
   root.append(svg("g", { class: "ext cloud" },
-    svgTip("Sortie Internet des instances : réseaux bridge en NAT (pas d'entrée sans port publié)"),
-    svg("rect", { x: ix, y: PAD - 6, width: 180, height: 40, rx: 20 }),
-    svgText(ix + 90, PAD + 19, "Internet", "t-b", { "text-anchor": "middle" })));
-  root.append(svg("line", { x1: ix + 90, y1: HY, x2: ix + 90, y2: PAD + 36, class: "lk nat", "marker-end": "url(#ia-arrow)" }),
-    svgText(ix + 82, HY - 10, "sortie NAT des réseaux bridge", "t-s", { "text-anchor": "end" }));
+    svgTip("Sortie Internet des instances : chaque réseau propre (bridge) sort en NAT ; pas d'entrée sans port publié"),
+    svg("rect", { x: ix, y: PAD - 6, width: 160, height: 40, rx: 20 }),
+    svgText(ix + 80, PAD + 19, "Internet", "t-b", { "text-anchor": "middle" })));
+  if (items.length) {
+    // Sortie NAT : descend d'Internet le long du bord droit, une ligne par rangée (infraNetZone).
+    const natTip = svgTip("Sortie Internet (NAT) : chaque réseau propre laboxpilot-<instance> y est relié ; les réseaux restent isolés entre eux");
+    root.append(svg("g", { class: "nat" }, natTip,
+      svg("line", { x1: TX, y1: PAD + 34, x2: TX, y2: rows[rows.length - 1].NATY, class: "lk nat" }),
+      jdot(TX, PAD + 34, "nat")),
+    svgText(TX - 8, HY - 10, "sortie NAT des réseaux propres", "t-s", { "text-anchor": "end" }));
+  }
 
   // Hôte Docker.
   const host = gauges.host;
@@ -776,25 +799,31 @@ function infraDiagram(items, avail, snaps) {
     if (!r.items.length) return;
     const last = X0 + (r.items.length - 1) * (CW + GAP) + 28;
     root.append(svg("line", { x1: spine, y1: r.BUS, x2: last, y2: r.BUS, class: "lk exec-bus" }));
-    const zone = infraNetZone(root, r, X0, X0 + r.items.length * (CW + GAP) - GAP);
+    const zone = infraNetZone(root, r, X0, X0 + r.items.length * (CW + GAP) - GAP, TX);
     r.items.forEach((i, k) => infraInstance(root, refs, i, X0 + k * (CW + GAP), r, (snaps && snaps.get(i.name)) || []));
     infraNetLinks(root, r, X0, zone);
+    root.append(jdot(TX, r.NATY, "nat"));
   });
   return { el: root, refs };
 }
 
 // Zone réseaux d'une rangée : barres (dessinées avant les instances) ; renvoie les libellés, posés
 // au-dessus des liens par infraNetLinks pour rester lisibles.
-function infraNetZone(root, r, x0, x1) {
+function infraNetZone(root, r, x0, x1, tx) {
   const { CW, GAP, LANE } = INFRA;
   const bars = svg("g", { class: "nets" }), labels = svg("g", { class: "net-labels" });
   root.append(bars);
+  // Ligne de sortie NAT de la rangée (sous les liens /work et volumes) : du premier réseau propre
+  // jusqu'à la descente Internet ; chaque réseau propre y monte par un lien (infraNetLinks).
+  bars.append(svg("g", { class: "nat" },
+    svgTip("Sortie Internet (NAT) des réseaux propres de cette rangée"),
+    svg("line", { x1: x0 + CW - 14, y1: r.NATY, x2: tx, y2: r.NATY, class: "lk nat" })));
   for (const i of r.lanes.private) {
     const x = x0 + r.items.indexOf(i) * (CW + GAP), y = r.privY;
     bars.append(svg("g", { class: "netbar own" },
       svgTip(`Réseau bridge laboxpilot-${i.name} : propre à ${i.name}, isolé des autres instances, sortie Internet en NAT`),
       svg("rect", { x: x + 4, y, width: CW - 8, height: 22, rx: 11 })));
-    labels.append(svgText(x + 14, y + 15, clip(`laboxpilot-${i.name} · NAT`, 28), "t-netbar own"));
+    labels.append(svgText(x + 28, y + 15, clip(`laboxpilot-${i.name} · NAT`, 26), "t-netbar own"));
   }
   r.lanes.shared.forEach((ln, k) => {
     const y = r.sharedY + k * LANE, others = ln.all.filter((n) => !ln.members.includes(r.items.find((i) => i.name === n)));
@@ -814,6 +843,14 @@ function infraNetLinks(root, r, x0, labels) {
   const links = svg("g", { class: "netlinks" });
   r.items.forEach((i, idx) => {
     const x = x0 + idx * (CW + GAP), own = `laboxpilot-${i.name}`;
+    // Réseau propre → sortie NAT : lien gris (couleur de la sortie NAT), point de la couleur du réseau sur sa barre.
+    const so = r.lanes.shared.findIndex((l) => l.name === own), sx = x + CW - 14;
+    const oy = (so < 0 ? r.privY : r.sharedY + so * LANE) + 11;
+    links.append(svg("g", { class: "netlink" + (so < 0 ? " own" : ""), "data-xc": so < 0 ? null : r.lanes.shared[so].color },
+      svgTip(`${own} : sortie Internet en NAT`),
+      svg("line", { x1: sx, y1: r.NATY + 4, x2: sx, y2: oy, class: "halo" }),
+      svg("line", { x1: sx, y1: r.NATY, x2: sx, y2: oy, class: "nat-stub" }),
+      jdot(sx, r.NATY, "nat"), svg("circle", { cx: sx, cy: oy, r: 3.5 })));
     const ifs = [own, ...(i.networks || [])];
     ifs.forEach((n, k) => {
       const priv = n === own && r.lanes.private.includes(i);
@@ -830,6 +867,30 @@ function infraNetLinks(root, r, x0, labels) {
   root.append(links, labels);
 }
 
+// Volumes supplémentaires d'une instance, empilés sous /work : un lien vers le conteneur (flèche),
+// une petite icône (volume Docker ou dossier de l'hôte), la cible et la source.
+function infraMounts(g, i, x, r) {
+  const mounts = i.mounts || [];
+  if (!mounts.length) return;
+  const { CH, VH, MH } = INFRA;
+  const tx = x + 18, ix = x + 53, y0 = r.VY + VH + 12;
+  const last = y0 + (mounts.length - 1) * MH + 13;
+  g.append(svg("line", { x1: tx, y1: last, x2: tx, y2: r.CY + CH + 8, class: "halo" }),
+    svg("line", { x1: tx, y1: last, x2: tx, y2: r.CY + CH, class: "lk work extra", "marker-end": "url(#ia-arrow)" }));
+  mounts.forEach((m, k) => {
+    const y = y0 + k * MH, bind = m.type === "bind";
+    const src = m.source.length > 24 ? "…" + m.source.slice(-23) : m.source;
+    g.append(svg("g", { class: "vol extra" + (bind ? " bind" : "") },
+      svgTip(`${bind ? "Dossier de l'hôte" : "Volume Docker"} ${m.source} monté sur ${m.target}${m.readOnly ? " en lecture seule" : ""}\n`
+        + "Volume supplémentaire : accessible aux commandes et services de l'instance (les outils de fichiers MCP restent limités à /work)"),
+      svg("rect", { x: tx - 6, y: y - 2, width: INFRA.CW - 36, height: MH - 4, class: "vol-hit" }),
+      svg("line", { x1: tx, y1: y + 13, x2: ix - 14, y2: y + 13, class: "lk work extra" }),
+      bind ? infraMiniFolder(ix, y) : infraMiniNAS(ix, y),
+      svgText(ix + 22, y + 10, clip(m.target, 30) + (m.readOnly ? "  (lecture seule)" : ""), "t-work"),
+      svgText(ix + 22, y + 24, src, "t-mono t-src")));
+  });
+}
+
 // Une instance : réseau bridge, conteneur (et ses snapshots), ports publiés, volume /work.
 function infraInstance(root, refs, i, x, r, snaps) {
   const { CW, PILL, MAXPILLS, CH, VH } = INFRA;
@@ -838,8 +899,8 @@ function infraInstance(root, refs, i, x, r, snaps) {
   const g = svg("g", { class: "inst" + (running ? "" : " stopped") });
   root.append(g);
   // Lien docker exec (clignote à chaque appel MCP).
-  const exec = svg("line", { x1: x + 28, y1: BUS, x2: x + 28, y2: CY, class: "lk exec", "marker-end": "url(#ia-arrow)" });
-  g.append(exec);
+  const exec = svg("line", { x1: x + 28, y1: BUS, x2: x + 28, y2: CY, class: "lk exec" });
+  g.append(exec, jdot(x + 28, BUS, "exec"), jdot(x + 28, CY, "exec"));
   // Conteneur.
   const cx = x + 12, cw = CW - 24;
   const dot = svg("circle", { cx: cx + 16, cy: CY + 20, r: 5, class: "i-dot" });
@@ -873,7 +934,7 @@ function infraInstance(root, refs, i, x, r, snaps) {
   if (ports.length) {
     const pw = 202, px = x + CW - 12 - pw;
     const shown = ports.length > MAXPILLS + 1 ? ports.slice(0, MAXPILLS) : ports;
-    g.append(svg("line", { x1: px + pw / 2, y1: PY + 20, x2: px + pw / 2, y2: CY, class: "lk port", "marker-end": "url(#ia-arrow)" }));
+    g.append(svg("line", { x1: px + pw / 2, y1: PY + 20, x2: px + pw / 2, y2: CY, class: "lk port" }), jdot(px + pw / 2, CY, "port"));
     shown.forEach((p, n) => {
       const wild = isWildcard(p.ip), label = `${hostAddr(p)} → ${p.container}/${p.proto}`;
       g.append(svg("g", { class: "pill" + (wild ? " wild" : "") },
@@ -900,6 +961,7 @@ function infraInstance(root, refs, i, x, r, snaps) {
     bind ? infraFolder(ix, VY + 2) : infraNAS(ix, VY),
     svgText(ix + 58, VY + 24, bind ? "dossier de l'hôte" : w.reused ? "volume Docker repris" : "volume Docker nommé", "t-b"),
     svgText(ix + 58, VY + 42, src, "t-mono")));
+  infraMounts(g, i, x, r);
   const ref = { inst: i, ram, cpu, exec, dot };
   refs.set(i.name, ref);
   paintInfraGauges(ref);
@@ -931,13 +993,15 @@ async function viewInfra(main) {
     box,
     h("div", { class: "infra-legend muted" },
       h("span", {}, h("i", { class: "lg exec" }), "docker exec (clignote à chaque appel MCP)"),
+      h("span", {}, h("i", { class: "lg jdot" }), "point de jonction : connexion réseau"),
       h("span", {}, h("i", { class: "lg port" }), "port publié (127.0.0.1 : local seulement)"),
       h("span", {}, h("i", { class: "lg wild" }), "port sur toutes les interfaces"),
-      h("span", {}, h("i", { class: "lg work" }), "montage /work"),
+      h("span", {}, h("i", { class: "lg work" }), "montage de volume (/work, volumes supplémentaires)"),
       h("span", {}, h("i", { class: "lg nas" }), "volume Docker nommé"),
       h("span", {}, h("i", { class: "lg folder" }), "dossier de l'hôte"),
       h("span", {}, h("i", { class: "lg snaps" }), "snapshots (copies empilées)"),
       h("span", {}, h("i", { class: "lg net" }), "réseau propre à l'instance"),
+      h("span", {}, h("i", { class: "lg nat" }), "sortie Internet (NAT) des réseaux propres"),
       h("span", {}, h("i", { class: "lg xnet" }), "réseau partagé, une couleur par réseau")));
   let refs = new Map(), sig = "", hostDrawn = false;
   async function reload() {
@@ -950,7 +1014,7 @@ async function viewInfra(main) {
     }
     for (const [, l] of snaps) l.sort((a, b) => new Date(b.created) - new Date(a.created));
     // Redessin complet seulement si la topologie change ; sinon mise à jour en place.
-    const s = JSON.stringify(items.map((i) => [i.name, i.status, i.distro, i.image, i.pids, i.root, i.memoryMB, i.cpus, i.ports, i.work, i.networks,
+    const s = JSON.stringify(items.map((i) => [i.name, i.status, i.distro, i.image, i.pids, i.root, i.memoryMB, i.cpus, i.ports, i.work, i.networks, i.mounts,
       (snaps.get(i.name) || []).map((sn) => sn.ref + (sn.note || ""))]))
       + (gauges.host ? `${gauges.host.cpus}/${gauges.host.memMB}` : "");
     if (s === sig) return;
@@ -1171,7 +1235,7 @@ function instanceCard(i, reload) {
       me.console && running ? h("button", { class: "small", onclick: () => go(`/console/${i.name}`) }, "Console") : null,
       me.console && running && i.root ? h("button", { class: "small", onclick: () => go(`/console/${i.name}?root=1`) }, "Console root") : null,
       h("button", { class: "small", title: "Voir le docker-compose équivalent", onclick: () => composeDialog(i) }, "Compose"),
-      h("button", { class: "small", title: "Ports, volume, réseaux, ressources, accès root", onclick: () => configDialog(i, reload) }, "Configuration"),
+      h("button", { class: "small", title: "Ports, volumes, réseaux, ressources, accès root", onclick: () => configDialog(i, reload) }, "Configuration"),
       running ? h("button", { class: "small", onclick: act(() => api("POST", `/api/instances/${i.name}/stop`), "Instance arrêtée") }, "Arrêter")
         : h("button", { class: "small", onclick: act(() => api("POST", `/api/instances/${i.name}/start`), "Instance démarrée") }, "Démarrer"),
       h("button", { class: "small danger", onclick: async () => {
@@ -1190,7 +1254,7 @@ function instanceCard(i, reload) {
 const CFG_TABS = [
   { id: "general", label: "Général", icon: "info" },
   { id: "resources", label: "Ressources", icon: "chip" },
-  { id: "work", label: "Volume /work", icon: "disk" },
+  { id: "work", label: "Volumes", icon: "disk" },
   { id: "ports", label: "Ports", icon: "plug" },
   { id: "networks", label: "Réseaux", icon: "network" },
   { id: "snapshots", label: "Snapshots", icon: "camera" },
@@ -1283,7 +1347,7 @@ const CFG_RENDER = {
 
   work(ctx) {
     const i = ctx.inst, w = workMount(i), bind = w.type === "bind";
-    return h("div", {},
+    return h("div", {}, cfgSection("Volume de travail /work",
       kv([
         ["Point de montage", h("code", {}, "/work")],
         ["Type", bind ? "Dossier de l'hôte (bind)" : w.reused ? "Volume Docker repris" : "Volume Docker nommé"],
@@ -1291,7 +1355,8 @@ const CFG_RENDER = {
       ]),
       h("p", { class: "hint" }, "Seul dossier accessible aux outils MCP. Il est conservé quand le conteneur est recréé (ports, accès root, restauration), et n'est pas compris dans les snapshots. "
         + (bind ? "Un dossier de l'hôte n'est jamais effacé, même avec la purge à la suppression." : "La purge à la suppression de l'instance efface ce volume.")),
-      h("p", { class: "hint" }, "Le volume est choisi à la création de l'instance."));
+      h("p", { class: "hint" }, "Le volume de /work est choisi à la création de l'instance.")),
+      cfgSection("Volumes supplémentaires", mountsEditor(ctx)));
   },
 
   ports(ctx) {
@@ -1389,6 +1454,76 @@ function portsEditor(ctx) {
     h("button", { class: "small", onclick: () => addRow() }, "+ Ajouter un port"),
     h("div", { class: "hint" }, `Adresse par défaut ${PORT_DEFAULT_IP} : le port n'est joignable que depuis l'hôte (tunnel SSH, reverse proxy local). `
       + "0.0.0.0 l'ouvre sur toutes les interfaces de l'hôte, sans passer par le reverse proxy ni l'authentification de laBoxPilot."),
+    h("p", { class: "warn-box" }, "Appliquer recrée le conteneur à partir d'un snapshot automatique : /work, paquets installés et /home/agent sont conservés ; "
+      + "les processus et les consoles ouvertes sont coupés. Une instance arrêtée reste arrêtée."),
+    h("div", { class: "cfg-actions" }, save));
+}
+
+// --- Volumes supplémentaires -------------------------------------------------------------------
+/* En plus de /work : volumes Docker nommés (créés par Docker s'ils n'existent pas) ou, pour les
+   administrateurs, dossiers de l'hôte en chemin complet sous BIND_ROOTS (défaut WORK_ROOT).
+   Un utilisateur ne monte que des volumes laboxpilot-<instance>-..., purgés avec l'instance.
+   Docker ne modifie pas les montages d'un conteneur : l'enregistrement le recrée (snapshot
+   automatique avant). */
+
+function mountsEditor(ctx) {
+  const i = ctx.inst, prefix = `laboxpilot-${i.name}-`;
+  const rows = h("tbody", {});
+  const vols = h("datalist", { id: "mount-vols" });
+  const roots = h("span", {});
+  const addRow = (m = {}) => {
+    const locked = !me.admin && m.type === "bind"; // monté par un administrateur : gardé ou retiré, pas modifié
+    const type = h("select", { "aria-label": "Type", disabled: locked },
+      h("option", { value: "volume", selected: m.type !== "bind" }, "volume Docker"),
+      h("option", { value: "bind", selected: m.type === "bind", disabled: !me.admin && m.type !== "bind" }, "dossier de l'hôte"));
+    const src = h("input", { value: m.source || "", disabled: locked, "aria-label": "Source", class: "mono" });
+    const dst = h("input", { value: m.target || "", disabled: locked, placeholder: "/srv/data", "aria-label": "Point de montage dans le conteneur", class: "mono" });
+    const ro = h("input", { type: "checkbox", checked: !!m.readOnly, disabled: locked, "aria-label": "Lecture seule" });
+    const paintType = () => {
+      const bind = type.value === "bind";
+      src.placeholder = bind ? "/chemin/complet/sur/l'hôte" : me.admin ? "nom du volume" : prefix + "data";
+      if (bind) src.removeAttribute("list"); else src.setAttribute("list", "mount-vols");
+    };
+    type.addEventListener("change", paintType);
+    paintType();
+    if (!m.source && !me.admin) src.value = prefix;
+    const tr = h("tr", {}, h("td", {}, type), h("td", {}, src), h("td", { class: "arrow" }, "→"), h("td", {}, dst),
+      h("td", {}, h("label", { class: "ro", title: "Lecture seule" }, ro, "lecture seule")),
+      h("td", {}, h("button", { class: "small", "aria-label": "Retirer ce volume", onclick: () => tr.remove() }, "✕")));
+    tr._read = () => ({ type: type.value, source: src.value.trim(), target: dst.value.trim(), readOnly: ro.checked });
+    rows.append(tr);
+    if (!m.source) (me.admin ? src : dst).focus();
+  };
+  (i.mounts || []).forEach(addRow);
+  if (me.admin) {
+    api("GET", "/api/volumes").then((v) => {
+      vols.replaceChildren(...(v.volumes || []).map((n) => h("option", { value: n })));
+      roots.replaceChildren(...((v.bindRoots || []).length
+        ? ["Dossiers de l'hôte autorisés sous : ", ...v.bindRoots.flatMap((r, k) => (k ? [", ", h("code", {}, r)] : [h("code", {}, r)])), " (BIND_ROOTS). "]
+        : ["Aucun dossier de l'hôte montable (BIND_ROOTS et WORK_ROOT non définis). "]));
+    }).catch(() => {});
+  }
+  const save = h("button", { class: "primary", onclick: async () => {
+    ctx.clear();
+    const mounts = [...rows.children].map((tr) => tr._read());
+    if (mounts.some((m) => !m.source || !m.target)) { ctx.error("Source et point de montage obligatoires."); return; }
+    save.disabled = true; save.textContent = "Recréation…";
+    try {
+      ctx.updated(await api("PUT", `/api/instances/${i.name}/mounts`, { mounts }), "Volumes appliqués, conteneur recréé.");
+    } catch (e) { ctx.error(e.message); save.disabled = false; save.textContent = "Appliquer"; }
+  } }, "Appliquer");
+  return h("div", {},
+    h("p", {}, "Volumes montés en plus de /work (équivalent de docker run -v SOURCE:CIBLE[:ro]), pour les commandes et les services de l'instance ; "
+      + "les outils de fichiers MCP restent limités à /work."),
+    vols,
+    h("table", { class: "ports-edit mounts-edit" },
+      h("thead", {}, h("tr", {}, h("th", {}, "Type"), h("th", {}, "Source"), h("th", {}), h("th", {}, "Point de montage"), h("th", {}), h("th", {}))),
+      rows),
+    h("button", { class: "small", onclick: () => addRow() }, "+ Ajouter un volume"),
+    h("div", { class: "hint" }, me.admin
+      ? [roots, "Chemin complet sur l'hôte Docker ; le dossier doit exister (sinon Docker le crée, propriétaire root) et appartenir à l'uid 1000 pour être modifiable par l'agent. "
+        + "Un volume Docker absent est créé. La purge de l'instance n'efface que les volumes " + prefix + "…, jamais un dossier de l'hôte."]
+      : `Volumes Docker nommés ${prefix}… (créés s'ils n'existent pas, effacés par la purge de l'instance). Le montage d'un dossier de l'hôte est réservé aux administrateurs.`),
     h("p", { class: "warn-box" }, "Appliquer recrée le conteneur à partir d'un snapshot automatique : /work, paquets installés et /home/agent sont conservés ; "
       + "les processus et les consoles ouvertes sont coupés. Une instance arrêtée reste arrêtée."),
     h("div", { class: "cfg-actions" }, save));
