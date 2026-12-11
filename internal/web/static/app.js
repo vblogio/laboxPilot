@@ -125,6 +125,7 @@ const ICONS = {
   filecode: {"k": "line", "els": [["path", {"d": "M6.5 3.5h7.5l4.5 4.5v11a1.5 1.5 0 0 1-1.5 1.5h-10.5a1.5 1.5 0 0 1-1.5-1.5V5a1.5 1.5 0 0 1 1.5-1.5z"}], ["path", {"d": "m10 11.5-2 2 2 2M14 11.5l2 2-2 2"}]]},
   bot: {"k": "line", "els": [["rect", {"x": "4.5", "y": "8", "width": "15", "height": "11", "rx": "3"}], ["path", {"d": "M12 4.5V8M9.5 12.5v2M14.5 12.5v2M2.5 12.5v2.5M21.5 12.5v2.5"}]]},
   power: {"k": "line", "els": [["path", {"d": "M12 3.5v8"}], ["path", {"d": "M7.2 6.6a7.5 7.5 0 1 0 9.6 0"}]]},
+  layers: {"k": "line", "els": [["path", {"d": "m12 3.5 8.5 4.5-8.5 4.5-8.5-4.5z"}], ["path", {"d": "m3.5 12 8.5 4.5 8.5-4.5M3.5 16l8.5 4.5 8.5-4.5"}]]},
   shield: {"k": "line", "els": [["path", {"d": "M12 3 5 5.8v5.4c0 4.3 2.9 8 7 9.8 4.1-1.8 7-5.5 7-9.8V5.8z"}], ["path", {"d": "m9 12 2.2 2.2L15.5 10"}]]},
   sun: {"k": "fill", "els": [["circle", {"cx": "12", "cy": "12", "r": "4.5"}], ["path", {"d": "M12 2.5v1.5M12 20v1.5M2.5 12H4M20 12h1.5M5.3 5.3l1.05 1.05M17.65 17.65l1.05 1.05M5.3 18.7l1.05-1.05M17.65 6.35l1.05-1.05", "stroke": "currentColor", "stroke-width": "2.5", "stroke-linecap": "round"}]]},
 };
@@ -975,6 +976,7 @@ function infraInstance(root, refs, i, x, r, snaps) {
   svgText(cx + cw - 10, CY + 25, state, "t-st " + (running ? "ok" : "warn"), { "text-anchor": "end" }),
   svg("text", { x: cx + 12, y: CY + 45, class: "t-s" }, clip(`${i.distro} · ${i.pids} proc.`, 30),
     i.root ? svg("tspan", { class: "t-root" }, " · root", svgTip("Commandes en root autorisées (console root, exec avec as_root)")) : null,
+    i.services ? svg("tspan", { class: "t-svc" }, " · services", svgTip("Services activés démarrés avec le conteneur (lbp-boot, systemctl de remplacement)")) : null,
     i.forward ? svg("tspan", { class: "t-root" }, " · routage IP", svgTip("Routage IP autorisé (net.ipv4.ip_forward=1, NET_ADMIN)")) : null));
   const ram = infraGauge(cx + 12, CY + 68, cw - 24, "RAM"), cpu = infraGauge(cx + 12, CY + 88, cw - 24, "vCPU");
   g.append(ram.g, cpu.g);
@@ -1402,7 +1404,7 @@ function composeDialog(i) {
 // grille : icône + libellé, puis l'interrupteur et l'état). Même confirmation que les onglets de la
 // configuration : le changement peut recréer le conteneur (snapshot automatique avant).
 function switchLine(o) {
-  const sw = h("button", { class: "switch", role: "switch", "aria-checked": String(o.on), "aria-label": o.aria, title: o.title,
+  const sw = h("button", { class: "switch", role: "switch", "aria-checked": String(o.on), "aria-label": o.aria, title: o.title, disabled: !!o.disabled,
     onclick: async () => {
       sw.disabled = true;
       try {
@@ -1411,9 +1413,10 @@ function switchLine(o) {
       } catch (e) { toast(e.message); }
       sw.disabled = false;
     } }, h("span", { class: "knob" }));
-  return h("div", { class: "g-row sw-row", title: o.tip },
+  const [yes, no] = o.states || ["autorisé", "refusé"];
+  return h("div", { class: "g-row sw-row" + (o.cls ? " " + o.cls : ""), title: o.tip },
     h("span", { class: "g-label" }, icon(o.icon, 16), h("span", {}, o.label)),
-    h("span", { class: "sw-ctl" }, sw, h("span", { class: "sw-state" + (o.on ? " on" : "") }, o.on ? "autorisé" : "refusé")));
+    h("span", { class: "sw-ctl" }, sw, h("span", { class: "sw-state" + (o.on ? " on" : "") }, o.on ? yes : no)));
 }
 
 function rootLine(i, reload) {
@@ -1421,6 +1424,17 @@ function rootLine(i, reload) {
     title: i.root ? "Retirer l'accès root" : "Autoriser l'accès root" + (i.rootCaps ? "" : " (recrée le conteneur)"),
     tip: "Commandes en root par la console root ou l'outil exec avec as_root, chacune journalisée",
     toggle: () => setRoot(i), done: (v) => `${i.name} : accès root ${v.root ? "autorisé" : "retiré"}` });
+}
+
+// Services au démarrage (lbp-boot + systemctl de remplacement des images). Grisé si l'image n'a pas
+// le systemctl de remplacement (label laboxpilot.systemctl absent).
+function servicesLine(i, reload) {
+  const missing = !i.systemctl && !i.services;
+  return switchLine({ label: "Services", icon: "layers", on: !!i.services, reload, cls: "svc-row", states: ["actifs", "coupés"],
+    aria: `Services au démarrage de ${i.name}`, disabled: missing,
+    title: missing ? "Image sans systemctl de remplacement (lbp-boot)" : (i.services ? "Couper" : "Activer") + " les services au démarrage (recrée le conteneur)",
+    tip: "Services activés (systemctl enable) démarrés avec le conteneur par lbp-boot, en root, et arrêtés proprement à son arrêt",
+    toggle: () => setServices(i), done: (v) => `${i.name} : services au démarrage ${v.services ? "activés" : "coupés"}` });
 }
 
 function forwardLine(i, reload) {
@@ -1464,6 +1478,7 @@ function instanceCard(i, reload) {
     h("div", { class: "meta" }, h("span", {}, i.distro), h("span", {}, `${i.pids} proc.`), i.owner ? null : h("span", {}, "créée en CLI")),
     gaugesEl(i),
     me.admin ? rootLine(i, reload) : null,
+    me.admin ? servicesLine(i, reload) : null,
     me.admin ? forwardLine(i, reload) : null,
     me.admin ? internetLine(i, reload) : null,
     workLine(i),
@@ -1652,7 +1667,8 @@ const CFG_RENDER = {
       h("p", { class: "hint" }, "Commandes en root par la console root ou l'outil exec avec as_root, chacune journalisée. L'utilisateur agent reste sans privilèges "
         + "et no-new-privileges reste en place (sudo et setuid n'élèvent pas les droits)."),
       !i.root && !i.rootCaps ? h("p", { class: "warn-box" }, "L'activation recrée le conteneur à partir d'un snapshot automatique : /work, paquets installés et /home/agent sont conservés ; les processus et les consoles ouvertes sont coupés.") : null,
-      h("div", { class: "cfg-actions" }, btn));
+      h("div", { class: "cfg-actions" }, btn),
+      servicesSection(ctx));
   },
   forward(ctx) {
     const i = ctx.inst;
@@ -1678,6 +1694,24 @@ const CFG_RENDER = {
   },
 };
 
+// Active ou coupe les services au démarrage (administrateurs) après confirmation ; renvoie
+// l'instance mise à jour (null si annulé). Recréation du conteneur dans les deux sens.
+async function setServices(i) {
+  const enable = !i.services;
+  const text = (enable
+    ? "Le conteneur va être recréé avec lbp-boot comme processus principal, en root : il démarre les services activés (systemctl enable) et les arrête proprement à l'arrêt."
+      + (i.rootCaps ? " " : " Il reçoit pour cela les capacités root (apt) ; les commandes root restent refusées tant que l'accès root n'est pas autorisé. ")
+    : "Le conteneur va être recréé en simple attente, en agent : les services activés ne démarreront plus avec lui (systemctl reste utilisable à la main en root). ")
+    + "Snapshot automatique avant : /work, paquets installés et /home/agent sont conservés ; les processus et les consoles ouvertes sont coupés.";
+  // Ce que fait l'activation dans l'instance : rien n'est installé, tout est déjà dans l'image.
+  const what = enable ? { node: h("p", { class: "warn-box" }, "Rien n'est installé dans l'instance (pas d'apt install) : le systemctl de remplacement"
+    + (i.systemctl ? ` (${i.systemctl})` : "") + " et lbp-boot sont déjà dans l'image. Ce qui change : le processus principal (lbp-boot en root au lieu de sleep en agent)"
+    + (i.rootCaps ? "." : " et les capacités root ajoutées au conteneur.")
+    + " Au démarrage, lbp-boot lance « systemctl default » : seuls les services déjà activés (systemctl enable) démarrent.") } : null;
+  if (!(await confirmBox(enable ? `Activer les services sur « ${i.name} » ?` : `Couper les services sur « ${i.name} » ?`, text, enable ? "Activer" : "Couper", what))) return null;
+  return api("POST", `/api/instances/${i.name}/services`, { enabled: enable });
+}
+
 // Autorise ou interdit le routage IP (administrateurs) après confirmation ; renvoie l'instance mise
 // à jour (null si annulé). Recréation du conteneur dans les deux sens.
 async function setForward(i) {
@@ -1688,6 +1722,31 @@ async function setForward(i) {
     + "Snapshot automatique avant : /work, paquets installés et /home/agent sont conservés ; les processus et les consoles ouvertes sont coupés.";
   if (!(await confirmBox(enable ? `Autoriser le routage IP sur « ${i.name} » ?` : `Interdire le routage IP sur « ${i.name} » ?`, text, enable ? "Autoriser" : "Interdire"))) return null;
   return api("POST", `/api/instances/${i.name}/forward`, { enabled: enable });
+}
+
+// Bloc « Services au démarrage » de l'onglet Accès root : état, systemctl de l'image, bascule.
+function servicesSection(ctx) {
+  const i = ctx.inst, missing = !i.systemctl && !i.services;
+  const btn = h("button", { class: i.services ? "danger" : "primary", disabled: missing, onclick: async () => {
+    btn.disabled = true;
+    try {
+      const v = await setServices(i);
+      if (v) ctx.updated(v, v.services ? "Services au démarrage activés." : "Services au démarrage coupés.");
+    } catch (e) { ctx.error(e.message); }
+    btn.disabled = false;
+  } }, i.services ? "Couper les services" : "Activer les services");
+  return h("div", { class: "cfg-section" },
+    h("h3", {}, "Services au démarrage"),
+    kv([
+      ["État", i.services ? h("span", { class: "badge ok" }, "actifs") : h("span", { class: "badge" }, "coupés")],
+      ["Processus principal", i.services ? h("code", {}, "lbp-boot (root)") : h("code", {}, "sleep infinity (agent)")],
+      ["systemctl de l'image", i.systemctl ? h("code", {}, i.systemctl) : h("span", { class: "muted" }, "absent")],
+    ]),
+    h("p", { class: "hint" }, "Les services activés par « systemctl enable » (apt les active à l'installation) démarrent avec le conteneur et s'arrêtent proprement avec lui. "
+      + "systemctl de remplacement : script Python qui lit les unit files systemd des paquets, sans vrai systemd, déjà présent dans l'image : l'activation n'installe rien. "
+      + "Coupés, systemctl reste utilisable à la main en root."),
+    missing ? h("p", { class: "warn-box" }, "L'image de ce conteneur n'a pas le systemctl de remplacement (label laboxpilot.systemctl absent) : rien à démarrer.") : null,
+    h("div", { class: "cfg-actions" }, btn));
 }
 
 // Description de l'instance, modifiable dans l'onglet Général (stockée par laBoxPilot, sans
