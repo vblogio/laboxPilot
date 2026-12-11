@@ -35,9 +35,8 @@ func (f *fakeEngine) InspectNetwork(_ context.Context, n string) (docker.Network
 	return docker.NetworkInfo{NetworkSpec: docker.NetworkSpec{Name: n, Internal: true,
 		Labels: map[string]string{"laboxpilot.managed": "true", "laboxpilot.instance": strings.TrimPrefix(n, "laboxpilot-")}}}, nil
 }
-func (f *fakeEngine) ConnectNetworkIP(context.Context, string, string, string) error { return nil }
-func (f *fakeEngine) RemoveNetwork(context.Context, string) error                    { return nil }
-func (f *fakeEngine) RemoveVolume(context.Context, string) error                     { return nil }
+func (f *fakeEngine) RemoveNetwork(context.Context, string) error { return nil }
+func (f *fakeEngine) RemoveVolume(context.Context, string) error  { return nil }
 func (f *fakeEngine) CreateContainer(_ context.Context, name string, _ docker.Spec) (string, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()

@@ -53,10 +53,6 @@ func (f *fakeEngine) InspectNetwork(_ context.Context, n string) (docker.Network
 	}
 	return docker.NetworkInfo{}, &docker.Error{Status: 404, Message: "absent"}
 }
-func (f *fakeEngine) ConnectNetworkIP(_ context.Context, n, c, ip string) error {
-	f.rec("conn " + n + " " + c + " " + ip)
-	return f.connErr
-}
 func (f *fakeEngine) RemoveNetwork(_ context.Context, n string) error { f.rec("net-" + n); return nil }
 func (f *fakeEngine) RemoveVolume(_ context.Context, n string) error  { f.rec("vol-" + n); return nil }
 func (f *fakeEngine) CreateContainer(_ context.Context, n string, s docker.Spec) (string, error) {
@@ -586,18 +582,18 @@ func TestSetInternet(t *testing.T) {
 	spec := docker.NetworkSpec{Name: "laboxpilot-a", Internal: true,
 		Labels: map[string]string{ManagedLabel: "true", InstanceLabel: "a"},
 		IPAM:   []docker.IPAMPool{{Subnet: "172.20.0.0/16", Gateway: "172.20.0.1"}}}
-	// a et b actifs (adresses connues), c arrêtée : absente de l'inspection.
+	// a et b actifs (b avant a dans la plage), c arrêtée : absente de l'inspection.
 	eng.netInfo = map[string]docker.NetworkInfo{"laboxpilot-a": {NetworkSpec: spec, Members: []docker.NetworkMember{
-		{Name: "laboxpilot-a", IPv4: "172.20.0.2"}, {Name: "laboxpilot-b", IPv4: "172.20.0.3"}}}}
+		{Name: "laboxpilot-a", IPv4: "172.20.0.10"}, {Name: "laboxpilot-b", IPv4: "172.20.0.3"}}}}
 	eng.calls, eng.netSpecs = nil, nil
 	n, err := m.SetInternet(ctx, "laboxpilot-a", true)
 	if err != nil || !n.Internet || n.Instance != "a" {
 		t.Fatalf("%+v %v", n, err)
 	}
 	want := []string{
-		"disc laboxpilot-a laboxpilot-a", "disc laboxpilot-a laboxpilot-b", "disc laboxpilot-a laboxpilot-c",
+		"disc laboxpilot-a laboxpilot-b", "disc laboxpilot-a laboxpilot-a", "disc laboxpilot-a laboxpilot-c",
 		"net-laboxpilot-a", "net+laboxpilot-a",
-		"conn laboxpilot-a laboxpilot-a 172.20.0.2", "conn laboxpilot-a laboxpilot-b 172.20.0.3", "conn laboxpilot-a laboxpilot-c ",
+		"conn laboxpilot-a laboxpilot-b", "conn laboxpilot-a laboxpilot-a", "conn laboxpilot-a laboxpilot-c",
 	}
 	if !slices.Equal(eng.calls, want) {
 		t.Fatalf("appels :\n%v\nattendu :\n%v", eng.calls, want)
@@ -616,7 +612,7 @@ func TestSetInternet(t *testing.T) {
 	if _, err := m.SetInternet(ctx, "laboxpilot-a", true); err == nil {
 		t.Fatal("erreur attendue")
 	}
-	if len(eng.netSpecs) != 1 || !eng.netSpecs[0].Internal || !slices.Contains(eng.calls, "conn laboxpilot-a laboxpilot-c ") {
+	if len(eng.netSpecs) != 1 || !eng.netSpecs[0].Internal || !slices.Contains(eng.calls, "conn laboxpilot-a laboxpilot-c") {
 		t.Fatalf("restauration : %+v %v", eng.netSpecs, eng.calls)
 	}
 	// Réseau inconnu ou non géré.

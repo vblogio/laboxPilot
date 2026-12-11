@@ -241,17 +241,8 @@ func (c *Client) ListNetworks(ctx context.Context, key, value string) ([]Network
 
 // ConnectNetwork relie un conteneur (démarré ou non) à un réseau ; déjà relié : sans erreur.
 func (c *Client) ConnectNetwork(ctx context.Context, network, container string) error {
-	return c.ConnectNetworkIP(ctx, network, container, "")
-}
-
-// ConnectNetworkIP relie un conteneur à un réseau avec une adresse IPv4 fixe
-// (réseau à plage déclarée seulement) ; ip vide : adresse choisie par Docker.
-func (c *Client) ConnectNetworkIP(ctx context.Context, network, container, ip string) error {
-	body := map[string]any{"Container": container}
-	if ip != "" {
-		body["EndpointConfig"] = map[string]any{"IPAMConfig": map[string]string{"IPv4Address": ip}}
-	}
-	err := c.call(ctx, http.MethodPost, "/networks/"+url.PathEscape(network)+"/connect", nil, body, nil)
+	err := c.call(ctx, http.MethodPost, "/networks/"+url.PathEscape(network)+"/connect", nil,
+		map[string]any{"Container": container}, nil)
 	var de *Error
 	if errors.As(err, &de) && de.Status == http.StatusForbidden && strings.Contains(de.Message, "already exists") {
 		return nil
