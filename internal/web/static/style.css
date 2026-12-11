@@ -358,6 +358,8 @@ dialog.settings .tabs button.on { color: var(--accent); border-bottom-color: var
    à la ligne (pas d'ascenseur horizontal) sur les écrans étroits. */
 dialog.settings.cfg-dialog { width: min(960px, 96vw); }
 dialog.settings.cfg-dialog .tabs { flex-wrap: wrap; overflow-x: visible; }
+.desc-edit { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; min-width: 0; }
+.desc-edit input { flex: 1; min-width: 200px; }
 dialog.settings .settings-body { flex: 1; min-height: 0; overflow: auto; padding: 10px 20px 20px; }
 .cfg-msg { flex: none; margin: 10px 20px 0; padding: 8px 12px; border-radius: var(--radius-sm); cursor: pointer; white-space: pre-line; }
 .cfg-msg.error { background: var(--danger-soft); color: var(--danger); }

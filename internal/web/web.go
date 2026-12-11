@@ -107,6 +107,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /api/instances/{name}/forward", s.setForward)
 	mux.HandleFunc("PUT /api/instances/{name}/ports", s.setPorts)
 	mux.HandleFunc("PUT /api/instances/{name}/networks", s.setNetworks)
+	mux.HandleFunc("PUT /api/instances/{name}/description", s.setDescription)
 	mux.HandleFunc("PUT /api/instances/{name}/mounts", s.setMounts)
 	mux.HandleFunc("GET /api/networks", s.listNetworks)
 	mux.HandleFunc("PUT /api/networks/{name}/internet", s.setInternet)
@@ -832,6 +833,30 @@ func (s *Server) listNetworks(w http.ResponseWriter, r *http.Request) {
 		out = append(out, v)
 	}
 	writeJSON(w, http.StatusOK, out)
+}
+
+// setDescription modifie la description d'une instance (propriétaire ou
+// administrateur, comme le reste de la configuration). Sans recréation.
+func (s *Server) setDescription(w http.ResponseWriter, r *http.Request) {
+	inst, c, ok := s.Instance(w, r)
+	if !ok {
+		return
+	}
+	var req struct {
+		Description string `json:"description"`
+	}
+	if !decode(w, r, &req) {
+		return
+	}
+	updated, err := s.Instances.SetDescription(inst.Name, req.Description)
+	s.Record(c, "ui:instance.description", inst.Name, map[string]any{"description": updated.Description}, err)
+	if err != nil {
+		instanceErr(w, err)
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), 15*time.Second)
+	defer cancel()
+	writeJSON(w, http.StatusOK, s.view(ctx, updated))
 }
 
 // setNetworks remplace les réseaux supplémentaires d'une instance (à chaud, sans

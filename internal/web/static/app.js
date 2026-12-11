@@ -1567,7 +1567,7 @@ const CFG_RENDER = {
     return h("div", {},
       kv([
         ["Nom", h("code", {}, i.name)],
-        ["Description", i.description || h("span", { class: "muted" }, "aucune")],
+        ["Description", descEditor(ctx)],
         ["État", h("span", { class: "badge " + (running ? "ok" : "warn") }, running ? "démarrée" : i.status === "exited" ? "arrêtée" : i.status)],
         ["Distribution", i.distro],
         ["Image", h("code", {}, i.image)],
@@ -1688,6 +1688,33 @@ async function setForward(i) {
     + "Snapshot automatique avant : /work, paquets installés et /home/agent sont conservés ; les processus et les consoles ouvertes sont coupés.";
   if (!(await confirmBox(enable ? `Autoriser le routage IP sur « ${i.name} » ?` : `Interdire le routage IP sur « ${i.name} » ?`, text, enable ? "Autoriser" : "Interdire"))) return null;
   return api("POST", `/api/instances/${i.name}/forward`, { enabled: enable });
+}
+
+// Description de l'instance, modifiable dans l'onglet Général (stockée par laBoxPilot, sans
+// recréation du conteneur). Entrée : enregistrer ; Échap : annuler.
+function descEditor(ctx) {
+  const i = ctx.inst, box = h("div", { class: "desc-edit" });
+  const show = () => box.replaceChildren(
+    i.description ? h("span", {}, i.description) : h("span", { class: "muted" }, "aucune"),
+    h("button", { class: "small", title: "Modifier la description", onclick: edit }, "Modifier"));
+  function edit() {
+    const input = h("input", { type: "text", value: i.description || "", maxlength: "500", placeholder: "Description de l'instance", "aria-label": "Description" });
+    const save = h("button", { class: "small primary", onclick: async () => {
+      save.disabled = true;
+      try {
+        const v = await api("PUT", `/api/instances/${i.name}/description`, { description: input.value });
+        ctx.updated(v, "Description enregistrée.");
+      } catch (e) { ctx.error(e.message); save.disabled = false; }
+    } }, "Enregistrer");
+    input.addEventListener("keydown", (e) => {
+      if (e.key === "Enter") { e.preventDefault(); save.click(); }
+      if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); show(); }
+    });
+    box.replaceChildren(input, save, h("button", { class: "small", onclick: show }, "Annuler"));
+    input.focus();
+  }
+  show();
+  return box;
 }
 
 // Active ou retire l'accès root (administrateurs) après confirmation ; renvoie l'instance
