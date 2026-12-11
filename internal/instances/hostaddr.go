@@ -11,7 +11,6 @@ import (
 	"net"
 	"os"
 	"path/filepath"
-	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -30,9 +29,8 @@ type HostAddr struct {
 
 // DetectedAddr est une adresse IP vue sur une interface de l'hôte.
 type DetectedAddr struct {
-	IP     string `json:"ip"`
-	Iface  string `json:"iface"`
-	Bridge bool   `json:"bridge"` // pont Docker (docker0, br-…)
+	IP    string `json:"ip"`
+	Iface string `json:"iface"`
 }
 
 // HostScan est le résultat de la dernière détection des adresses de l'hôte,
@@ -153,8 +151,8 @@ func (m *Manager) DetectHostAddrs(ctx context.Context) ([]DetectedAddr, error) {
 
 // parseHostAddrs lit la sortie de la sonde : adresses locales IPv4 de
 // fib_trie (interface déduite de la table de routage), adresses IPv6 globales
-// de if_inet6. Boucle locale et interfaces veth (côté hôte des conteneurs)
-// écartées ; ponts Docker gardés mais signalés, en fin de liste.
+// de if_inet6. Boucle locale, ponts Docker (docker0, br-…) et interfaces veth
+// (côté hôte des conteneurs) écartés : y publier un port n'a pas d'intérêt.
 func parseHostAddrs(out string) []DetectedAddr {
 	fib, rest, _ := strings.Cut(out, "@@ROUTE")
 	route, inet6, _ := strings.Cut(rest, "@@INET6")
@@ -198,12 +196,12 @@ func parseHostAddrs(out string) []DetectedAddr {
 	seen := map[string]bool{}
 	var list []DetectedAddr
 	add := func(ip net.IP, iface string) {
-		if ip == nil || ip.IsLoopback() || iface == "lo" || strings.HasPrefix(iface, "veth") || seen[ip.String()] {
+		if ip == nil || ip.IsLoopback() || iface == "lo" || seen[ip.String()] ||
+			strings.HasPrefix(iface, "veth") || strings.HasPrefix(iface, "docker") || strings.HasPrefix(iface, "br-") {
 			return
 		}
 		seen[ip.String()] = true
-		list = append(list, DetectedAddr{IP: ip.String(), Iface: iface,
-			Bridge: strings.HasPrefix(iface, "docker") || strings.HasPrefix(iface, "br-")})
+		list = append(list, DetectedAddr{IP: ip.String(), Iface: iface})
 	}
 
 	lines := strings.Split(fib, "\n")
@@ -228,6 +226,5 @@ func parseHostAddrs(out string) []DetectedAddr {
 		}
 		add(net.IP(b), f[5])
 	}
-	sort.SliceStable(list, func(i, j int) bool { return !list[i].Bridge && list[j].Bridge })
 	return list
 }

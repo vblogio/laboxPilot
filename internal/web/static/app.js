@@ -1738,7 +1738,7 @@ function isWildcard(ip) { return ip === "0.0.0.0" || ip === "::"; }
 function hostAddr(p) { return (p.ip.includes(":") ? `[${p.ip}]` : p.ip) + ":" + p.host; }
 
 // Adresses d'exposition : 127.0.0.1, 0.0.0.0, adresses de l'hôte nommées par un administrateur
-// (Paramètres › Adresses) puis adresses détectées au démarrage (hors ponts Docker).
+// (Paramètres › Adresses) puis adresses détectées au démarrage (ponts Docker exclus).
 // Liste chargée une fois, rechargée après modification.
 let hostAddrList = null, hostAddrScan = { detected: [] }, hostAddrReq = null;
 function loadHostAddrs(force = false) {
@@ -1753,7 +1753,7 @@ function ipOptions(sel, cur) {
   const named = hostAddrList || [];
   const opts = [["127.0.0.1", "127.0.0.1 · hôte seulement"], ["0.0.0.0", "0.0.0.0 · toutes les interfaces"],
     ...named.map((a) => [a.ip, `${a.name} · ${a.ip}`]),
-    ...(hostAddrScan.detected || []).filter((d) => !d.bridge && !named.some((a) => a.ip === d.ip))
+    ...(hostAddrScan.detected || []).filter((d) => !named.some((a) => a.ip === d.ip))
       .map((d) => [d.ip, `${d.iface || "?"} · ${d.ip} (détectée)`])];
   if (cur && !opts.some(([v]) => v === cur)) opts.push([cur, `${cur} · non référencée`]);
   sel.replaceChildren(...opts.map(([v, t]) => h("option", { value: v }, t)));
@@ -3018,7 +3018,7 @@ function hostAddrsTab(ctx) {
     detected.replaceChildren(when, h("table", { class: "addr-found" },
       h("thead", {}, h("tr", {}, h("th", {}, "Adresse"), h("th", {}, "Interface"), h("th", {}))),
       h("tbody", {}, found.map((d) => h("tr", {}, h("td", {}, h("code", {}, d.ip)),
-        h("td", {}, d.iface || "?", d.bridge ? [" ", h("span", { class: "badge" }, "pont Docker")] : null),
+        h("td", {}, d.iface || "?"),
         h("td", { class: "num" }, have.has(d.ip) ? h("span", { class: "muted" }, "dans la liste")
           : h("button", { class: "small", onclick: () => { addRow({ name: d.iface || "", ip: d.ip }); paintDetected(); } }, "Ajouter")))))));
   };
@@ -3058,7 +3058,7 @@ function hostAddrsTab(ctx) {
     cfgSection("Adresses de l'hôte",
       h("p", { class: "hint" }, "laBoxPilot tourne dans un conteneur et ne voit pas les interfaces de l'hôte. La détection, faite au démarrage, lance un conteneur jetable "
         + "dans le réseau de l'hôte (image d'instance, sans capacités, utilisateur nobody, lecture seule) qui lit /proc/net puis est supprimé. "
-        + "Les adresses détectées (hors ponts Docker) sont proposées telles quelles dans les sélecteurs ; les nommer ici les rend plus lisibles."),
+        + "Les ponts Docker (docker0, br-…) sont écartés. Les adresses détectées sont proposées telles quelles dans les sélecteurs ; les nommer ici les rend plus lisibles."),
       h("div", { class: "cfg-actions top" }, detect), detected),
     h("div", { class: "cfg-actions" }, save));
 }

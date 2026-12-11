@@ -35,7 +35,6 @@ func TestParseHostAddrs(t *testing.T) {
 	want := []DetectedAddr{
 		{IP: "192.168.1.10", Iface: "eth0"},
 		{IP: "2001:db8::10", Iface: "eth0"},
-		{IP: "172.17.0.1", Iface: "docker0", Bridge: true},
 	}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("got %+v\nwant %+v", got, want)
