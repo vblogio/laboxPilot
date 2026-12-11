@@ -119,8 +119,11 @@ type Instance struct {
 	Work *WorkMount `json:"work,omitempty"`
 	// Networks : réseaux gérés par laBoxPilot auxquels l'instance est reliée en
 	// plus de son réseau isolé (NetworkName(Name)), sans recréation du conteneur.
-	Networks []string  `json:"networks,omitempty"`
-	Created  time.Time `json:"created"`
+	Networks []string `json:"networks,omitempty"`
+	// Mounts : volumes supplémentaires (volume Docker ou dossier de l'hôte),
+	// modifiés après création (recréation du conteneur).
+	Mounts  []Mount   `json:"mounts,omitempty"`
+	Created time.Time `json:"created"`
 }
 
 // WorkMount décrit le volume de travail monté sur /work (seul chemin accessible
@@ -330,6 +333,9 @@ type Manager struct {
 	now    func() time.Time
 	// workRoot : racine des dossiers de l'hôte montables sur /work (WORK_ROOT) ; vide : bind interdit.
 	workRoot string
+	// bindRoots : racines des dossiers de l'hôte montables en volume
+	// supplémentaire (BIND_ROOTS) ; vide : workRoot.
+	bindRoots []string
 	// maxSnap : snapshots gardés par instance (SNAPSHOT_MAX) ; 0 : DefaultMaxSnapshots.
 	maxSnap int
 }
@@ -621,6 +627,9 @@ func spec(i *Instance) docker.Spec {
 		s.CapAdd = slices.Clone(RootCaps)
 		s.User, s.Cmd = RootUser, BootCmd
 	}
+	for _, mt := range i.Mounts {
+		s.Binds = append(s.Binds, mt.String())
+	}
 	for _, p := range i.Ports {
 		s.Ports = append(s.Ports, docker.PortBinding{IP: p.IP, Host: p.Host, Container: p.Container, Proto: p.Proto})
 	}
@@ -880,6 +889,12 @@ func (m *Manager) Remove(ctx context.Context, name string, purge bool) error {
 	// Purge : le volume nommé seulement ; un dossier de l'hôte n'est jamais effacé.
 	if w := m.find(name).WorkMount(); purge && w.Type == "volume" {
 		if err := m.eng.RemoveVolume(ctx, w.Source); err != nil {
+			return err
+		}
+	}
+	// Purge : aussi les volumes supplémentaires propres à l'instance.
+	if purge {
+		if err := m.purgeMounts(ctx, m.find(name)); err != nil {
 			return err
 		}
 	}
