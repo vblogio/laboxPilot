@@ -14,6 +14,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"time"
 )
 
 // Adresses d'exposition : en plus de 127.0.0.1 (hôte seulement) et 0.0.0.0
@@ -32,6 +33,25 @@ type DetectedAddr struct {
 	IP     string `json:"ip"`
 	Iface  string `json:"iface"`
 	Bridge bool   `json:"bridge"` // pont Docker (docker0, br-…)
+}
+
+// HostScan est le résultat de la dernière détection des adresses de l'hôte,
+// lancée au démarrage de laBoxPilot puis à la demande.
+type HostScan struct {
+	Detected []DetectedAddr `json:"detected"`
+	At       time.Time      `json:"at,omitzero"`
+	Error    string         `json:"error,omitempty"`
+}
+
+// LastHostScan renvoie la dernière détection (vide si aucune n'a encore abouti).
+func (m *Manager) LastHostScan() HostScan {
+	m.scanMu.Lock()
+	defer m.scanMu.Unlock()
+	sc := m.scan
+	if sc.Detected == nil {
+		sc.Detected = []DetectedAddr{}
+	}
+	return sc
 }
 
 // MaxHostAddrs borne la liste des adresses nommées.
@@ -120,10 +140,15 @@ func (m *Manager) DetectHostAddrs(ctx context.Context) ([]DetectedAddr, error) {
 	}
 	out, err := p.RunHostNet(ctx, "laboxpilot-host-probe", img,
 		[]string{"sh", "-c", "cat /proc/net/fib_trie; echo @@ROUTE; cat /proc/net/route; echo @@INET6; cat /proc/net/if_inet6 2>/dev/null; true"})
+	m.scanMu.Lock()
+	defer m.scanMu.Unlock()
 	if err != nil {
+		m.scan.Error = err.Error() // la liste précédente reste valable
 		return nil, err
 	}
-	return parseHostAddrs(out), nil
+	list := parseHostAddrs(out)
+	m.scan = HostScan{Detected: list, At: m.now().UTC()}
+	return list, nil
 }
 
 // parseHostAddrs lit la sortie de la sonde : adresses locales IPv4 de

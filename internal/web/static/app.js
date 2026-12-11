@@ -1737,20 +1737,24 @@ const PORT_DEFAULT_IP = "127.0.0.1";
 function isWildcard(ip) { return ip === "0.0.0.0" || ip === "::"; }
 function hostAddr(p) { return (p.ip.includes(":") ? `[${p.ip}]` : p.ip) + ":" + p.host; }
 
-// Adresses d'exposition : 127.0.0.1, 0.0.0.0 et adresses de l'hôte nommées par un administrateur
-// (Paramètres › Adresses). Liste chargée une fois, rechargée après modification.
-let hostAddrList = null, hostAddrReq = null;
+// Adresses d'exposition : 127.0.0.1, 0.0.0.0, adresses de l'hôte nommées par un administrateur
+// (Paramètres › Adresses) puis adresses détectées au démarrage (hors ponts Docker).
+// Liste chargée une fois, rechargée après modification.
+let hostAddrList = null, hostAddrScan = { detected: [] }, hostAddrReq = null;
 function loadHostAddrs(force = false) {
   if (force || !hostAddrReq) {
     hostAddrReq = api("GET", "/api/host-addresses")
-      .then((r) => (hostAddrList = r.addresses || []))
+      .then((r) => { hostAddrScan = r.scan || { detected: [] }; return (hostAddrList = r.addresses || []); })
       .catch(() => (hostAddrList = hostAddrList || []));
   }
   return hostAddrReq;
 }
 function ipOptions(sel, cur) {
+  const named = hostAddrList || [];
   const opts = [["127.0.0.1", "127.0.0.1 · hôte seulement"], ["0.0.0.0", "0.0.0.0 · toutes les interfaces"],
-    ...(hostAddrList || []).map((a) => [a.ip, `${a.name} · ${a.ip}`])];
+    ...named.map((a) => [a.ip, `${a.name} · ${a.ip}`]),
+    ...(hostAddrScan.detected || []).filter((d) => !d.bridge && !named.some((a) => a.ip === d.ip))
+      .map((d) => [d.ip, `${d.iface || "?"} · ${d.ip} (détectée)`])];
   if (cur && !opts.some(([v]) => v === cur)) opts.push([cur, `${cur} · non référencée`]);
   sel.replaceChildren(...opts.map(([v, t]) => h("option", { value: v }, t)));
   sel.value = cur;
@@ -3004,13 +3008,14 @@ function hostAddrsTab(ctx) {
     rows.append(tr);
     if (focus) name.focus();
   };
-  let found = null;
+  let found = null, foundAt = null;
   const detected = h("div", {});
   const paintDetected = () => {
     if (!found) return;
-    if (!found.length) { detected.replaceChildren(h("p", { class: "muted" }, "Aucune adresse détectée en dehors de la boucle locale.")); return; }
+    const when = h("p", { class: "muted" }, foundAt ? `Détection du ${fmtDate(foundAt)}.` : "");
+    if (!found.length) { detected.replaceChildren(when, h("p", { class: "muted" }, "Aucune adresse détectée en dehors de la boucle locale.")); return; }
     const have = new Set(read().map((a) => a.ip));
-    detected.replaceChildren(h("table", { class: "addr-found" },
+    detected.replaceChildren(when, h("table", { class: "addr-found" },
       h("thead", {}, h("tr", {}, h("th", {}, "Adresse"), h("th", {}, "Interface"), h("th", {}))),
       h("tbody", {}, found.map((d) => h("tr", {}, h("td", {}, h("code", {}, d.ip)),
         h("td", {}, d.iface || "?", d.bridge ? [" ", h("span", { class: "badge" }, "pont Docker")] : null),
@@ -3020,9 +3025,14 @@ function hostAddrsTab(ctx) {
   const detect = h("button", { onclick: async () => {
     ctx.clear();
     detect.disabled = true; detect.textContent = "Détection…";
-    try { found = (await api("POST", "/api/admin/host-addresses/detect")).detected || []; paintDetected(); } catch (e) { ctx.error(e.message); }
-    detect.disabled = false; detect.textContent = "Détecter les adresses de l'hôte";
-  } }, "Détecter les adresses de l'hôte");
+    try {
+      found = (await api("POST", "/api/admin/host-addresses/detect")).detected || [];
+      await loadHostAddrs(true);
+      foundAt = hostAddrScan.at || null;
+      paintDetected();
+    } catch (e) { ctx.error(e.message); }
+    detect.disabled = false; detect.textContent = "Détecter à nouveau";
+  } }, "Détecter à nouveau");
   const save = h("button", { class: "primary", onclick: async () => {
     ctx.clear();
     try {
@@ -3033,16 +3043,22 @@ function hostAddrsTab(ctx) {
       ctx.notice("Adresses enregistrées.");
     } catch (e) { ctx.error(e.message); }
   } }, "Enregistrer");
-  loadHostAddrs(true).then((l) => { l.forEach((a) => addRow(a)); paintDetected(); });
+  loadHostAddrs(true).then((l) => {
+    l.forEach((a) => addRow(a));
+    if (hostAddrScan.at) { found = hostAddrScan.detected || []; foundAt = hostAddrScan.at; }
+    else detected.replaceChildren(h("p", { class: "muted" }, "Pas encore de détection (en cours au démarrage, ou désactivée par HOST_ADDR_DETECT=false)."));
+    if (hostAddrScan.error) ctx.error(`Dernière détection en échec : ${hostAddrScan.error}`);
+    paintDetected();
+  });
   return h("div", {},
     h("p", { class: "muted" }, "Adresses proposées, avec 127.0.0.1 (hôte seulement) et 0.0.0.0 (toutes les interfaces), pour publier un port d'instance "
       + "(onglet Ports, restauration dans une nouvelle instance). Un port publié sur une adresse nommée n'écoute que sur cette interface de l'hôte."),
     h("table", { class: "addr-edit" }, h("thead", {}, h("tr", {}, h("th", {}, "Nom"), h("th", {}, "Adresse IP"), h("th", {}))), rows),
     h("button", { class: "small", onclick: () => addRow({}, true) }, "+ Ajouter une adresse"),
     cfgSection("Adresses de l'hôte",
-      h("p", { class: "hint" }, "laBoxPilot tourne dans un conteneur et ne voit pas les interfaces de l'hôte. La détection lance un conteneur jetable "
+      h("p", { class: "hint" }, "laBoxPilot tourne dans un conteneur et ne voit pas les interfaces de l'hôte. La détection, faite au démarrage, lance un conteneur jetable "
         + "dans le réseau de l'hôte (image d'instance, sans capacités, utilisateur nobody, lecture seule) qui lit /proc/net puis est supprimé. "
-        + "Les ponts Docker (docker0, br-…) sont signalés : y publier un port n'a en général pas d'intérêt."),
+        + "Les adresses détectées (hors ponts Docker) sont proposées telles quelles dans les sélecteurs ; les nommer ici les rend plus lisibles."),
       h("div", { class: "cfg-actions top" }, detect), detected),
     h("div", { class: "cfg-actions" }, save));
 }

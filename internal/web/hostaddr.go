@@ -9,7 +9,8 @@ import (
 )
 
 // Adresses d'exposition des ports : liste nommée lue par tout compte connecté
-// (sélecteurs d'adresse), modifiée et détectée par les administrateurs.
+// (sélecteurs d'adresse, avec la dernière détection faite au démarrage),
+// modifiée et détectée à nouveau par les administrateurs.
 
 func (s *Server) listHostAddrs(w http.ResponseWriter, r *http.Request) {
 	if _, ok := s.need(w, r); !ok {
@@ -20,7 +21,7 @@ func (s *Server) listHostAddrs(w http.ResponseWriter, r *http.Request) {
 		instanceErr(w, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"addresses": list})
+	writeJSON(w, http.StatusOK, map[string]any{"addresses": list, "scan": s.Instances.LastHostScan()})
 }
 
 func (s *Server) setHostAddrs(w http.ResponseWriter, r *http.Request) {
