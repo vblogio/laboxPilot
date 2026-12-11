@@ -576,6 +576,12 @@ func (s *Server) createInstance(w http.ResponseWriter, r *http.Request) {
 		Work *instances.WorkMount `json:"work"`
 		// Snapshot : image de snapshot dont part l'instance (clonage) ; remplace distro.
 		Snapshot string `json:"snapshot"`
+		// Configuration reprise d'un snapshot (time navigator).
+		Forward  bool              `json:"forward"`
+		Ports    []instances.Port  `json:"ports"`
+		Mounts   []instances.Mount `json:"mounts"`
+		Networks []string          `json:"networks"`
+		Internet bool              `json:"internet"`
 	}
 	if !decode(w, r, &req) {
 		return
@@ -586,6 +592,24 @@ func (s *Server) createInstance(w http.ResponseWriter, r *http.Request) {
 	if req.Root && !c.Admin {
 		writeErr(w, http.StatusForbidden, "l'accès root est réservé aux administrateurs")
 		return
+	}
+	if !c.Admin && (req.Forward || len(req.Ports) > 0 || req.Internet) {
+		writeErr(w, http.StatusForbidden, "routage IP, ports publiés et accès Internet sont réservés aux administrateurs")
+		return
+	}
+	if len(req.Networks) > 0 {
+		nets, err := s.Instances.ManagedNetworks(r.Context())
+		if err != nil {
+			instanceErr(w, err)
+			return
+		}
+		for _, n := range req.Networks {
+			k := slices.IndexFunc(nets, func(x instances.ManagedNetwork) bool { return x.Name == n })
+			if k < 0 || !s.canUseNetwork(c, nets[k]) {
+				writeErr(w, http.StatusForbidden, "réseau "+n+" : pas un réseau partagé utilisable")
+				return
+			}
+		}
 	}
 	if req.Work != nil && strings.TrimSpace(req.Work.Source) != "" && req.Work.Source != instances.VolumeName(req.Name) && !c.Admin {
 		writeErr(w, http.StatusForbidden, "le choix du volume de travail est réservé aux administrateurs")
@@ -598,6 +622,7 @@ func (s *Server) createInstance(w http.ResponseWriter, r *http.Request) {
 		Description: strings.TrimSpace(req.Description), Owner: owner,
 		MemoryMB: req.MemoryMB, CPUs: req.CPUs, Pids: req.Pids, Tools: req.Tools, Root: req.Root, Work: req.Work,
 		Snapshot: req.Snapshot,
+		Forward:  req.Forward, Ports: req.Ports, Mounts: req.Mounts, Networks: req.Networks, Internet: req.Internet, Admin: c.Admin,
 	})
 	args := map[string]any{"distro": req.Distro, "memoryMB": req.MemoryMB, "cpus": req.CPUs}
 	if req.Snapshot != "" {
@@ -606,6 +631,21 @@ func (s *Server) createInstance(w http.ResponseWriter, r *http.Request) {
 	}
 	if req.Root {
 		args["root"] = true
+	}
+	if req.Forward {
+		args["forward"] = true
+	}
+	if req.Internet {
+		args["internet"] = true
+	}
+	if len(req.Ports) > 0 {
+		args["ports"] = req.Ports
+	}
+	if len(req.Mounts) > 0 {
+		args["mounts"] = req.Mounts
+	}
+	if len(req.Networks) > 0 {
+		args["networks"] = req.Networks
 	}
 	if err == nil {
 		wm := inst.WorkMount()
