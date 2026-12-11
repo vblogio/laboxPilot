@@ -1329,6 +1329,60 @@ function excalidrawFromSvg(root, hand) {
       };
     };
     const num = (el, a) => parseFloat(el.getAttribute(a)) || 0;
+    const texts = [];
+    // Texte, taille et boîte d'un élément texte, placé selon son ancrage dans la boîte de l'écran b.
+    const setText = (e, text, fs, b, anchor) => {
+      const w = xcTextWidth(text, e.fontFamily, fs), th = fs * e.lineHeight;
+      Object.assign(e, { text, originalText: text, fontSize: fs, width: w, height: th, y: b.y + (b.height - th) / 2,
+        x: anchor === "end" ? b.x + b.width - w : anchor === "middle" ? b.x + (b.width - w) / 2 : b.x });
+    };
+    /* Les polices d'Excalidraw sont plus larges que celle de l'écran (Excalifont surtout) : tout le
+       schéma est agrandi (positions et tailles des formes, pas les polices) du rapport largeur
+       Excalidraw / largeur écran des textes (9e décile, de 1 à 1,6) ; on dézoome dans Excalidraw. */
+    function spread() {
+      const r = texts.filter((t) => t.b.width > 20).map((t) => t.e.width / t.b.width).sort((p, q) => p - q);
+      const k = Math.min(1.6, Math.max(1, r.length ? r[Math.floor(r.length * 0.9)] : 1));
+      if (k === 1) return;
+      for (const e of els) {
+        e.x *= k; e.y *= k; e.width *= k; e.height *= k;
+        if (e.points) e.points = e.points.map(([px, py]) => [px * k, py * k]);
+      }
+      for (const t of texts) {
+        t.b = { x: t.b.x * k, y: t.b.y * k, width: t.b.width * k, height: t.b.height * k };
+        setText(t.e, t.e.text, t.fs, t.b, t.anchor);
+      }
+    }
+    /* Ensuite, chaque texte reste dans sa forme
+       (carte, barre de réseau...) et ne mord pas sur ses voisins de ligne (textes, jauges). Deux voisins
+       qui s'élargissent l'un vers l'autre se partagent l'espace qui les sépare. Trop long : police
+       réduite (jusqu'à 60 %), puis texte coupé avec « … ». */
+    function fitTexts() {
+      const boxes = els.filter((r) => r.type === "rectangle" && r.backgroundColor !== "transparent");
+      const inside = (r, x, y) => x > r.x && x < r.x + r.width && y > r.y && y < r.y + r.height;
+      const obstacles = texts.map((t) => ({ ...t.b, anchor: t.anchor, t }))
+        .concat(boxes.map((r) => ({ x: r.x, y: r.y, width: r.width, height: r.height, anchor: "fixed" })));
+      for (const t of texts) {
+        const { e, b, anchor } = t, cx = b.x + b.width / 2, cy = b.y + b.height / 2;
+        const box = boxes.filter((r) => inside(r, cx, cy)).sort((p, q) => p.width * p.height - q.width * q.height)[0];
+        let L = box ? box.x + 6 : -Infinity, R = box ? box.x + box.width - 6 : Infinity;
+        for (const o of obstacles) {
+          if (o.t === t || inside(o, cx, cy) || o.y > b.y + b.height || o.y + o.height < b.y) continue;
+          if (box && !inside(box, o.x + o.width / 2, o.y + o.height / 2)) continue;
+          if (o.x >= b.x + b.width - 1) // voisin à droite : fixe s'il commence là, sinon partage
+            R = Math.min(R, o.anchor === "start" || o.anchor === "fixed" ? o.x - 6 : (b.x + b.width + o.x) / 2 - 3);
+          else if (o.x + o.width <= b.x + 1)
+            L = Math.max(L, o.anchor === "end" || o.anchor === "fixed" ? o.x + o.width + 6 : (o.x + o.width + b.x) / 2 + 3);
+        }
+        const room = anchor === "end" ? b.x + b.width - L : anchor === "middle" ? 2 * Math.min(cx - L, R - cx) : R - b.x;
+        if (!(e.width > room) || room <= 0) continue;
+        const fs0 = e.fontSize;
+        setText(e, e.text, Math.max(Math.ceil(fs0 * 0.6 * 2) / 2, Math.floor(fs0 * room / e.width * 2) / 2), b, anchor);
+        for (let txt = e.text; e.width > room && txt.length > 2;) {
+          txt = txt.slice(0, -1).trimEnd();
+          setText(e, txt + "…", e.fontSize, b, anchor);
+        }
+      }
+    }
     const linear = (e, pts) => Object.assign(e, {
       points: pts, lastCommittedPoint: null, startBinding: null, endBinding: null, startArrowhead: null, endArrowhead: null,
     });
@@ -1387,27 +1441,24 @@ function excalidrawFromSvg(root, hand) {
       } else if (tag === "text") {
         const text = svgPlainText(el);
         if (!text.trim()) continue;
-        // Boîte recalculée pour la police d'Excalidraw, ancrée comme à l'écran (début, milieu, fin).
-        // Plus large qu'à l'écran, le texte déborderait sur ses voisins : taille de police réduite
-        // pour garder la largeur affichée (jusqu'à 70 %).
-        const b = el.getBBox(), cs = getComputedStyle(el), fam = hand ? 5 : /mono/i.test(cs.fontFamily) ? 3 : 2, lh = XC_LINE[fam];
-        let fs = parseFloat(cs.fontSize) || 12, w = xcTextWidth(text, fam, fs);
-        if (w > b.width + 2) {
-          fs = Math.round(fs * Math.max(0.7, b.width / w) * 2) / 2;
-          w = xcTextWidth(text, fam, fs);
-        }
-        const th = fs * lh, anchor = cs.textAnchor;
-        const x = anchor === "end" ? b.x + b.width - w : anchor === "middle" ? b.x + (b.width - w) / 2 : b.x;
-        const e = base(el, "text", x, b.y + (b.height - th) / 2, w, th);
+        // Boîte recalculée pour la police d'Excalidraw, ancrée comme à l'écran (début, milieu, fin) ;
+        // schéma ensuite agrandi et texte ajusté à la place disponible (spread, fitTexts).
+        const bb = el.getBBox(), b = { x: bb.x, y: bb.y, width: bb.width, height: bb.height };
+        const cs = getComputedStyle(el), fam = hand ? 5 : /mono/i.test(cs.fontFamily) ? 3 : 2;
+        const anchor = cs.textAnchor === "end" || cs.textAnchor === "middle" ? cs.textAnchor : "start";
+        const e = base(el, "text", b.x, b.y, b.width, b.height);
         Object.assign(e, {
           strokeColor: e.backgroundColor === "transparent" ? "#1e1e1e" : e.backgroundColor, backgroundColor: "transparent", strokeStyle: "solid",
-          text, originalText: text, fontSize: fs, fontFamily: fam,
-          textAlign: anchor === "end" ? "right" : anchor === "middle" ? "center" : "left",
-          verticalAlign: "top", containerId: null, autoResize: true, lineHeight: lh,
+          fontFamily: fam, textAlign: anchor === "end" ? "right" : anchor === "middle" ? "center" : "left",
+          verticalAlign: "top", containerId: null, autoResize: true, lineHeight: XC_LINE[fam],
         });
+        setText(e, text, parseFloat(cs.fontSize) || 12, b, anchor);
+        texts.push({ e, b, anchor, fs: e.fontSize });
         els.push(e);
       }
     }
+    spread();
+    fitTexts();
     return { type: "excalidraw", version: 2, source: location.origin, elements: els,
       appState: { viewBackgroundColor: "#ffffff", gridSize: null }, files: {} };
   }
