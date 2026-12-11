@@ -1983,11 +1983,15 @@ function snapshotsEditor(ctx) {
 const TN_KEY = "laboxpilot-timeline-instance";
 
 async function viewTimeline(main) {
-  const items = await api("GET", "/api/instances");
-  const head = h("div", { class: "head" }, h("h1", {}, "Time navigator"), h("div", { class: "spacer" }));
+  // Seules les instances qui ont au moins un snapshot ont une frise.
+  const [all, sl] = await Promise.all([api("GET", "/api/instances"), api("GET", "/api/snapshots")]);
+  const withSnap = new Set(((sl && sl.snapshots) || []).map((sn) => sn.instance));
+  const items = all.filter((i) => withSnap.has(i.name));
+  const head = h("div", { class: "head" }, h("h1", {}, "Time navigator"));
   main.append(head);
   if (!items.length) {
-    main.append(h("div", { class: "card empty" }, "Aucune instance."));
+    main.append(h("div", { class: "card empty" }, all.length ? "Aucune instance n'a de snapshot : prenez-en un depuis Configuration › Snapshots d'une instance."
+      : "Aucune instance."));
     return;
   }
   const want = new URLSearchParams(location.search).get("i") || (() => { try { return localStorage.getItem(TN_KEY); } catch { return null; } })();
@@ -1998,7 +2002,7 @@ async function viewTimeline(main) {
     history.replaceState({}, "", `/timeline?i=${encodeURIComponent(inst.name)}`);
     load(null);
   } }, items.map((i) => h("option", { value: i.name, selected: i.name === inst.name }, i.name)));
-  head.append(h("span", { class: "muted" }, "Instance"), pick);
+  head.append(pick, h("span", { class: "muted hint" }, `${items.length} instance${items.length > 1 ? "s" : ""} avec snapshots`));
   const frise = h("div", { class: "tn-frise" });
   const detail = h("div", { class: "tn-detail" });
   main.append(h("p", { class: "muted hint" }, "Chaque point est un snapshot de l'instance. Choisissez-en un pour voir ce qui serait restauré "
