@@ -21,6 +21,16 @@ func TestCompose(t *testing.T) {
 			t.Fatalf("%q absent de :\n%s", want, c)
 		}
 	}
+	if strings.Contains(c, "internal:") {
+		t.Fatalf("internal sans état connu :\n%s", c)
+	}
+	i.Networks = []string{"laboxpilot-db"}
+	c = i.ComposeNet(map[string]bool{"laboxpilot-web": false, "laboxpilot-db": true})
+	if !strings.Contains(c, "driver: bridge\n    internal: true  # accès Internet interdit") ||
+		!strings.Contains(c, "géré par laBoxPilot, accès Internet autorisé") {
+		t.Fatalf("accès Internet :\n%s", c)
+	}
+	i.Networks = nil
 	if got := yq("a: b"); got != `"a: b"` {
 		t.Fatalf("yq = %s", got)
 	}

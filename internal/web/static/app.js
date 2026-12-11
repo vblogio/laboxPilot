@@ -610,6 +610,18 @@ function xnetColors(items) {
   return out;
 }
 
+// Accès Internet des réseaux (nom → autorisé), d'après l'état Docker renvoyé avec chaque instance.
+// Un réseau internal n'a ni passerelle ni NAT : seuls les réseaux autorisés sont reliés à Internet.
+function netAccess(items) {
+  const m = new Map();
+  for (const i of items) for (const [n, ok] of Object.entries(i.internet || {})) m.set(n, ok);
+  return m;
+}
+// Une instance sort sur Internet (et ses ports publiés fonctionnent) si l'un de ses réseaux est
+// autorisé : Docker ne publie pas de ports sur un réseau internal.
+const instOnline = (i, acc) => [`laboxpilot-${i.name}`, ...(i.networks || [])].some((n) => acc.get(n) === true);
+const netState = (acc, n) => (acc.get(n) === true ? "Internet" : acc.get(n) === false ? "interne" : "état inconnu");
+
 function infraLanes(row, all) {
   const owner = (n) => all.find((o) => `laboxpilot-${o.name}` === n);
   const joined = (n) => all.some((o) => (o.networks || []).includes(n));
@@ -723,7 +735,7 @@ function infraDiagram(items, avail, snaps) {
   const TX = W - PAD - 18; // descente de la sortie Internet (NAT), à droite des rangées
   const HY = 92; // haut du cadre de l'hôte
   const LY = HY + 18; // haut de laBoxPilot
-  const rows = [], xc = xnetColors(items);
+  const rows = [], xc = xnetColors(items), acc = netAccess(items);
   let top = LY + 68 + 22;
   for (let k = 0; k < Math.max(items.length, 1); k += cols) {
     const row = items.slice(k, k + cols);
@@ -733,6 +745,9 @@ function infraDiagram(items, avail, snaps) {
     r.CY = r.BUS + 30; // haut des conteneurs
     r.lanes = infraLanes(row, items);
     for (const ln of r.lanes.shared) ln.color = xc.get(ln.name) || 0;
+    r.acc = acc;
+    // Rangée reliée à Internet : un réseau autorisé y est dessiné (réseau propre ou barre partagée).
+    r.online = row.some((i) => acc.get(`laboxpilot-${i.name}`) === true) || r.lanes.shared.some((l) => acc.get(l.name) === true);
     r.NATY = r.CY + CH + 21; // ligne de sortie NAT, au-dessus de la zone réseaux
     r.NZ = r.CY + CH + 36; // haut de la zone réseaux
     r.privY = r.lanes.private.length ? r.NZ : null; // ligne des réseaux propres non partagés
@@ -759,17 +774,23 @@ function infraDiagram(items, avail, snaps) {
     jdot(ax + 60, PAD + 34, "mcp"), jdot(ax + 60, LY, "mcp"),
     svgText(ax + 68, HY - 10, "HTTPS /mcp/<instance>", "t-s"));
   const ix = W - PAD - 160;
-  root.append(svg("g", { class: "ext cloud" },
-    svgTip("Sortie Internet des instances : chaque réseau propre (bridge) sort en NAT ; pas d'entrée sans port publié"),
+  const anyOnline = rows.some((r) => r.online);
+  root.append(svg("g", { class: "ext cloud" + (anyOnline ? "" : " off") },
+    svgTip(anyOnline ? "Sortie Internet des instances : seuls les réseaux autorisés (bridge avec NAT) y sont reliés ; pas d'entrée sans port publié"
+      : "Aucun réseau n'a accès à Internet (réseaux internal : ni passerelle ni NAT)"),
     svg("rect", { x: ix, y: PAD - 6, width: 160, height: 40, rx: 20 }),
     svgText(ix + 80, PAD + 19, "Internet", "t-b", { "text-anchor": "middle" })));
-  if (items.length) {
-    // Sortie NAT : descend d'Internet le long du bord droit, une ligne par rangée (infraNetZone).
-    const natTip = svgTip("Sortie Internet (NAT) : chaque réseau propre laboxpilot-<instance> y est relié ; les réseaux restent isolés entre eux");
+  if (anyOnline) {
+    // Sortie NAT : descend d'Internet le long du bord droit jusqu'à la dernière rangée qui a un
+    // réseau autorisé (infraNetZone).
+    const last = rows.filter((r) => r.online).pop();
+    const natTip = svgTip("Sortie Internet (NAT) : seuls les réseaux autorisés y sont reliés ; les réseaux restent isolés entre eux");
     root.append(svg("g", { class: "nat" }, natTip,
-      svg("line", { x1: TX, y1: PAD + 34, x2: TX, y2: rows[rows.length - 1].NATY, class: "lk nat" }),
+      svg("line", { x1: TX, y1: PAD + 34, x2: TX, y2: last.NATY, class: "lk nat" }),
       jdot(TX, PAD + 34, "nat")),
-    svgText(TX - 8, HY - 10, "sortie NAT des réseaux propres", "t-s", { "text-anchor": "end" }));
+    svgText(TX - 8, HY - 10, "sortie NAT des réseaux autorisés", "t-s", { "text-anchor": "end" }));
+  } else if (items.length) {
+    root.append(svgText(TX - 8, HY - 10, "aucun réseau autorisé vers Internet", "t-s", { "text-anchor": "end" }));
   }
 
   // Hôte Docker.
@@ -802,7 +823,7 @@ function infraDiagram(items, avail, snaps) {
     const zone = infraNetZone(root, r, X0, X0 + r.items.length * (CW + GAP) - GAP, TX);
     r.items.forEach((i, k) => infraInstance(root, refs, i, X0 + k * (CW + GAP), r, (snaps && snaps.get(i.name)) || []));
     infraNetLinks(root, r, X0, zone);
-    root.append(jdot(TX, r.NATY, "nat"));
+    if (r.stubs.length) root.append(jdot(TX, r.NATY, "nat"));
   });
   return { el: root, refs };
 }
@@ -813,26 +834,45 @@ function infraNetZone(root, r, x0, x1, tx) {
   const { CW, GAP, LANE } = INFRA;
   const bars = svg("g", { class: "nets" }), labels = svg("g", { class: "net-labels" });
   root.append(bars);
-  // Ligne de sortie NAT de la rangée (sous les liens /work et volumes) : du premier réseau propre
-  // jusqu'à la descente Internet ; chaque réseau propre y monte par un lien (infraNetLinks).
-  bars.append(svg("g", { class: "nat" },
-    svgTip("Sortie Internet (NAT) des réseaux propres de cette rangée"),
-    svg("line", { x1: x0 + CW - 14, y1: r.NATY, x2: tx, y2: r.NATY, class: "lk nat" })));
+  // Sorties NAT de la rangée : une par réseau autorisé, au droit de son instance propriétaire si
+  // elle est dans la rangée, sinon au bout droit de sa barre.
+  r.stubs = [];
+  for (const i of r.items) {
+    const own = `laboxpilot-${i.name}`;
+    if (r.acc.get(own) !== true) continue;
+    const so = r.lanes.shared.findIndex((l) => l.name === own);
+    r.stubs.push({ net: own, x: x0 + r.items.indexOf(i) * (CW + GAP) + CW - 14, y: (so < 0 ? r.privY : r.sharedY + so * LANE) + 11,
+      color: so < 0 ? null : r.lanes.shared[so].color });
+  }
+  r.lanes.shared.forEach((ln, k) => {
+    if (r.acc.get(ln.name) !== true || r.items.some((i) => `laboxpilot-${i.name}` === ln.name)) return;
+    r.stubs.push({ net: ln.name, x: x1 - 4, y: r.sharedY + k * LANE + 11, color: ln.color });
+  });
+  // Ligne de sortie NAT de la rangée (sous les liens /work et volumes) : du premier réseau autorisé
+  // jusqu'à la descente Internet ; chaque réseau autorisé y monte par un lien (infraNetLinks).
+  if (r.stubs.length) {
+    bars.append(svg("g", { class: "nat" },
+      svgTip("Sortie Internet (NAT) des réseaux autorisés de cette rangée"),
+      svg("line", { x1: Math.min(...r.stubs.map((st) => st.x)), y1: r.NATY, x2: tx, y2: r.NATY, class: "lk nat" })));
+  }
   for (const i of r.lanes.private) {
-    const x = x0 + r.items.indexOf(i) * (CW + GAP), y = r.privY;
-    bars.append(svg("g", { class: "netbar own" },
-      svgTip(`Réseau bridge laboxpilot-${i.name} : propre à ${i.name}, isolé des autres instances, sortie Internet en NAT`),
+    const x = x0 + r.items.indexOf(i) * (CW + GAP), y = r.privY, n = `laboxpilot-${i.name}`, ok = r.acc.get(n) === true;
+    bars.append(svg("g", { class: "netbar own" + (ok ? "" : " closed") },
+      svgTip(`Réseau bridge ${n} : propre à ${i.name}, isolé des autres instances, `
+        + (ok ? "accès Internet autorisé (NAT)" : r.acc.get(n) === false ? "accès Internet interdit (internal : ni passerelle ni NAT)" : "accès Internet inconnu")),
       svg("rect", { x: x + 4, y, width: CW - 8, height: 22, rx: 11 })));
-    labels.append(svgText(x + 28, y + 15, clip(`laboxpilot-${i.name} · NAT`, 26), "t-netbar own"));
+    labels.append(svgText(x + 28, y + 15, clip(`${n} · ${netState(r.acc, n)}`, 30), "t-netbar own"));
   }
   r.lanes.shared.forEach((ln, k) => {
     const y = r.sharedY + k * LANE, others = ln.all.filter((n) => !ln.members.includes(r.items.find((i) => i.name === n)));
-    bars.append(svg("g", { class: "netbar", "data-xc": ln.color },
+    const ok = r.acc.get(ln.name) === true;
+    bars.append(svg("g", { class: "netbar" + (ok ? "" : " closed"), "data-xc": ln.color },
       svgTip(`Réseau ${ln.name}${ln.owner ? ` (réseau propre de ${ln.owner}, rejoint par d'autres instances)` : " (réseau géré partagé)"}\n`
+        + `Accès Internet : ${ok ? "autorisé (NAT)" : r.acc.get(ln.name) === false ? "interdit (internal)" : "inconnu"}\n`
         + `Instances reliées : ${ln.all.join(", ")}\nConnexions par l'onglet Réseaux de la configuration d'instance`),
       svg("rect", { x: x0 - 22, y, width: x1 - x0 + 22, height: 22, rx: 11 })));
-    labels.append(svgText(x0 - 8, y + 15, clip(`${ln.name} · ${ln.owner ? `propre à ${ln.owner}` : "partagé"}`
-      + (others.length ? ` · aussi : ${others.join(", ")}` : ""), 60), "t-netbar", { "data-xc": ln.color }));
+    labels.append(svgText(x0 - 8, y + 15, clip(`${ln.name} · ${netState(r.acc, ln.name)} · ${ln.owner ? `propre à ${ln.owner}` : "partagé"}`
+      + (others.length ? ` · aussi : ${others.join(", ")}` : ""), 64), "t-netbar", { "data-xc": ln.color }));
   });
   return labels;
 }
@@ -843,14 +883,6 @@ function infraNetLinks(root, r, x0, labels) {
   const links = svg("g", { class: "netlinks" });
   r.items.forEach((i, idx) => {
     const x = x0 + idx * (CW + GAP), own = `laboxpilot-${i.name}`;
-    // Réseau propre → sortie NAT : lien gris (couleur de la sortie NAT), point de la couleur du réseau sur sa barre.
-    const so = r.lanes.shared.findIndex((l) => l.name === own), sx = x + CW - 14;
-    const oy = (so < 0 ? r.privY : r.sharedY + so * LANE) + 11;
-    links.append(svg("g", { class: "netlink" + (so < 0 ? " own" : ""), "data-xc": so < 0 ? null : r.lanes.shared[so].color },
-      svgTip(`${own} : sortie Internet en NAT`),
-      svg("line", { x1: sx, y1: r.NATY + 4, x2: sx, y2: oy, class: "halo" }),
-      svg("line", { x1: sx, y1: r.NATY, x2: sx, y2: oy, class: "nat-stub" }),
-      jdot(sx, r.NATY, "nat"), svg("circle", { cx: sx, cy: oy, r: 3.5 })));
     const ifs = [own, ...(i.networks || [])];
     ifs.forEach((n, k) => {
       const priv = n === own && r.lanes.private.includes(i);
@@ -864,6 +896,14 @@ function infraNetLinks(root, r, x0, labels) {
         svg("circle", { cx: lx, cy: y, r: 3.5 })));
     });
   });
+  // Réseau autorisé → sortie NAT : lien gris (couleur de la sortie NAT), point de la couleur du réseau sur sa barre.
+  for (const st of r.stubs) {
+    links.append(svg("g", { class: "netlink" + (st.color == null ? " own" : ""), "data-xc": st.color },
+      svgTip(`${st.net} : accès Internet autorisé (NAT)`),
+      svg("line", { x1: st.x, y1: r.NATY + 4, x2: st.x, y2: st.y, class: "halo" }),
+      svg("line", { x1: st.x, y1: r.NATY, x2: st.x, y2: st.y, class: "nat-stub" }),
+      jdot(st.x, r.NATY, "nat"), svg("circle", { cx: st.x, cy: st.y, r: 3.5 })));
+  }
   root.append(links, labels);
 }
 
@@ -930,20 +970,22 @@ function infraInstance(root, refs, i, x, r, snaps) {
     svgIcon("camera", cx + 11, CY + 128, 14, "snap-ico"),
     svgText(cx + 31, CY + 140, nsnap ? `${nsnap} snapshot${nsnap > 1 ? "s" : ""}` : "aucun snapshot", nsnap ? "t-snap" : "t-s"),
     nsnap ? svgText(cx + cw - 10, CY + 140, "dernier : " + fmtDate(snaps[0].created).slice(0, -3), "t-s", { "text-anchor": "end" }) : null));
-  // Ports publiés : pastilles dans la bande de l'hôte, reliées au conteneur.
+  // Ports publiés : pastilles dans la bande de l'hôte, reliées au conteneur. Sans réseau autorisé,
+  // Docker ne les publie pas (réseaux internal) : pastilles éteintes.
   if (ports.length) {
-    const pw = 202, px = x + CW - 12 - pw;
+    const pw = 202, px = x + CW - 12 - pw, on = instOnline(i, r.acc);
+    const offTip = on ? "" : "\nInopérant : aucun réseau de l'instance n'a accès à Internet (Docker ne publie pas de port sur un réseau internal)";
     const shown = ports.length > MAXPILLS + 1 ? ports.slice(0, MAXPILLS) : ports;
-    g.append(svg("line", { x1: px + pw / 2, y1: PY + 20, x2: px + pw / 2, y2: CY, class: "lk port" }), jdot(px + pw / 2, CY, "port"));
+    g.append(svg("line", { x1: px + pw / 2, y1: PY + 20, x2: px + pw / 2, y2: CY, class: "lk port" + (on ? "" : " off") }), jdot(px + pw / 2, CY, "port" + (on ? "" : " off")));
     shown.forEach((p, n) => {
       const wild = isWildcard(p.ip), label = `${hostAddr(p)} → ${p.container}/${p.proto}`;
-      g.append(svg("g", { class: "pill" + (wild ? " wild" : "") },
-        svgTip(`Publié sur l'hôte : ${p.ip}:${p.host} → conteneur ${p.container}/${p.proto}` + (wild ? " (toutes les interfaces : exposé au réseau)" : "")),
+      g.append(svg("g", { class: "pill" + (wild ? " wild" : "") + (on ? "" : " off") },
+        svgTip(`Publié sur l'hôte : ${p.ip}:${p.host} → conteneur ${p.container}/${p.proto}` + (wild ? " (toutes les interfaces : exposé au réseau)" : "") + offTip),
         svg("rect", { x: px, y: PY + n * PILL, width: pw, height: 20, rx: 10 }),
         svgText(px + pw / 2, PY + n * PILL + 14, clip(label, 30), "t-p", { "text-anchor": "middle" })));
     });
     if (shown.length < ports.length) {
-      g.append(svg("g", { class: "pill more" }, svgTip(ports.slice(MAXPILLS).map((p) => `${hostAddr(p)} → ${p.container}/${p.proto}`).join("\n")),
+      g.append(svg("g", { class: "pill more" + (on ? "" : " off") }, svgTip(ports.slice(MAXPILLS).map((p) => `${hostAddr(p)} → ${p.container}/${p.proto}`).join("\n")),
         svg("rect", { x: px, y: PY + MAXPILLS * PILL, width: pw, height: 20, rx: 10 }),
         svgText(px + pw / 2, PY + MAXPILLS * PILL + 14, `+ ${ports.length - MAXPILLS} autres`, "t-p", { "text-anchor": "middle" })));
     }
@@ -986,11 +1028,12 @@ function paintInfraBeat(ref, flash) {
 async function viewInfra(main) {
   const conn = h("span", { class: "conn", title: "Suivi en direct du journal : schéma redessiné à chaque action sur une instance" });
   const box = h("div", { class: "infra-box" });
+  const netPanel = h("section", { class: "net-access" });
   main.append(h("div", { class: "head" }, h("h1", {}, "Infra"), h("div", { class: "spacer" }), conn,
     h("button", { class: "small", title: "Télécharger le schéma au format .excalidraw (Excalidraw, Excalicloud)",
       onclick: () => { const el = box.querySelector("svg.infra"); if (el) excalidrawDialog(el); } }, "Exporter en Excalidraw")),
     h("p", { class: "muted hint" }, "Instances, réseaux (propres et supplémentaires), ports publiés vers l'hôte, volumes de travail et snapshots, en direct. Survolez un élément pour le détail."),
-    box,
+    box, netPanel,
     h("div", { class: "infra-legend muted" },
       h("span", {}, h("i", { class: "lg exec" }), "docker exec (clignote à chaque appel MCP)"),
       h("span", {}, h("i", { class: "lg jdot" }), "point de jonction : connexion réseau"),
@@ -1001,7 +1044,8 @@ async function viewInfra(main) {
       h("span", {}, h("i", { class: "lg folder" }), "dossier de l'hôte"),
       h("span", {}, h("i", { class: "lg snaps" }), "snapshots (copies empilées)"),
       h("span", {}, h("i", { class: "lg net" }), "réseau propre à l'instance"),
-      h("span", {}, h("i", { class: "lg nat" }), "sortie Internet (NAT) des réseaux propres"),
+      h("span", {}, h("i", { class: "lg nat" }), "sortie Internet (NAT) des réseaux autorisés"),
+      h("span", {}, h("i", { class: "lg port off" }), "port publié inopérant (aucun réseau autorisé)"),
       h("span", {}, h("i", { class: "lg xnet" }), "réseau partagé, une couleur par réseau")));
   let refs = new Map(), sig = "", hostDrawn = false;
   async function reload() {
@@ -1014,7 +1058,7 @@ async function viewInfra(main) {
     }
     for (const [, l] of snaps) l.sort((a, b) => new Date(b.created) - new Date(a.created));
     // Redessin complet seulement si la topologie change ; sinon mise à jour en place.
-    const s = JSON.stringify(items.map((i) => [i.name, i.status, i.distro, i.image, i.pids, i.root, i.memoryMB, i.cpus, i.ports, i.work, i.networks, i.mounts,
+    const s = JSON.stringify(items.map((i) => [i.name, i.status, i.distro, i.image, i.pids, i.root, i.memoryMB, i.cpus, i.ports, i.work, i.networks, i.mounts, i.internet,
       (snaps.get(i.name) || []).map((sn) => sn.ref + (sn.note || ""))]))
       + (gauges.host ? `${gauges.host.cpus}/${gauges.host.memMB}` : "");
     if (s === sig) return;
@@ -1023,6 +1067,7 @@ async function viewInfra(main) {
     const d = infraDiagram(items, box.clientWidth || 1200, snaps);
     refs = d.refs;
     box.replaceChildren(d.el);
+    paintNetAccess(netPanel, items, () => { sig = ""; return reload(); });
   }
   await reload();
   if (!main.isConnected) return;
@@ -1043,6 +1088,46 @@ async function viewInfra(main) {
     if (gauges.host && !hostDrawn) again(); // ressources de l'hôte connues après le premier rendu
   });
   cleanup = () => { stopBeats(); stopGauges(); window.removeEventListener("resize", onResize); };
+}
+
+// Accès Internet par réseau : un interrupteur par réseau dessiné (administrateurs ; lecture seule
+// sinon). Docker ne change pas l'option internal d'un réseau existant : laBoxPilot le recrée (même
+// plage, mêmes adresses) et y rattache ses conteneurs à chaud.
+function paintNetAccess(panel, items, refresh) {
+  const acc = netAccess(items), names = [...new Set(items.flatMap((i) => [`laboxpilot-${i.name}`, ...(i.networks || [])]))].sort();
+  const members = (n) => items.filter((i) => `laboxpilot-${i.name}` === n || (i.networks || []).includes(n));
+  const rows = names.map((n) => {
+    const ok = acc.get(n) === true, known = acc.has(n), m = members(n), owner = items.find((i) => `laboxpilot-${i.name}` === n);
+    const sw = h("button", { class: "switch", role: "switch", "aria-checked": String(ok), "aria-label": `Accès Internet de ${n}`,
+      disabled: !me.admin || !known, title: !me.admin ? "Réservé aux administrateurs" : known ? (ok ? "Interdire l'accès Internet" : "Autoriser l'accès Internet") : "État inconnu (Docker n'a pas répondu)",
+      onclick: async () => {
+        const list = m.map((i) => i.name).join(", ") || "aucune instance";
+        // Instances dont les ports publiés ne marcheront plus : plus aucun réseau autorisé une fois celui-ci fermé.
+        const lost = ok ? m.filter((i) => (i.ports || []).length && ![`laboxpilot-${i.name}`, ...(i.networks || [])].some((x) => x !== n && acc.get(x) === true)) : [];
+        const go = await confirmBox(ok ? "Interdire l'accès Internet" : "Autoriser l'accès Internet",
+          `${ok ? "Couper" : "Ouvrir"} l'accès Internet du réseau ${n} (instances : ${list}) ? Le réseau est recréé avec la même plage d'adresses, `
+          + "ses conteneurs y sont rattachés à chaud avec la même adresse ; les connexions ouvertes sur ce réseau sont coupées.",
+          ok ? "Interdire" : "Autoriser",
+          lost.length ? { node: h("p", { class: "warn-box" }, `Ports publiés inopérants ensuite pour ${lost.map((i) => i.name).join(", ")} : `
+            + "Docker ne publie pas de port sur un réseau sans accès Internet (internal).") } : null);
+        if (!go) return;
+        sw.disabled = true;
+        try {
+          await api("PUT", `/api/networks/${encodeURIComponent(n)}/internet`, { allowed: !ok });
+          toast(`${n} : accès Internet ${ok ? "interdit" : "autorisé"}`);
+          await refresh();
+        } catch (e) { toast(e.message); sw.disabled = false; }
+      } }, h("span", { class: "knob" }));
+    return h("div", { class: "net-acc-row" }, sw,
+      h("span", { class: "net-main" }, h("code", {}, n),
+        h("span", { class: "hint" }, (owner ? `réseau propre de ${owner.name}` : "réseau géré partagé")
+          + (m.length > (owner ? 1 : 0) ? ` · reliées : ${m.map((i) => i.name).join(", ")}` : ""))),
+      h("span", { class: "badge " + (ok ? "ok" : known ? "" : "warn") }, ok ? "autorisé" : known ? "interdit" : "inconnu"));
+  });
+  panel.replaceChildren(h("h2", {}, "Accès Internet des réseaux"),
+    h("p", { class: "muted hint" }, "Interdit par défaut à la création : réseau internal, sans passerelle ni NAT. Une instance sort sur Internet "
+      + "si l'un de ses réseaux est autorisé ; ses ports publiés n'existent qu'à cette condition." + (me.admin ? "" : " Bascule réservée aux administrateurs.")),
+    rows.length ? h("div", { class: "net-acc-list" }, rows) : h("p", { class: "muted" }, "Aucun réseau."));
 }
 
 // --- Export Excalidraw ---------------------------------------------------------------------------
@@ -1563,14 +1648,16 @@ function networksEditor(ctx) {
       return h("label", { class: "net-row" }, cb,
         h("span", { class: "net-main" }, h("code", {}, n.name),
           h("span", { class: "hint" }, n.gone ? "réseau introuvable (retirer la coche pour le détacher)"
-            : n.instance ? `réseau isolé de l'instance ${n.instance}` : "réseau géré par laBoxPilot",
+            : (n.instance ? `réseau isolé de l'instance ${n.instance}` : "réseau géré par laBoxPilot") + (n.internet ? " · accès Internet" : " · sans accès Internet"),
             peers.length ? ` · aussi relié : ${peers.join(", ")}` : "")));
     }));
   }).catch((e) => list.replaceChildren(h("p", { class: "err" }, e.message)));
   return h("div", {},
     cfgSection("Réseau isolé",
       h("div", { class: "net-row fixed" }, h("input", { type: "checkbox", checked: true, disabled: true, "aria-label": "Réseau isolé (toujours relié)" }),
-        h("span", { class: "net-main" }, h("code", {}, own), h("span", { class: "hint" }, "bridge dédié, sortie Internet en NAT ; toujours relié")))),
+        h("span", { class: "net-main" }, h("code", {}, own), h("span", { class: "hint" }, "bridge dédié, toujours relié ; accès Internet "
+          + (i.internet && i.internet[own] === true ? "autorisé (NAT)" : i.internet && i.internet[own] === false ? "interdit (internal)" : "inconnu")
+          + " : bascule dans la vue Infra")))),
     cfgSection("Réseaux supplémentaires", list,
       h("p", { class: "hint" }, `Les instances d'un même réseau se joignent par le nom de leur conteneur (laboxpilot-<nom>, ici ${own}). `
         + "Appliqué à chaud, sans recréer le conteneur : les consoles et /work ne sont pas touchés."),

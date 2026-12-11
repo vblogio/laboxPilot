@@ -108,6 +108,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("PUT /api/instances/{name}/networks", s.setNetworks)
 	mux.HandleFunc("PUT /api/instances/{name}/mounts", s.setMounts)
 	mux.HandleFunc("GET /api/networks", s.listNetworks)
+	mux.HandleFunc("PUT /api/networks/{name}/internet", s.setInternet)
 	mux.HandleFunc("GET /api/instances/{name}/snapshots", s.listInstanceSnapshots)
 	mux.HandleFunc("POST /api/instances/{name}/snapshots", s.createSnapshot)
 	mux.HandleFunc("POST /api/instances/{name}/restore", s.restoreSnapshot)
@@ -380,15 +381,36 @@ type instanceView struct {
 	Packages  []string `json:"packages,omitempty"`
 	Systemctl string   `json:"systemctl,omitempty"`
 	Boot      bool     `json:"boot,omitempty"` // services activés relancés au démarrage du conteneur
+	// Internet : accès Internet autorisé, par réseau de l'instance (propre et
+	// supplémentaires) ; absent si Docker n'a pas répondu.
+	Internet map[string]bool `json:"internet,omitempty"`
 }
 
 func (s *Server) view(ctx context.Context, i instances.Instance) instanceView {
+	nets, err := s.Instances.ManagedNetworks(ctx)
+	if err != nil {
+		slog.Warn("réseaux gérés", "err", err)
+	}
+	return s.viewNets(ctx, i, nets)
+}
+
+// viewNets : view avec la liste des réseaux gérés déjà lue (nil : inconnue).
+func (s *Server) viewNets(ctx context.Context, i instances.Instance, nets []instances.ManagedNetwork) instanceView {
 	st, err := s.Instances.State(ctx, i.Name)
 	if err != nil {
 		st.Status = "inconnu"
 	}
-	return instanceView{Instance: i, Status: st.Status, Tools: i.EnabledTools(), MCP: "/mcp/" + i.Name, Compose: i.Compose(),
-		Packages: st.Packages, Systemctl: st.Systemctl, Boot: st.Boot}
+	var internet map[string]bool
+	for _, n := range nets {
+		if n.Name == instances.NetworkName(i.Name) || slices.Contains(i.Networks, n.Name) {
+			if internet == nil {
+				internet = map[string]bool{}
+			}
+			internet[n.Name] = n.Internet
+		}
+	}
+	return instanceView{Instance: i, Status: st.Status, Tools: i.EnabledTools(), MCP: "/mcp/" + i.Name, Compose: i.ComposeNet(internet),
+		Packages: st.Packages, Systemctl: st.Systemctl, Boot: st.Boot, Internet: internet}
 }
 
 func (s *Server) listInstances(w http.ResponseWriter, r *http.Request) {
@@ -398,10 +420,14 @@ func (s *Server) listInstances(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 15*time.Second)
 	defer cancel()
+	nets, err := s.Instances.ManagedNetworks(ctx)
+	if err != nil {
+		slog.Warn("réseaux gérés", "err", err)
+	}
 	out := []instanceView{}
 	for _, i := range s.Instances.List() {
 		if c.CanSee(i) {
-			out = append(out, s.view(ctx, i))
+			out = append(out, s.viewNets(ctx, i, nets))
 		}
 	}
 	writeJSON(w, http.StatusOK, out)
@@ -803,6 +829,31 @@ func (s *Server) setNetworks(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, s.view(ctx, updated))
+}
+
+// setInternet autorise ou coupe l'accès Internet d'un réseau géré
+// (administrateurs) : le réseau est recréé et ses conteneurs rattachés à chaud.
+func (s *Server) setInternet(w http.ResponseWriter, r *http.Request) {
+	c, ok := s.needAdmin(w, r)
+	if !ok {
+		return
+	}
+	var req struct {
+		Allowed bool `json:"allowed"`
+	}
+	if !decode(w, r, &req) {
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), 2*time.Minute)
+	defer cancel()
+	name := r.PathValue("name")
+	n, err := s.Instances.SetInternet(ctx, name, req.Allowed)
+	s.Record(c, "ui:instance.internet", n.Instance, map[string]any{"network": name, "allowed": req.Allowed}, err)
+	if err != nil {
+		instanceErr(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, n)
 }
 
 func (s *Server) deleteInstance(w http.ResponseWriter, r *http.Request) {

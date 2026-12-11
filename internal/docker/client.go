@@ -139,11 +139,68 @@ func (c *Client) Ping(ctx context.Context) error {
 	return nil
 }
 
+// IPAMPool est une plage d'adresses d'un réseau (sous-réseau et passerelle).
+type IPAMPool struct {
+	Subnet  string `json:"Subnet,omitempty"`
+	Gateway string `json:"Gateway,omitempty"`
+}
+
+// NetworkSpec décrit un réseau bridge à créer. Internal : aucune sortie
+// (pas de passerelle par défaut ni de NAT) ; Docker ne publie pas non plus de
+// ports sur un tel réseau. IPAM vide : plage choisie par Docker.
+type NetworkSpec struct {
+	Name     string
+	Labels   map[string]string
+	Internal bool
+	IPAM     []IPAMPool
+}
+
 // CreateNetwork crée un réseau bridge dédié.
-func (c *Client) CreateNetwork(ctx context.Context, name string, labels map[string]string) error {
-	return c.call(ctx, http.MethodPost, "/networks/create", nil, map[string]any{
-		"Name": name, "Driver": "bridge", "CheckDuplicate": true, "Labels": labels,
-	}, nil)
+func (c *Client) CreateNetwork(ctx context.Context, s NetworkSpec) error {
+	body := map[string]any{"Name": s.Name, "Driver": "bridge", "CheckDuplicate": true, "Labels": s.Labels, "Internal": s.Internal}
+	if len(s.IPAM) > 0 {
+		body["IPAM"] = map[string]any{"Driver": "default", "Config": s.IPAM}
+	}
+	return c.call(ctx, http.MethodPost, "/networks/create", nil, body, nil)
+}
+
+// NetworkMember est un conteneur actif sur un réseau (adresse IPv4 sans masque).
+type NetworkMember struct {
+	Name string
+	IPv4 string
+}
+
+// NetworkInfo est l'état d'un réseau : sa description et ses conteneurs
+// actifs (Docker ne liste pas les conteneurs arrêtés qui y sont reliés).
+type NetworkInfo struct {
+	NetworkSpec
+	Members []NetworkMember
+}
+
+// InspectNetwork décrit un réseau.
+func (c *Client) InspectNetwork(ctx context.Context, name string) (NetworkInfo, error) {
+	var out struct {
+		Name     string            `json:"Name"`
+		Internal bool              `json:"Internal"`
+		Labels   map[string]string `json:"Labels"`
+		IPAM     struct {
+			Config []IPAMPool `json:"Config"`
+		} `json:"IPAM"`
+		Containers map[string]struct {
+			Name        string `json:"Name"`
+			IPv4Address string `json:"IPv4Address"`
+		} `json:"Containers"`
+	}
+	if err := c.call(ctx, http.MethodGet, "/networks/"+url.PathEscape(name), nil, nil, &out); err != nil {
+		return NetworkInfo{}, err
+	}
+	info := NetworkInfo{NetworkSpec: NetworkSpec{Name: out.Name, Labels: out.Labels, Internal: out.Internal, IPAM: out.IPAM.Config}}
+	for _, m := range out.Containers {
+		ip, _, _ := strings.Cut(m.IPv4Address, "/")
+		info.Members = append(info.Members, NetworkMember{Name: m.Name, IPv4: ip})
+	}
+	sort.Slice(info.Members, func(a, b int) bool { return info.Members[a].Name < info.Members[b].Name })
+	return info, nil
 }
 
 // RemoveNetwork supprime un réseau (absent : sans erreur).
@@ -155,18 +212,20 @@ func (c *Client) RemoveNetwork(ctx context.Context, name string) error {
 	return err
 }
 
-// Network est un réseau Docker (nom et labels).
+// Network est un réseau Docker (nom, labels, sortie coupée ou non).
 type Network struct {
-	Name   string
-	Labels map[string]string
+	Name     string
+	Labels   map[string]string
+	Internal bool
 }
 
 // ListNetworks renvoie les réseaux portant le label key=value.
 func (c *Client) ListNetworks(ctx context.Context, key, value string) ([]Network, error) {
 	f, _ := json.Marshal(map[string][]string{"label": {key + "=" + value}})
 	var out []struct {
-		Name   string            `json:"Name"`
-		Labels map[string]string `json:"Labels"`
+		Name     string            `json:"Name"`
+		Labels   map[string]string `json:"Labels"`
+		Internal bool              `json:"Internal"`
 	}
 	if err := c.call(ctx, http.MethodGet, "/networks", url.Values{"filters": {string(f)}}, nil, &out); err != nil {
 		return nil, err
@@ -174,7 +233,7 @@ func (c *Client) ListNetworks(ctx context.Context, key, value string) ([]Network
 	nets := make([]Network, 0, len(out))
 	for _, n := range out {
 		if n.Labels[key] == value { // contrôle du filtre côté client
-			nets = append(nets, Network{Name: n.Name, Labels: n.Labels})
+			nets = append(nets, Network{Name: n.Name, Labels: n.Labels, Internal: n.Internal})
 		}
 	}
 	return nets, nil
@@ -182,8 +241,17 @@ func (c *Client) ListNetworks(ctx context.Context, key, value string) ([]Network
 
 // ConnectNetwork relie un conteneur (démarré ou non) à un réseau ; déjà relié : sans erreur.
 func (c *Client) ConnectNetwork(ctx context.Context, network, container string) error {
-	err := c.call(ctx, http.MethodPost, "/networks/"+url.PathEscape(network)+"/connect", nil,
-		map[string]any{"Container": container}, nil)
+	return c.ConnectNetworkIP(ctx, network, container, "")
+}
+
+// ConnectNetworkIP relie un conteneur à un réseau avec une adresse IPv4 fixe
+// (réseau à plage déclarée seulement) ; ip vide : adresse choisie par Docker.
+func (c *Client) ConnectNetworkIP(ctx context.Context, network, container, ip string) error {
+	body := map[string]any{"Container": container}
+	if ip != "" {
+		body["EndpointConfig"] = map[string]any{"IPAMConfig": map[string]string{"IPv4Address": ip}}
+	}
+	err := c.call(ctx, http.MethodPost, "/networks/"+url.PathEscape(network)+"/connect", nil, body, nil)
 	var de *Error
 	if errors.As(err, &de) && de.Status == http.StatusForbidden && strings.Contains(de.Message, "already exists") {
 		return nil

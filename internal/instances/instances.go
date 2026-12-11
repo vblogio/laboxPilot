@@ -279,7 +279,9 @@ func (i Instance) EnabledTools() []string {
 
 // Engine est ce que le gestionnaire attend de Docker (docker.Client le satisfait).
 type Engine interface {
-	CreateNetwork(ctx context.Context, name string, labels map[string]string) error
+	CreateNetwork(ctx context.Context, s docker.NetworkSpec) error
+	InspectNetwork(ctx context.Context, name string) (docker.NetworkInfo, error)
+	ConnectNetworkIP(ctx context.Context, network, container, ip string) error
 	RemoveNetwork(ctx context.Context, name string) error
 	RemoveVolume(ctx context.Context, name string) error
 	CreateContainer(ctx context.Context, name string, s docker.Spec) (string, error)
@@ -579,7 +581,9 @@ func (m *Manager) Create(ctx context.Context, name, distro string, o Options) (I
 		Root: o.Root, RootCaps: o.Root, Work: work,
 	}
 	labels := map[string]string{"laboxpilot.managed": "true", "laboxpilot.instance": name}
-	if err := m.eng.CreateNetwork(ctx, NetworkName(name), labels); err != nil {
+	// Réseau propre sans accès Internet par défaut (internal) ; ouvert ensuite
+	// par un administrateur (SetInternet).
+	if err := m.eng.CreateNetwork(ctx, docker.NetworkSpec{Name: NetworkName(name), Labels: labels, Internal: true}); err != nil {
 		return Instance{}, err
 	}
 	rollback := func(container bool) {
@@ -911,6 +915,9 @@ func (m *Manager) Remove(ctx context.Context, name string, purge bool) error {
 type ManagedNetwork struct {
 	Name     string `json:"name"`
 	Instance string `json:"instance,omitempty"` // instance dont c'est le réseau isolé ; vide : autre réseau géré
+	// Internet : sortie autorisée (bridge avec passerelle et NAT) ; faux :
+	// réseau internal (ni sortie, ni ports publiés par Docker sur ce réseau).
+	Internet bool `json:"internet"`
 }
 
 // ManagedNetworks renvoie les réseaux Docker gérés par laBoxPilot, par nom.
@@ -921,7 +928,7 @@ func (m *Manager) ManagedNetworks(ctx context.Context) ([]ManagedNetwork, error)
 	}
 	out := make([]ManagedNetwork, 0, len(nets))
 	for _, n := range nets {
-		out = append(out, ManagedNetwork{Name: n.Name, Instance: n.Labels[InstanceLabel]})
+		out = append(out, ManagedNetwork{Name: n.Name, Instance: n.Labels[InstanceLabel], Internet: !n.Internal})
 	}
 	sort.Slice(out, func(a, b int) bool { return out[a].Name < out[b].Name })
 	return out, nil
@@ -1005,4 +1012,90 @@ func (m *Manager) SetNetworks(ctx context.Context, name string, nets []string) (
 		return *i, err
 	}
 	return *i, nil
+}
+
+// SetInternet autorise ou coupe l'accès Internet d'un réseau géré. Docker ne
+// modifie pas l'option internal d'un réseau existant : le réseau est recréé à
+// l'identique (labels, plage d'adresses), ses conteneurs en sont détachés puis
+// rattachés à chaud avec la même adresse IPv4 (instances arrêtées comprises,
+// sans adresse fixe). Les connexions établies sur ce réseau sont coupées. En
+// cas d'échec, le réseau d'origine est remis.
+func (m *Manager) SetInternet(ctx context.Context, network string, allowed bool) (ManagedNetwork, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	info, err := m.eng.InspectNetwork(ctx, network)
+	if err != nil {
+		if docker.IsNotFound(err) {
+			return ManagedNetwork{}, invalid("réseau %q introuvable", network)
+		}
+		return ManagedNetwork{}, err
+	}
+	if info.Labels[ManagedLabel] != "true" {
+		return ManagedNetwork{}, invalid("réseau %q : pas un réseau géré par laBoxPilot", network)
+	}
+	mn := ManagedNetwork{Name: network, Instance: info.Labels[InstanceLabel], Internet: !info.Internal}
+	if mn.Internet == allowed {
+		return mn, nil
+	}
+	// Membres : conteneurs actifs vus par Docker, plus les instances reliées
+	// mais arrêtées (absentes de l'inspection du réseau).
+	ips := map[string]string{}
+	var members []string
+	for _, c := range info.Members {
+		members = append(members, c.Name)
+		ips[c.Name] = c.IPv4
+	}
+	for _, i := range m.list {
+		cn := ContainerName(i.Name)
+		if (NetworkName(i.Name) == network || slices.Contains(i.Networks, network)) && !slices.Contains(members, cn) {
+			members = append(members, cn)
+		}
+	}
+	sort.Strings(members)
+	var detached []string
+	attach := func(ctx context.Context, list []string) error {
+		for _, cn := range list {
+			// Adresse conservée si possible ; sinon, celle que Docker choisit.
+			if err := m.eng.ConnectNetworkIP(ctx, network, cn, ips[cn]); err != nil {
+				if ips[cn] == "" {
+					return fmt.Errorf("%s : %w", cn, err)
+				}
+				if err := m.eng.ConnectNetwork(ctx, network, cn); err != nil {
+					return fmt.Errorf("%s : %w", cn, err)
+				}
+			}
+		}
+		return nil
+	}
+	restore := func() {
+		bg := context.WithoutCancel(ctx)
+		_ = m.eng.RemoveNetwork(bg, network)
+		if err := m.eng.CreateNetwork(bg, info.NetworkSpec); err == nil {
+			_ = attach(bg, detached)
+		}
+	}
+	for _, cn := range members {
+		if err := m.eng.DisconnectNetwork(ctx, network, cn); err != nil {
+			bg := context.WithoutCancel(ctx)
+			_ = attach(bg, detached)
+			return mn, fmt.Errorf("%s : %w", cn, err)
+		}
+		detached = append(detached, cn)
+	}
+	if err := m.eng.RemoveNetwork(ctx, network); err != nil {
+		_ = attach(context.WithoutCancel(ctx), detached)
+		return mn, err
+	}
+	next := info.NetworkSpec
+	next.Internal = !allowed
+	if err := m.eng.CreateNetwork(ctx, next); err != nil {
+		restore()
+		return mn, err
+	}
+	if err := attach(ctx, detached); err != nil {
+		restore()
+		return mn, err
+	}
+	mn.Internet = allowed
+	return mn, nil
 }

@@ -30,7 +30,12 @@ type fakeEngine struct {
 	images  []docker.Image
 }
 
-func (f *fakeEngine) CreateNetwork(context.Context, string, map[string]string) error { return nil }
+func (f *fakeEngine) CreateNetwork(context.Context, docker.NetworkSpec) error { return nil }
+func (f *fakeEngine) InspectNetwork(_ context.Context, n string) (docker.NetworkInfo, error) {
+	return docker.NetworkInfo{NetworkSpec: docker.NetworkSpec{Name: n, Internal: true,
+		Labels: map[string]string{"laboxpilot.managed": "true", "laboxpilot.instance": strings.TrimPrefix(n, "laboxpilot-")}}}, nil
+}
+func (f *fakeEngine) ConnectNetworkIP(context.Context, string, string, string) error { return nil }
 func (f *fakeEngine) RemoveNetwork(context.Context, string) error                    { return nil }
 func (f *fakeEngine) RemoveVolume(context.Context, string) error                     { return nil }
 func (f *fakeEngine) CreateContainer(_ context.Context, name string, _ docker.Spec) (string, error) {
@@ -509,6 +514,16 @@ func TestReseauxSupplementaires(t *testing.T) {
 	json.Unmarshal(bob.want(200, "GET", "/api/instances", nil), &list)
 	if len(list) != 1 || len(list[0].Networks) != 0 {
 		t.Fatalf("après suppression de back : %+v", list)
+	}
+	if _, ok := list[0].Internet["laboxpilot-front"]; !ok {
+		t.Fatalf("accès Internet du réseau propre absent : %+v", list[0].Internet)
+	}
+	// Accès Internet d'un réseau : administrateurs seulement.
+	bob.want(403, "PUT", "/api/networks/laboxpilot-front/internet", map[string]any{"allowed": true})
+	var n instances.ManagedNetwork
+	json.Unmarshal(admin.want(200, "PUT", "/api/networks/laboxpilot-front/internet", map[string]any{"allowed": true}), &n)
+	if !n.Internet || n.Instance != "front" {
+		t.Fatalf("internet : %+v", n)
 	}
 }
 
