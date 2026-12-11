@@ -93,10 +93,22 @@ label { display: block; font-weight: 600; margin: 12px 0 4px; }
 label.inline { display: inline-flex; gap: 6px; align-items: center; font-weight: 400; margin: 2px 12px 2px 0; }
 .hint { color: var(--muted); font-size: 12.5px; margin-top: 3px; }
 .card { background: var(--panel); border: 1px solid var(--border); border-radius: var(--radius); box-shadow: var(--shadow); padding: 16px; margin-bottom: 14px; }
-.grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(320px, 1fr)); gap: 14px; }
+.grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(350px, 100%), 1fr)); gap: 14px; }
 .card.inst h3 { margin: 0; font-size: 1.02rem; display: flex; align-items: center; gap: 8px; }
 .card.inst .meta { color: var(--muted); margin: 6px 0 12px; display: flex; flex-wrap: wrap; gap: 4px 14px; }
 .card.inst .actions { display: flex; gap: 6px; flex-wrap: wrap; }
+/* Boutons des cartes qui ouvrent une fenêtre : même taille, icône, sur leur propre ligne */
+.card.inst .win-actions { margin-bottom: 8px; }
+.card.inst button.win-btn { display: inline-flex; align-items: center; gap: 6px; padding: 5px 10px; font-size: 13px; white-space: nowrap; }
+.card.inst button.win-btn svg { flex: none; }
+/* Alimentation (power) et suppression (corbeille) : icônes à droite de la seconde ligne */
+.card.inst .actions { align-items: center; }
+.card.inst .pwr-group { margin-left: auto; display: inline-flex; gap: 4px; }
+.card.inst .pwr-group .icon-btn { border-color: var(--border); }
+.icon-btn.pwr { color: var(--muted); }
+.icon-btn.pwr:hover:not(:disabled) { background: var(--ok-soft); color: var(--ok); border-color: var(--ok); }
+.icon-btn.pwr.on { background: var(--ok-soft); color: var(--ok); border-color: var(--ok); }
+.icon-btn.pwr.on:hover:not(:disabled) { background: var(--danger-soft); color: var(--danger); border-color: var(--danger); }
 .dot { width: 9px; height: 9px; border-radius: 50%; background: var(--muted); display: inline-block; flex: none; }
 .dot.running { background: var(--ok); }
 .dot.exited, .dot.missing { background: var(--warn); }
@@ -323,7 +335,10 @@ table.ports-edit td.port-warn { font-size: 11.5px; color: var(--warn); line-heig
 .warn-box { background: var(--warn-soft); color: var(--fg); border-left: 3px solid var(--warn); padding: 8px 10px; border-radius: var(--radius-sm); font-size: 13px; }
 
 /* docker-compose équivalent : fenêtre ouverte par le bouton « Compose » de la carte */
-dialog.compose-dialog { width: min(760px, 94vw); }
+/* Largeur ajustée au fichier (pas d'ascenseur horizontal) tant que l'écran le permet ; le texte
+   d'aide ne compte pas dans la largeur. */
+dialog.compose-dialog { width: max-content; min-width: min(760px, 94vw); max-width: 96vw; }
+dialog.compose-dialog .db > p.hint { width: 0; min-width: 100%; }
 pre.compose { margin: 6px 0; font-size: 11.5px; line-height: 1.4; color: var(--fg); background: var(--panel-2);
   border: 1px solid var(--border); border-radius: var(--radius-sm); padding: 10px 12px; overflow: auto; white-space: pre; tab-size: 2; max-height: calc(92vh - 200px); }
 
@@ -339,6 +354,10 @@ dialog.settings .tabs { flex: none; display: flex; gap: 2px; padding: 8px 20px 0
 dialog.settings .tabs button { height: 2.3rem; border: 0; border-bottom: 2px solid transparent; border-radius: 0; background: transparent; color: var(--muted); white-space: nowrap; }
 dialog.settings .tabs button:hover:not(:disabled) { background: var(--hover); color: var(--fg); }
 dialog.settings .tabs button.on { color: var(--accent); border-bottom-color: var(--accent); }
+/* Configuration d'instance : 8 onglets ; fenêtre plus large pour qu'ils tiennent sur une ligne, retour
+   à la ligne (pas d'ascenseur horizontal) sur les écrans étroits. */
+dialog.settings.cfg-dialog { width: min(960px, 96vw); }
+dialog.settings.cfg-dialog .tabs { flex-wrap: wrap; overflow-x: visible; }
 dialog.settings .settings-body { flex: 1; min-height: 0; overflow: auto; padding: 10px 20px 20px; }
 .cfg-msg { flex: none; margin: 10px 20px 0; padding: 8px 12px; border-radius: var(--radius-sm); cursor: pointer; white-space: pre-line; }
 .cfg-msg.error { background: var(--danger-soft); color: var(--danger); }
