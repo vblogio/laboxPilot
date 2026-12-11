@@ -1104,6 +1104,14 @@ func (m *Manager) SetNetworks(ctx context.Context, name string, nets []string) (
 func (m *Manager) SetInternet(ctx context.Context, network string, allowed bool) (ManagedNetwork, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	if err := m.reload(); err != nil {
+		return ManagedNetwork{}, err
+	}
+	return m.setInternet(ctx, network, allowed)
+}
+
+// setInternet : SetInternet, verrou tenu et liste chargée.
+func (m *Manager) setInternet(ctx context.Context, network string, allowed bool) (ManagedNetwork, error) {
 	info, err := m.eng.InspectNetwork(ctx, network)
 	if err != nil {
 		if docker.IsNotFound(err) {

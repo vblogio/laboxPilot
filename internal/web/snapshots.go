@@ -107,20 +107,58 @@ func (s *Server) createSnapshot(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusCreated, sn)
 }
 
-// restoreSnapshot recrée le conteneur depuis un snapshot de l'instance.
+// restorePlan liste ce que restaurerait un snapshot de l'instance (time navigator).
+func (s *Server) restorePlan(w http.ResponseWriter, r *http.Request) {
+	inst, _, ok := s.Instance(w, r)
+	if !ok {
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), 30*time.Second)
+	defer cancel()
+	p, err := s.Instances.RestorePlan(ctx, inst.Name, r.URL.Query().Get("ref"))
+	if err != nil {
+		instanceErr(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, p)
+}
+
+type restoreResponse struct {
+	instanceView
+	Restore *instances.RestoreResult `json:"restore,omitempty"`
+}
+
+// restoreSnapshot recrée le conteneur depuis un snapshot de l'instance. Full :
+// restauration complète (time navigator), configuration enregistrée comprise ;
+// sinon, système de fichiers seulement avec la configuration courante.
 func (s *Server) restoreSnapshot(w http.ResponseWriter, r *http.Request) {
 	inst, c, ok := s.Instance(w, r)
 	if !ok {
 		return
 	}
 	var req struct {
-		Ref string `json:"ref"`
+		Ref              string `json:"ref"`
+		Full             bool   `json:"full"`
+		RecreateNetworks bool   `json:"recreateNetworks"`
+		Start            bool   `json:"start"`
 	}
 	if !decode(w, r, &req) {
 		return
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), snapshotTimeout)
 	defer cancel()
+	if req.Full {
+		res, err := s.Instances.RestoreFull(ctx, inst.Name, req.Ref, instances.RestoreOptions{
+			Admin: c.Admin, User: c.ID, RecreateNetworks: req.RecreateNetworks, Start: req.Start})
+		s.Record(c, "ui:snapshot.restore", inst.Name, map[string]any{"snapshot": req.Ref, "full": true,
+			"applied": res.Applied, "skipped": res.Skipped, "recreatedNetworks": res.Recreated}, err)
+		if err != nil {
+			instanceErr(w, err)
+			return
+		}
+		writeJSON(w, http.StatusOK, restoreResponse{instanceView: s.view(ctx, res.Instance), Restore: &res})
+		return
+	}
 	updated, err := s.Instances.RestoreSnapshot(ctx, inst.Name, req.Ref)
 	s.Record(c, "ui:snapshot.restore", inst.Name, map[string]any{"snapshot": req.Ref}, err)
 	if err != nil {

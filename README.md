@@ -165,7 +165,16 @@ Onglet « Snapshots » de la configuration d'instance. Un snapshot est un `docke
 - **Place et couches** : chaque snapshot ajoute une couche à l'image (une restauration ou une recréation empile sur la précédente). Taille de la couche affichée dans l'onglet. Docker limite une image à environ 125 couches.
 - **Image d'origine purgée** : avec le magasin d'images containerd (Docker 29), `docker commit` échoue (« content digest ... not found ») si l'image dont est parti le conteneur a été reconstruite et son contenu purgé, ce qui arrive aux instances créées avant une reconstruction des images au déploiement. laBoxPilot se replie alors sur `docker export` / `docker import` : image à une seule couche (taille complète du système de fichiers), avec l'utilisateur, l'environnement, la commande et les labels du conteneur. Les snapshots suivants repartent en `commit` normal.
 - **Proxy Docker** : `COMMIT: 1` et `IMAGES: 1` sur docker-socket-proxy. `IMAGES` ouvre aussi la construction et le téléchargement d'images au serveur laBoxPilot (même limite « par route » que ci-dessous).
-- **Audit** : `ui:snapshot.create`, `ui:snapshot.restore`, `ui:snapshot.delete`, `ui:instance.create` avec `snapshot`.
+- **Audit** : `ui:snapshot.create`, `ui:snapshot.restore` (avec `full`, `applied`, `skipped`, `recreatedNetworks` pour une restauration complète), `ui:snapshot.delete`, `ui:instance.create` avec `snapshot`.
+
+### Time navigator
+
+Menu latéral « Time navigator » : frise des snapshots d'une instance, du plus ancien à l'état actuel. Chaque snapshot enregistre aussi la configuration de l'instance au moment de la prise (label `laboxpilot.snapshot.config`, JSON) : ressources, outils MCP, accès root, routage IP, ports publiés, `/work`, volumes supplémentaires, réseaux partagés (nom, plage, propriétaire) et accès Internet du réseau propre. En choisissant un point, la vue compare élément par élément le snapshot et l'état actuel, puis « Restaurer ce point » recrée le conteneur depuis le snapshot avec cette configuration (`POST /api/instances/<nom>/restore` avec `full: true` ; plan : `GET /api/instances/<nom>/restore-plan?ref=`). L'état courant est d'abord figé dans un snapshot automatique, qui porte lui-même sa configuration : la restauration se défait depuis la même frise.
+
+- **Réseaux** : adresses IP non fixes (le nom DNS du conteneur reste valable). Un réseau partagé supprimé depuis est recréé à l'identique (internal, même plage, même propriétaire) si la case est cochée, sinon l'instance est restaurée sans lui ; recréation réservée à son propriétaire et aux administrateurs. Un rattachement hérité au réseau propre d'une autre instance n'est pas restauré. L'accès Internet du réseau propre est remis à l'état du snapshot (réseau recréé à chaud, comme l'interrupteur).
+- **Blocages** : port hôte publié depuis par une autre instance, `/work` monté ailleurs, dossier hors `BIND_ROOTS` : restauration refusée, la ligne est signalée. Un volume Docker supprimé depuis est recréé vide (signalé).
+- **Droits** : les changements réservés aux administrateurs (root, routage IP, ports, `/work`, accès Internet, dossiers de l'hôte) sont refusés à un utilisateur ; les autres éléments et le système de fichiers restent restaurables par le propriétaire.
+- **Snapshots antérieurs** (sans configuration) : marqués « fichiers seulement » ; restaurés comme avant, avec la configuration actuelle.
 
 ### Volume de travail (/work)
 
