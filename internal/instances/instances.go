@@ -366,6 +366,9 @@ type Manager struct {
 	bindRoots []string
 	// maxSnap : snapshots gardés par instance (SNAPSHOT_MAX) ; 0 : DefaultMaxSnapshots.
 	maxSnap int
+	// scan : dernière détection des adresses de l'hôte (démarrage ou à la demande).
+	scanMu sync.Mutex
+	scan   HostScan
 }
 
 // SetWorkRoot autorise les montages de sous-dossiers de dir (chemin absolu sur

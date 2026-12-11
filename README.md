@@ -122,6 +122,7 @@ Interdit par défaut, autorisé par un **administrateur** (interrupteur « Forwa
 Réservé aux **administrateurs** (onglet « Ports » de la configuration d'instance, `PUT /api/instances/<nom>/ports`, ou `instance ports <nom> ...`). Chaque port est l'équivalent de `docker run -p IP:HÔTE:CONTENEUR/proto`.
 
 - **Adresse par défaut `127.0.0.1`** : le port n'est joignable que depuis l'hôte (tunnel SSH, reverse proxy local). `0.0.0.0` (ou `::`) l'ouvre sur toutes les interfaces, sans passer par le reverse proxy ni l'authentification de laBoxPilot ; la carte le signale en ambre.
+- **Adresses nommées** (Paramètres › Adresses, administrateurs) : IP de l'hôte nommées (« LAN » 192.168.1.10, `DATA_DIR/host-addresses.json`), proposées avec `127.0.0.1` et `0.0.0.0` dans l'onglet Ports et la restauration dans une nouvelle instance ; le port n'écoute que sur cette interface. laBoxPilot tourne dans un conteneur et ne voit pas les interfaces de l'hôte : la détection, faite au démarrage (`HOST_ADDR_DETECT`, défaut `true`) et relançable dans l'onglet, lance un conteneur jetable en réseau `host` (image d'instance, sans capacités, nobody, lecture seule, supprimé ensuite) qui lit `/proc/net` (`fib_trie`, `route`, `if_inet6`) ; ponts Docker et veth écartés, les adresses détectées sont proposées dans les sélecteurs. API : `GET /api/host-addresses`, `PUT /api/admin/host-addresses`, `POST /api/admin/host-addresses/detect`, audit `ui:settings.host-addresses`.
 - **Recréation** : Docker ne modifie pas les publications d'un conteneur existant. Changer la liste recrée le conteneur à partir d'un snapshot automatique de son état : `/work`, paquets et `/home/agent` sont conservés, les processus et les consoles ouvertes sont coupés. Une instance arrêtée reste arrêtée.
 - **Conflits** : un port hôte déjà publié par une autre instance (même protocole, même adresse, ou l'une des deux en `0.0.0.0`) est refusé avant toute recréation. Un port pris hors laBoxPilot fait échouer le démarrage : l'ancien conteneur est alors remis, la liste n'est pas modifiée.
 - **Limites** : 32 ports par instance, tcp ou udp, 1 à 65535.
@@ -262,6 +263,7 @@ Bibliothèque standard de Go uniquement, aucune dépendance. Le client Docker (`
 | `SESSION_SECRET` / `SESSION_TTL` | généré dans `DATA_DIR` / `24h` | signature et durée des sessions |
 | `OIDC_ISSUER`, `OIDC_CLIENT_ID`, `OIDC_CLIENT_SECRET` (ou `_FILE`), `OIDC_REDIRECT_URL` | vide | fournisseur OIDC ; aussi `OIDC_SCOPES`, `OIDC_ALLOWED_GROUPS`, `OIDC_ADMIN_GROUPS`, `OIDC_ADMIN_EMAILS`, `OIDC_GROUPS_CLAIM`, `OIDC_NAME`, `OIDC_LOGOUT` |
 | `SNAPSHOT_MAX` | `5` | snapshots gardés par instance (les automatiques les plus anciens sont purgés au-delà) |
+| `HOST_ADDR_DETECT` | `true` | détecte au démarrage les adresses IP de l'hôte (conteneur jetable en réseau host lisant /proc/net) pour l'exposition des ports |
 | `IMAGE_DEBIAN` / `IMAGE_UBUNTU` | `laboxpilot/debian:13` / `laboxpilot/ubuntu:24.04` | images des instances |
 | `MAX_BODY_MB` / `MAX_OUTPUT_KB` | `8` / `256` | taille d'une requête, sortie conservée par commande |
 

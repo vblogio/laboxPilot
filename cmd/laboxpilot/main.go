@@ -236,6 +236,31 @@ func serve() {
 		defer c()
 		_ = hs.Shutdown(sctx)
 	}()
+	// Adresses IP de l'hôte (sélecteurs d'exposition des ports) : détectées en tâche de fond
+	// au démarrage par un conteneur jetable en réseau host ; HOST_ADDR_DETECT=false pour s'en passer.
+	if envBool("HOST_ADDR_DETECT", true) {
+		go func() {
+			// Docker (ou son proxy) peut démarrer après laBoxPilot : quelques essais espacés.
+			for try, wait := 1, 5*time.Second; ; try, wait = try+1, wait*2 {
+				dctx, c := context.WithTimeout(ctx, time.Minute)
+				list, err := mgr.DetectHostAddrs(dctx)
+				c()
+				if err == nil {
+					slog.Info("adresses de l'hôte détectées", "n", len(list))
+					return
+				}
+				if try == 5 {
+					slog.Warn("détection des adresses de l'hôte abandonnée", "err", err)
+					return
+				}
+				select {
+				case <-ctx.Done():
+					return
+				case <-time.After(wait):
+				}
+			}
+		}()
+	}
 	slog.Info("laBoxPilot démarré", "version", version, "listen", cfg.Listen, "instances", len(mgr.List()))
 	if err := hs.ListenAndServe(); err != nil && err != http.ErrServerClosed {
 		fatal(err)

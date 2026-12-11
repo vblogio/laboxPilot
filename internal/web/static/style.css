@@ -665,3 +665,8 @@ table.orphans td code { word-break: break-all; }
 table.orphans .num { text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; }
 table.tn-new input.tn-port { width: 88px; padding: 3px 6px; display: inline-block; }
 table.tn-new .tn-portval { white-space: nowrap; }
+table.tn-new select.ip-sel { width: auto; max-width: 230px; padding: 3px 6px; display: inline-block; }
+table.addr-edit, table.addr-found { margin: 4px 0 8px; }
+table.addr-edit th, table.addr-edit td, table.addr-found th, table.addr-found td { padding: 5px 8px; }
+table.addr-edit td:last-child, table.addr-found td:last-child { width: 1%; white-space: nowrap; }
+table.addr-found .num { text-align: right; }
