@@ -22,6 +22,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 
 	"github.com/vLab-BZH/laboxpilot/internal/docker"
 )
@@ -1001,6 +1002,34 @@ func (m *Manager) ManagedNetworks(ctx context.Context) ([]ManagedNetwork, error)
 	}
 	sort.Slice(out, func(a, b int) bool { return out[a].Name < out[b].Name })
 	return out, nil
+}
+
+// MaxDescription est la longueur maximale (en caractères) d'une description modifiée.
+const MaxDescription = 500
+
+// SetDescription remplace la description de l'instance. Elle n'est connue que
+// de laBoxPilot (pas de label Docker) : rien n'est recréé.
+func (m *Manager) SetDescription(name, desc string) (Instance, error) {
+	desc = strings.TrimSpace(desc)
+	if utf8.RuneCountInString(desc) > MaxDescription {
+		return Instance{}, invalid("description de %d caractères au plus", MaxDescription)
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if err := m.must(name); err != nil {
+		return Instance{}, err
+	}
+	i := m.find(name)
+	if i.Description == desc {
+		return *i, nil
+	}
+	prev := i.Description
+	i.Description = desc
+	if err := m.save(); err != nil {
+		i.Description = prev
+		return *i, err
+	}
+	return *i, nil
 }
 
 // SetNetworks remplace les réseaux supplémentaires de l'instance (en plus de

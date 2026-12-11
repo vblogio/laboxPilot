@@ -426,6 +426,13 @@ func TestAccesRoot(t *testing.T) {
 	}
 	mu.Unlock()
 
+	// Description : modifiable par le propriétaire, sans recréation.
+	v = instanceView{}
+	json.Unmarshal(bob.want(200, "PUT", "/api/instances/bobbox/description", map[string]any{"description": "boîte de Bob"}), &v)
+	if v.Description != "boîte de Bob" {
+		t.Fatalf("description : %+v", v)
+	}
+
 	// Routage IP : réservé aux administrateurs, recréation du conteneur.
 	bob.want(403, "POST", "/api/instances/bobbox/forward", map[string]any{"enabled": true})
 	v = instanceView{}

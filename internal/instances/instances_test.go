@@ -738,3 +738,29 @@ func TestSharedNetworks(t *testing.T) {
 		t.Fatalf("suppression : %v %v", err, eng.calls)
 	}
 }
+
+func TestSetDescription(t *testing.T) {
+	ctx := context.Background()
+	eng := &fakeEngine{}
+	m, _ := Open(t.TempDir(), eng, images)
+	if _, err := m.Create(ctx, "dev", "debian", Options{Description: "avant"}); err != nil {
+		t.Fatal(err)
+	}
+	eng.calls = nil
+	inst, err := m.SetDescription("dev", "  serveur web de test  ")
+	if err != nil || inst.Description != "serveur web de test" || len(eng.calls) != 0 {
+		t.Fatalf("SetDescription = %+v %v %v", inst, err, eng.calls)
+	}
+	if got, _ := m.Get("dev"); got.Description != "serveur web de test" {
+		t.Fatalf("non persisté : %+v", got)
+	}
+	if _, err := m.SetDescription("dev", strings.Repeat("é", MaxDescription+1)); !errors.Is(err, ErrInvalid) {
+		t.Fatalf("trop longue : %v", err)
+	}
+	if inst, err := m.SetDescription("dev", ""); err != nil || inst.Description != "" {
+		t.Fatalf("vidage : %+v %v", inst, err)
+	}
+	if _, err := m.SetDescription("absente", "x"); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("err = %v", err)
+	}
+}
