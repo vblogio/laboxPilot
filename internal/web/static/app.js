@@ -1505,7 +1505,7 @@ const CFG_TABS = [
 
 function configDialog(i0, reload, tab = "general") {
   let inst = i0;
-  const dlg = h("dialog", { class: "settings", "aria-label": `Configuration de ${inst.name}` });
+  const dlg = h("dialog", { class: "settings cfg-dialog", "aria-label": `Configuration de ${inst.name}` });
   const title = h("h2", {});
   const nav = h("nav", { class: "tabs", role: "tablist" });
   const msg = h("div", { class: "cfg-msg", hidden: true, onclick: () => { msg.hidden = true; } });

@@ -339,6 +339,10 @@ dialog.settings .tabs { flex: none; display: flex; gap: 2px; padding: 8px 20px 0
 dialog.settings .tabs button { height: 2.3rem; border: 0; border-bottom: 2px solid transparent; border-radius: 0; background: transparent; color: var(--muted); white-space: nowrap; }
 dialog.settings .tabs button:hover:not(:disabled) { background: var(--hover); color: var(--fg); }
 dialog.settings .tabs button.on { color: var(--accent); border-bottom-color: var(--accent); }
+/* Configuration d'instance : 8 onglets ; fenêtre plus large pour qu'ils tiennent sur une ligne, retour
+   à la ligne (pas d'ascenseur horizontal) sur les écrans étroits. */
+dialog.settings.cfg-dialog { width: min(960px, 96vw); }
+dialog.settings.cfg-dialog .tabs { flex-wrap: wrap; overflow-x: visible; }
 dialog.settings .settings-body { flex: 1; min-height: 0; overflow: auto; padding: 10px 20px 20px; }
 .cfg-msg { flex: none; margin: 10px 20px 0; padding: 8px 12px; border-radius: var(--radius-sm); cursor: pointer; white-space: pre-line; }
 .cfg-msg.error { background: var(--danger-soft); color: var(--danger); }
