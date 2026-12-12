@@ -35,7 +35,12 @@ import (
 	"github.com/vLab-BZH/laboxpilot/internal/web"
 )
 
-var version = "dev"
+// Renseignés au build : -ldflags "-X main.version=... -X main.commit=... -X main.buildDate=...".
+var (
+	version   = "dev"
+	commit    = ""
+	buildDate = ""
+)
 
 type config struct {
 	Listen      string
@@ -243,7 +248,8 @@ func serve() {
 		},
 		Instances: mgr, Tokens: tk, Audit: al, AuditFile: filepath.Join(cfg.DataDir, "audit", "audit.jsonl"),
 		Auth: a, Accounts: accounts, Mode: mode, OIDCName: env("OIDC_NAME", "SSO"),
-		Version: version, PublicURL: cfg.PublicURL, Registration: registration,
+		Version: version, Commit: commit, BuildDate: buildDate, Started: time.Now(),
+		PublicURL: cfg.PublicURL, Registration: registration,
 		Metrics: eng,
 	}
 	mux := http.NewServeMux()

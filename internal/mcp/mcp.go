@@ -25,6 +25,9 @@ import (
 // Versions du protocole acceptées, la plus récente d'abord.
 var protocolVersions = []string{"2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"}
 
+// ProtocolVersions renvoie les versions du protocole MCP acceptées, la plus récente d'abord.
+func ProtocolVersions() []string { return slices.Clone(protocolVersions) }
+
 // Runner exécute des actions dans le conteneur d'une instance (docker.Client).
 type Runner interface {
 	Exec(ctx context.Context, name string, o docker.ExecOpts) (*docker.ExecResult, error)

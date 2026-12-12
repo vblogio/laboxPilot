@@ -35,7 +35,16 @@ p { margin: .4rem 0; }
 .layout { flex: 1; min-height: 0; display: grid; grid-template-columns: var(--sidebar-w) minmax(0, 1fr); }
 .sidebar { background: var(--panel); border-right: 1px solid var(--border); display: flex; flex-direction: column; padding: 12px 8px; gap: 4px; overflow: auto; min-height: 0; }
 .sidebar nav { display: flex; flex-direction: column; gap: 2px; }
-.sidebar-foot { padding: 8px 10px 2px; }
+.sidebar-foot { display: flex; align-items: center; gap: 4px; padding-top: 6px; border-top: 1px solid var(--border); }
+.sidebar-foot .about-btn { flex: 1; min-width: 0; background: none; border: 0; font: inherit; text-align: left; }
+.sidebar-foot .about-btn .ver { margin-left: 6px; font-size: 12px; }
+.nav-ic { flex: none; display: inline-flex; width: 20px; justify-content: center; }
+.nav-label { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+/* Punaise des panneaux latéraux : droite et colorée = épinglé, inclinée et grise = désépinglé. */
+.pin-btn svg { transition: transform .15s; transform: rotate(45deg); }
+.pin-btn { color: var(--muted); }
+.pin-btn.on { color: var(--accent); }
+.pin-btn.on svg { transform: none; }
 .brand { display: flex; align-items: center; gap: 9px; font-weight: 700; font-size: 16px; color: var(--fg); text-decoration: none; min-width: 0; }
 .brand img { width: 26px; height: 26px; flex: none; }
 .brand span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -51,7 +60,17 @@ p { margin: .4rem 0; }
 @media (min-width: 861px) {
   .sidebar-hidden .layout { grid-template-columns: minmax(0, 1fr); }
   .sidebar-hidden .sidebar { display: none; }
+  /* Menu désépinglé : colonne d'icônes, déplié par-dessus le contenu au survol (.peek). */
+  .sidebar-unpinned .layout { grid-template-columns: 56px minmax(0, 1fr); }
+  .sidebar-unpinned .sidebar { position: relative; z-index: 2400; width: 56px; overflow: hidden; transition: width .15s, box-shadow .15s; }
+  .sidebar-unpinned .sidebar .nav-label { display: none; }
+  .sidebar-unpinned .sidebar-foot { flex-direction: column; align-items: stretch; }
+  .sidebar-unpinned .sidebar-foot .pin-btn { align-self: center; }
+  .sidebar-unpinned .sidebar.peek { width: var(--sidebar-w); box-shadow: var(--shadow-lg); }
+  .sidebar-unpinned .sidebar.peek .nav-label { display: inline; }
+  .sidebar-unpinned .sidebar.peek .sidebar-foot { flex-direction: row; align-items: center; }
 }
+@media (max-width: 860px) { .sidebar-foot .pin-btn { display: none; } }
 
 /* Barre du haut */
 .topbar { flex: none; height: var(--topbar-h); display: flex; align-items: center; gap: 6px; padding: 0 14px; background: var(--panel); border-bottom: 1px solid var(--border); }
@@ -381,11 +400,23 @@ label.net-row:hover { border-color: var(--accent); }
 .net-row input { margin-top: 3px; }
 .net-main { display: flex; flex-direction: column; gap: 1px; min-width: 0; }
 .net-main .hint { margin: 0; }
-/* Accès Internet par réseau (vue Infra) : interrupteur autorisé / interdit. */
+/* Accès Internet par réseau (vue Topologie) : interrupteur autorisé / interdit. */
 .infra-wrap { display: grid; grid-template-columns: minmax(0, 1fr) 290px; gap: 12px; align-items: start; }
 @media (max-width: 1150px) { .infra-wrap { grid-template-columns: minmax(0, 1fr); } }
+.infra-wrap { position: relative; }
 .infra-wrap.no-side { grid-template-columns: minmax(0, 1fr); }
 .infra-wrap.no-side .net-access { display: none; }
+/* Panneau Réseaux désépinglé : onglet vertical à droite, panneau par-dessus le schéma au survol. */
+.net-rail { display: none; }
+@media (min-width: 1151px) {
+  .infra-wrap.no-side { grid-template-columns: minmax(0, 1fr) 30px; }
+  .infra-wrap.no-side .net-rail { display: flex; flex-direction: column; align-items: center; gap: 8px; padding: 10px 0; width: 30px;
+    position: sticky; top: 12px; background: var(--panel); border: 1px solid var(--border); border-radius: var(--radius); box-shadow: var(--shadow);
+    color: var(--muted); cursor: pointer; font: inherit; font-size: 12.5px; }
+  .infra-wrap.no-side .net-rail:hover { color: var(--accent); border-color: var(--accent); }
+  .infra-wrap.no-side .net-rail span { writing-mode: vertical-rl; }
+  .infra-wrap.no-side.peek .net-access { display: block; position: absolute; top: 0; right: 42px; width: 290px; z-index: 30; box-shadow: var(--shadow-lg); }
+}
 .net-access-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 .net-sec-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-top: 14px; }
 .net-sec-head h3 { font-size: 12px; text-transform: uppercase; letter-spacing: .05em; color: var(--muted); margin: 0; }
@@ -489,7 +520,7 @@ pre.plan-cmds, .plan-df pre { margin: 6px 0; padding: 8px 10px; border-radius: 6
 .wk-bind { display: flex; align-items: center; gap: 4px; }
 .wk-bind code { white-space: nowrap; color: var(--muted); }
 
-/* Vue Infra : schéma SVG (couleurs par variables : clair et sombre). */
+/* Vue Topologie : schéma SVG (couleurs par variables : clair et sombre). */
 .infra-box { overflow: auto; background: var(--panel); border: 1px solid var(--border); border-radius: var(--radius); box-shadow: var(--shadow); }
 svg.infra { display: block; font-family: var(--font); }
 svg.infra text { fill: var(--fg); font-size: 12px; }
@@ -679,3 +710,17 @@ input.res-in { width: 110px; padding: 4px 7px; display: inline-block; }
 input.res-in.res-max { width: 170px; }
 table.tn-new .tn-res { white-space: nowrap; }
 table.tn-new .tn-res input.res-in { width: 82px; padding: 3px 6px; }
+
+/* À propos */
+dialog.about { width: min(620px, 94vw); }
+.about-head { display: flex; align-items: center; gap: 12px; margin-bottom: 10px; }
+.about-head img { width: 40px; height: 40px; }
+.about-name { font-size: 17px; font-weight: 700; }
+.about-feat { list-style: none; margin: 6px 0 12px; padding: 0; display: grid; grid-template-columns: 1fr 1fr; gap: 6px 14px; }
+.about-feat li { display: flex; align-items: flex-start; gap: 8px; font-size: 13px; }
+.about-feat li svg { flex: none; margin-top: 2px; color: var(--accent); }
+@media (max-width: 600px) { .about-feat { grid-template-columns: 1fr; } }
+.about-sec h3 { font-size: 12px; text-transform: uppercase; letter-spacing: .05em; color: var(--muted); margin: 12px 0 4px; }
+.about-dl { display: grid; grid-template-columns: 140px minmax(0, 1fr); gap: 3px 12px; margin: 0; font-size: 13px; }
+.about-dl dt { color: var(--muted); }
+.about-dl dd { margin: 0; overflow-wrap: anywhere; }

@@ -713,18 +713,31 @@ func statsFrom(cpuTotal, preTotal, sys, preSys uint64, online int, mem, limit in
 type HostInfo struct {
 	CPUs     int
 	MemBytes int64
+	// Moteur Docker (fenêtre « À propos ») : version, système et noyau de l'hôte.
+	ServerVersion   string
+	OperatingSystem string
+	KernelVersion   string
+	Architecture    string
+	StorageDriver   string
 }
 
 // Info lit les ressources de l'hôte (GET /info ; INFO=1 sur docker-socket-proxy).
 func (c *Client) Info(ctx context.Context) (HostInfo, error) {
 	var out struct {
-		NCPU     int   `json:"NCPU"`
-		MemTotal int64 `json:"MemTotal"`
+		NCPU            int    `json:"NCPU"`
+		MemTotal        int64  `json:"MemTotal"`
+		ServerVersion   string `json:"ServerVersion"`
+		OperatingSystem string `json:"OperatingSystem"`
+		KernelVersion   string `json:"KernelVersion"`
+		Architecture    string `json:"Architecture"`
+		Driver          string `json:"Driver"`
 	}
 	if err := c.call(ctx, http.MethodGet, "/info", nil, nil, &out); err != nil {
 		return HostInfo{}, err
 	}
-	return HostInfo{CPUs: out.NCPU, MemBytes: out.MemTotal}, nil
+	return HostInfo{CPUs: out.NCPU, MemBytes: out.MemTotal, ServerVersion: out.ServerVersion,
+		OperatingSystem: out.OperatingSystem, KernelVersion: out.KernelVersion,
+		Architecture: out.Architecture, StorageDriver: out.Driver}, nil
 }
 
 // --- Images (snapshots d'instance) -----------------------------------------------------------

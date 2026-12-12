@@ -2,7 +2,14 @@
 name: laboxpilot
 services:
   laboxpilot:
-    build: .
+    build:
+      context: .
+      # Version affichée dans « À propos » (menu latéral) ; ex. :
+      # LABOXPILOT_VERSION=1.2.0 LABOXPILOT_COMMIT=$(git rev-parse --short HEAD) BUILD_DATE=$(date -u +%F) docker compose build
+      args:
+        VERSION: ${LABOXPILOT_VERSION:-dev}
+        COMMIT: ${LABOXPILOT_COMMIT:-}
+        BUILD_DATE: ${BUILD_DATE:-}
     image: laboxpilot:local
 #    image: gitea.vlab.bzh/vlab-bzh/laboxpilot:${IMAGE_TAG}
     restart: unless-stopped

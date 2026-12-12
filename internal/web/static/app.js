@@ -127,6 +127,15 @@ const ICONS = {
   power: {"k": "line", "els": [["path", {"d": "M12 3.5v8"}], ["path", {"d": "M7.2 6.6a7.5 7.5 0 1 0 9.6 0"}]]},
   layers: {"k": "line", "els": [["path", {"d": "m12 3.5 8.5 4.5-8.5 4.5-8.5-4.5z"}], ["path", {"d": "m3.5 12 8.5 4.5 8.5-4.5M3.5 16l8.5 4.5 8.5-4.5"}]]},
   shield: {"k": "line", "els": [["path", {"d": "M12 3 5 5.8v5.4c0 4.3 2.9 8 7 9.8 4.1-1.8 7-5.5 7-9.8V5.8z"}], ["path", {"d": "m9 12 2.2 2.2L15.5 10"}]]},
+  // Menu latéral : une icône par vue, au trait comme les onglets de configuration.
+  box: {"k": "line", "els": [["path", {"d": "M12 3 20 7.5v9L12 21l-8-4.5v-9z"}], ["path", {"d": "m4 7.5 8 4.5 8-4.5M12 12v9"}]]},
+  topology: {"k": "line", "els": [["circle", {"cx": "12", "cy": "5.5", "r": "2.5"}], ["circle", {"cx": "5", "cy": "18", "r": "2.5"}], ["circle", {"cx": "19", "cy": "18", "r": "2.5"}], ["path", {"d": "M10.8 7.7 6.2 15.8M13.2 7.7l4.6 8.1M7.5 18h9"}]]},
+  history: {"k": "line", "els": [["path", {"d": "M4.2 13.5A8 8 0 1 0 6 6.3"}], ["path", {"d": "M4.5 3.5v4h4M12 8v4.3l3 1.9"}]]},
+  terminal: {"k": "line", "els": [["rect", {"x": "3", "y": "4.5", "width": "18", "height": "15", "rx": "2"}], ["path", {"d": "m7 9.5 3 2.5-3 2.5M12.5 15H17"}]]},
+  journal: {"k": "line", "els": [["path", {"d": "M9 6.5h11M9 12h11M9 17.5h11M4.2 6.5h.1M4.2 12h.1M4.2 17.5h.1"}]]},
+  // Punaise des panneaux latéraux épinglables (menu principal, panneau Réseaux de la Topologie) :
+  // droite = épinglé, inclinée à 45° = désépinglé (repli automatique), même dessin partout.
+  pin: {"k": "line", "els": [["path", {"d": "M9 3.5h6M10 3.5v5.2l-3.5 3.8v1.8h11v-1.8L14 8.7V3.5M12 14.3v6.2"}]]},
   sun: {"k": "fill", "els": [["circle", {"cx": "12", "cy": "12", "r": "4.5"}], ["path", {"d": "M12 2.5v1.5M12 20v1.5M2.5 12H4M20 12h1.5M5.3 5.3l1.05 1.05M17.65 17.65l1.05 1.05M5.3 18.7l1.05-1.05M17.65 6.35l1.05-1.05", "stroke": "currentColor", "stroke-width": "2.5", "stroke-linecap": "round"}]]},
 };
 
@@ -164,6 +173,28 @@ function toggleTheme() {
 const SIDEBAR_KEY = "laboxpilot-sidebar-hidden";
 function sidebarHidden() {
   try { return localStorage.getItem(SIDEBAR_KEY) === "1"; } catch { return false; }
+}
+
+// Menu épinglé (par défaut) ou désépinglé : réduit à ses icônes, déplié au survol.
+const SIDEBAR_PIN_KEY = "laboxpilot-sidebar-unpinned";
+function sidebarUnpinned() {
+  try { return localStorage.getItem(SIDEBAR_PIN_KEY) === "1"; } catch { return false; }
+}
+
+// Bouton punaise commun aux panneaux latéraux (menu principal, panneau Réseaux de la Topologie) :
+// mêmes icône, infobulles et état ; onChange(pinned) reçoit le nouvel état.
+function pinButton(pinned, what, onChange) {
+  const b = h("button", { class: "icon-btn pin-btn", type: "button" }, icon("pin", 16));
+  const sync = () => {
+    b.classList.toggle("on", pinned);
+    b.setAttribute("aria-pressed", String(pinned));
+    const label = pinned ? `Désépingler ${what} (repli automatique)` : `Épingler ${what}`;
+    b.setAttribute("aria-label", label);
+    b.title = label;
+  };
+  b.addEventListener("click", (e) => { e.stopPropagation(); pinned = !pinned; sync(); onChange(pinned); });
+  sync();
+  return b;
 }
 
 // Barre du haut, reprise d'upandown/Excalicloud : bouton de la barre latérale, marque, chemin de
@@ -247,12 +278,14 @@ function mcpURL(name) { return `${(me.publicUrl || location.origin).replace(/\/$
 // --- Navigation ------------------------------------------------------------------------
 
 const ROUTES = [
-  { path: "/", label: "Instances", icon: "▣", view: viewInstances },
-  { path: "/infra", label: "Infra", icon: "⬡", view: viewInfra },
-  { path: "/timeline", label: "Time navigator", icon: "◷", view: viewTimeline },
-  { path: "/recordings", label: "Sessions", icon: "◉", view: viewRecordings },
-  { path: "/audit", label: "Journal", icon: "☰", view: viewAudit },
+  { path: "/", label: "Instances", icon: "box", view: viewInstances },
+  { path: "/topologie", label: "Topologie", icon: "topology", view: viewInfra },
+  { path: "/timeline", label: "Time navigator", icon: "history", view: viewTimeline },
+  { path: "/recordings", label: "Sessions", icon: "terminal", view: viewRecordings },
+  { path: "/audit", label: "Journal", icon: "journal", view: viewAudit },
 ];
+// Ancien nom de la vue Topologie (liens et favoris existants).
+const RENAMED_PATHS = { "/infra": "/topologie" };
 
 // Anciennes pages devenues onglets des Paramètres (liens et favoris existants).
 const SETTINGS_PATHS = { "/account": "account", "/tokens": "tokens", "/users": "users" };
@@ -294,16 +327,33 @@ async function render() {
   if (!me.user) { viewLogin(); return; }
   const legacyTab = SETTINGS_PATHS[location.pathname];
   if (legacyTab) history.replaceState({}, "", "/");
+  if (RENAMED_PATHS[location.pathname]) history.replaceState({}, "", RENAMED_PATHS[location.pathname]);
   const route = currentRoute();
   const main = h("div", { class: "main" });
+  const app = h("div", { class: "app" + (sidebarHidden() ? " sidebar-hidden" : "") + (sidebarUnpinned() ? " sidebar-unpinned" : "") });
+  const sidePin = pinButton(!sidebarUnpinned(), "le menu", (pinned) => {
+    app.classList.toggle("sidebar-unpinned", !pinned);
+    try { localStorage.setItem(SIDEBAR_PIN_KEY, pinned ? "0" : "1"); } catch { /* stockage indisponible */ }
+    if (!pinned) side.classList.remove("peek");
+    window.dispatchEvent(new Event("resize")); // vues dont la mise en page dépend de la largeur
+  });
   const side = h("aside", { class: "sidebar" },
     h("nav", {}, ROUTES.filter((r) => !r.admin || me.admin).map((r) =>
-      h("a", { class: "nav" + (r.path === route.path ? " active" : ""), href: r.path, onclick: (e) => { e.preventDefault(); go(r.path); } },
-        h("span", {}, r.icon), r.label))),
+      h("a", { class: "nav" + (r.path === route.path ? " active" : ""), href: r.path, title: r.label,
+        onclick: (e) => { e.preventDefault(); side.classList.remove("peek"); go(r.path); } },
+        h("span", { class: "nav-ic" }, icon(r.icon, 18)), h("span", { class: "nav-label" }, r.label)))),
     h("div", { class: "spacer" }),
-    me.version && me.version !== "dev" ? h("div", { class: "sidebar-foot muted hint" }, "v" + me.version) : null);
+    h("div", { class: "sidebar-foot" },
+      h("button", { class: "nav about-btn", title: "À propos de laBoxPilot : version et caractéristiques", onclick: () => aboutDialog() },
+        h("span", { class: "nav-ic" }, icon("info", 18)),
+        h("span", { class: "nav-label" }, "À propos", h("span", { class: "muted ver" }, me.version && me.version !== "dev" ? "v" + me.version : "dev"))),
+      sidePin));
+  // Menu désépinglé : réduit à ses icônes, il se déplie par-dessus le contenu au survol.
+  side.addEventListener("mouseenter", () => { if (app.classList.contains("sidebar-unpinned")) side.classList.add("peek"); });
+  side.addEventListener("mouseleave", () => side.classList.remove("peek"));
+  side.addEventListener("focusin", () => { if (app.classList.contains("sidebar-unpinned")) side.classList.add("peek"); });
+  side.addEventListener("focusout", (e) => { if (!side.contains(e.relatedTarget)) side.classList.remove("peek"); });
   const scrim = h("div", { class: "scrim hidden" });
-  const app = h("div", { class: "app" + (sidebarHidden() ? " sidebar-hidden" : "") });
   app.append(topbar(route, app, side, scrim), h("div", { class: "layout" }, scrim, side, main));
   $app.replaceChildren(app);
   if (legacyTab && !document.querySelector("dialog.settings[open]")) settingsDialog(legacyTab);
@@ -451,7 +501,7 @@ function beatEl(name) {
   return el;
 }
 
-// Abonnement au flux du journal tant que la vue Instances (ou Infra) est affichée ; renvoie la
+// Abonnement au flux du journal tant que la vue Instances (ou Topologie) est affichée ; renvoie la
 // fonction d'arrêt. onEvent : appelé pour chaque nouvel événement (tous outils, y compris ui:*).
 function followBeats(conn, onEvent) {
   let es = null, retry = null, closed = false;
@@ -566,7 +616,7 @@ function gaugesEl(i) {
   return el;
 }
 
-// Interroge les mesures tant que la vue Instances (ou Infra) est affichée ; renvoie la fonction
+// Interroge les mesures tant que la vue Instances (ou Topologie) est affichée ; renvoie la fonction
 // d'arrêt. onPoll : appelé après chaque mesure reçue.
 function followGauges(onPoll) {
   let stopped = false, t = null;
@@ -585,7 +635,7 @@ function followGauges(onPoll) {
   return () => { stopped = true; clearTimeout(t); gauges.els.clear(); };
 }
 
-// --- Vue Infra ----------------------------------------------------------------------------------
+// --- Vue Topologie ----------------------------------------------------------------------------------
 /* Schéma de l'infrastructure, dessiné en SVG côté client (aucune bibliothèque) : l'hôte Docker,
    laBoxPilot (point d'entrée MCP, docker exec via le socket-proxy), un réseau bridge par instance
    avec son conteneur (état, jauges RAM / vCPU, accès root), les ports publiés sur l'hôte (adresse
@@ -1044,19 +1094,29 @@ async function viewInfra(main) {
   const conn = h("span", { class: "conn", title: "Suivi en direct du journal : schéma redessiné à chaque action sur une instance" });
   const box = h("div", { class: "infra-box" });
   const netPanel = h("section", { class: "net-access" });
-  // Panneau Réseaux : masquable, état gardé dans le navigateur ; le schéma reprend la largeur.
-  const wrap = h("div", { class: "infra-wrap" + (netPanelHidden() ? " no-side" : "") }, box, netPanel);
-  const sideBtn = h("button", { class: "small", onclick: () => setSide(wrap.classList.contains("no-side")) }, "Réseaux");
-  const setSide = (show) => {
-    wrap.classList.toggle("no-side", !show);
-    sideBtn.setAttribute("aria-pressed", String(show));
-    sideBtn.title = show ? "Masquer le panneau Réseaux" : "Afficher le panneau Réseaux (réseaux partagés, accès Internet)";
-    try { localStorage.setItem(NETPANEL_KEY, show ? "0" : "1"); } catch { /* stockage indisponible */ }
+  // Panneau Réseaux épinglé (colonne à droite) ou désépinglé : réduit à un onglet vertical, il
+  // s'ouvre par-dessus le schéma au survol ou au clic. Même punaise que le menu principal ; état
+  // gardé dans le navigateur, le schéma reprend la largeur.
+  const rail = h("button", { class: "net-rail", type: "button", title: "Panneau Réseaux (réseaux partagés, accès Internet)",
+    "aria-label": "Afficher le panneau Réseaux", onclick: () => wrap.classList.toggle("peek") }, icon("network", 16), h("span", {}, "Réseaux"));
+  const wrap = h("div", { class: "infra-wrap" + (netPanelUnpinned() ? " no-side" : "") }, box, netPanel, rail);
+  rail.addEventListener("mousemove", () => { if (!rail.dataset.nopeek) wrap.classList.add("peek"); });
+  rail.addEventListener("mouseleave", () => { delete rail.dataset.nopeek; }); // juste désépinglé : pas de réouverture sous la souris
+  netPanel.addEventListener("mouseleave", (e) => { if (e.relatedTarget !== rail && !rail.contains(e.relatedTarget)) wrap.classList.remove("peek"); });
+  const sideBtn = h("button", { class: "small", onclick: () => setSide(wrap.classList.contains("no-side")) }, icon("network", 14), " Réseaux");
+  const setSide = (pin) => {
+    wrap.classList.toggle("no-side", !pin);
+    wrap.classList.remove("peek");
+    if (!pin) { rail.dataset.nopeek = "1"; setTimeout(() => { delete rail.dataset.nopeek; }, 800); }
+    sideBtn.setAttribute("aria-pressed", String(pin));
+    sideBtn.title = pin ? "Désépingler le panneau Réseaux" : "Épingler le panneau Réseaux (réseaux partagés, accès Internet)";
+    try { localStorage.setItem(NETPANEL_KEY, pin ? "0" : "1"); } catch { /* stockage indisponible */ }
+    sig = ""; // punaise du panneau redessinée dans son nouvel état
     window.dispatchEvent(new Event("resize")); // redessin : nombre de colonnes selon la nouvelle largeur
   };
-  sideBtn.setAttribute("aria-pressed", String(!netPanelHidden()));
-  sideBtn.title = netPanelHidden() ? "Afficher le panneau Réseaux (réseaux partagés, accès Internet)" : "Masquer le panneau Réseaux";
-  main.append(h("div", { class: "head" }, h("h1", {}, "Infra"), h("div", { class: "spacer" }), conn, sideBtn,
+  sideBtn.setAttribute("aria-pressed", String(!netPanelUnpinned()));
+  sideBtn.title = netPanelUnpinned() ? "Épingler le panneau Réseaux (réseaux partagés, accès Internet)" : "Désépingler le panneau Réseaux";
+  main.append(h("div", { class: "head" }, h("h1", {}, "Topologie"), h("div", { class: "spacer" }), conn, sideBtn,
     h("button", { class: "small", title: "Télécharger le schéma au format .excalidraw (Excalidraw, Excalicloud)",
       onclick: () => { const el = box.querySelector("svg.infra"); if (el) excalidrawDialog(el); } }, "Exporter en Excalidraw")),
     h("p", { class: "muted hint" }, "Instances, réseaux (propres et partagés), ports publiés vers l'hôte, volumes de travail et snapshots, en direct. Survolez un élément pour le détail."),
@@ -1096,7 +1156,8 @@ async function viewInfra(main) {
     const d = infraDiagram(items, box.clientWidth || 1200, snaps, nets);
     refs = d.refs;
     box.replaceChildren(d.el);
-    paintNetAccess(netPanel, items, nets, () => { sig = ""; return reload(); }, () => setSide(false), newNet);
+    paintNetAccess(netPanel, items, nets, () => { sig = ""; return reload(); },
+      () => pinButton(!wrap.classList.contains("no-side"), "le panneau Réseaux", (pin) => setSide(pin)), newNet);
   }
   await reload();
   if (!main.isConnected) return;
@@ -1119,13 +1180,16 @@ async function viewInfra(main) {
   cleanup = () => { stopBeats(); stopGauges(); window.removeEventListener("resize", onResize); };
 }
 
-const NETPANEL_KEY = "laboxpilot-infra-netpanel-hidden";
-function netPanelHidden() {
-  try { return localStorage.getItem(NETPANEL_KEY) === "1"; } catch { return false; }
+const NETPANEL_KEY = "laboxpilot-topologie-netpanel-unpinned";
+function netPanelUnpinned() {
+  try {
+    const v = localStorage.getItem(NETPANEL_KEY) ?? localStorage.getItem("laboxpilot-infra-netpanel-hidden"); // ancienne clé (vue Infra)
+    return v === "1";
+  } catch { return false; }
 }
 
 // Modèle façon segments NSX : chaque instance a son réseau propre, réservé à elle, seul à pouvoir
-// ouvrir l'accès Internet (interdit par défaut). Les réseaux partagés, créés dans la vue Infra, sont
+// ouvrir l'accès Internet (interdit par défaut). Les réseaux partagés, créés dans la vue Topologie, sont
 // toujours internes : ils ne servent qu'aux échanges entre instances (est-ouest).
 // Bascule de l'accès Internet (administrateurs) : Docker ne change pas l'option internal d'un
 // réseau existant, laBoxPilot le recrée (même plage) et y rattache ses conteneurs à chaud, dans
@@ -1192,7 +1256,7 @@ function sharedNetForm(refresh) {
   return { form, open: () => { form.classList.remove("hidden"); name.focus(); } };
 }
 
-function paintNetAccess(panel, items, nets, refresh, hide, newNet) {
+function paintNetAccess(panel, items, nets, refresh, pinBtn, newNet) {
   const acc = netAccess(items, nets);
   const members = (n) => items.filter((i) => `laboxpilot-${i.name}` === n || (i.networks || []).includes(n));
   // Réseaux partagés : ceux que l'API renvoie, plus ceux reliés à une instance visible (droits).
@@ -1223,8 +1287,7 @@ function paintNetAccess(panel, items, nets, refresh, hide, newNet) {
         `⚠ aussi relié : ${legacy.map((i) => i.name).join(", ")} (hérité)`) : null),
       netBadge(ok, known));
   });
-  panel.replaceChildren(h("div", { class: "net-access-head" }, h("h2", {}, "Réseaux"),
-      h("button", { class: "small", onclick: hide, "aria-label": "Masquer le panneau", title: "Masquer le panneau" }, "✕")),
+  panel.replaceChildren(h("div", { class: "net-access-head" }, h("h2", {}, "Réseaux"), pinBtn()),
     h("p", { class: "muted hint" }, "Les réseaux partagés relient des instances entre elles et restent internes. L'accès Internet "
       + "(interdit par défaut) s'ouvre sur le réseau propre de chaque instance ; ses ports publiés n'existent qu'à cette condition."),
     h("div", { class: "net-sec-head" }, h("h3", {}, "Réseaux partagés"),
@@ -1271,7 +1334,7 @@ function excalidrawDialog(svgEl) {
     const doc = excalidrawFromSvg(svgEl, hand);
     const stamp = new Date().toISOString().slice(0, 16).replace(/[-:]/g, "").replace("T", "-");
     const a = h("a", { href: URL.createObjectURL(new Blob([JSON.stringify(doc, null, 1)], { type: "application/vnd.excalidraw+json" })),
-      download: `laboxpilot-infra-${stamp}${hand ? "-main-levee" : ""}.excalidraw` });
+      download: `laboxpilot-topologie-${stamp}${hand ? "-main-levee" : ""}.excalidraw` });
     document.body.append(a); a.click(); a.remove();
     setTimeout(() => URL.revokeObjectURL(a.href), 2000);
     d.close();
@@ -1460,7 +1523,8 @@ function excalidrawFromSvg(root, hand) {
     spread();
     fitTexts();
     return { type: "excalidraw", version: 2, source: location.origin, elements: els,
-      appState: { viewBackgroundColor: "#ffffff", gridSize: null }, files: {} };
+      // Ouverture à 120 % (souhait Cédric) : schéma placé à l'origine, vue calée en haut à gauche.
+      appState: { viewBackgroundColor: "#ffffff", gridSize: null, zoom: { value: 1.2 }, scrollX: 0, scrollY: 0 }, files: {} };
   }
 }
 
@@ -1535,7 +1599,7 @@ function internetLine(i, reload) {
       try { if (await askInternet(n, ok, [i], acc)) { reload(); return; } } catch (e) { toast(e.message); }
       sw.disabled = false;
     } }, h("span", { class: "knob" }));
-  return h("div", { class: "g-row sw-row inet-row", title: `Accès Internet par le réseau propre ${n} (NAT de l'hôte) ; aussi dans la vue Infra` },
+  return h("div", { class: "g-row sw-row inet-row", title: `Accès Internet par le réseau propre ${n} (NAT de l'hôte) ; aussi dans la vue Topologie` },
     h("span", { class: "g-label" }, icon("globe", 16), h("span", {}, "Internet")),
     h("span", { class: "sw-ctl" }, sw, h("span", { class: "sw-state" + (ok ? " ok" : "") }, ok ? "autorisé" : known ? "interdit" : "inconnu")));
 }
@@ -2114,7 +2178,7 @@ function networksEditor(ctx) {
     const others = nets.filter((n) => n.name !== own && (n.usable || current.has(n.name)));
     for (const n of current) if (!others.some((o) => o.name === n)) others.push({ name: n, attached: [i.name], gone: true });
     if (!others.length) {
-      list.replaceChildren(h("p", { class: "muted" }, "Aucun réseau partagé disponible : créez-en un dans la vue Infra (panneau Réseaux)."));
+      list.replaceChildren(h("p", { class: "muted" }, "Aucun réseau partagé disponible : créez-en un dans la vue Topologie (panneau Réseaux)."));
       return;
     }
     list.replaceChildren(...others.map((n) => {
@@ -2136,9 +2200,9 @@ function networksEditor(ctx) {
       h("div", { class: "net-row fixed" }, h("input", { type: "checkbox", checked: true, disabled: true, "aria-label": "Réseau propre (toujours relié)" }),
         h("span", { class: "net-main" }, h("code", {}, own), h("span", { class: "hint" }, "bridge dédié, réservé à cette instance, toujours relié ; accès Internet "
           + (i.internet && i.internet[own] === true ? "autorisé (NAT)" : i.internet && i.internet[own] === false ? "interdit (internal)" : "inconnu")
-          + " : interrupteur sur la carte de l'instance ou dans la vue Infra")))),
+          + " : interrupteur sur la carte de l'instance ou dans la vue Topologie")))),
     cfgSection("Réseaux partagés", list,
-      h("p", { class: "hint" }, "Les réseaux partagés se créent dans la vue Infra (panneau Réseaux) ; toujours internes, ils ne servent qu'aux échanges entre instances. "
+      h("p", { class: "hint" }, "Les réseaux partagés se créent dans la vue Topologie (panneau Réseaux) ; toujours internes, ils ne servent qu'aux échanges entre instances. "
         + `Les instances d'un même réseau se joignent par le nom de leur conteneur (laboxpilot-<nom>, ici ${own}). `
         + "Appliqué à chaud, sans recréer le conteneur : les consoles et /work ne sont pas touchés."),
       h("p", { class: "warn-box" }, "Relier deux instances lève l'isolement réseau entre elles : tous leurs ports sont joignables l'une depuis l'autre."),
@@ -3136,6 +3200,63 @@ const SETTINGS_TABS = [
   { id: "addresses", label: "Adresses", icon: "globe", admin: true },
   { id: "maintenance", label: "Maintenance", icon: "trash", admin: true },
 ];
+
+// À propos : version, construction, moteur Docker et caractéristiques de laBoxPilot (GET /api/about).
+const ABOUT_FEATURES = [
+  ["box", "Instances Docker durcies (Debian, Ubuntu), ressources modifiables à chaud"],
+  ["bot", "Point d'entrée MCP par instance, jetons limités à l'instance"],
+  ["topology", "Topologie live (réseaux façon NSX, ports, volumes), export Excalidraw"],
+  ["history", "Snapshots automatiques, Time navigator et restauration"],
+  ["terminal", "Consoles web persistantes, enregistrées et rejouables"],
+  ["journal", "Journal d'audit chaîné (SHA-256), suivi en direct"],
+];
+async function aboutDialog() {
+  let a;
+  try { a = await api("GET", "/api/about"); } catch (e) { toast(e.message); return; }
+  const gib = (b) => `${(b / (1 << 30)).toFixed(1).replace(".", ",")} Gio`;
+  const up = (() => {
+    const m = Math.max(0, Math.round((Date.now() - new Date(a.started)) / 60000));
+    return m < 60 ? `${m} min` : m < 2880 ? `${Math.floor(m / 60)} h ${m % 60} min` : `${Math.floor(m / 1440)} j ${Math.floor((m % 1440) / 60)} h`;
+  })();
+  const auth = { none: "aucune (reverse proxy)", local: "comptes locaux", oidc: "OIDC", both: "comptes locaux + OIDC" }[a.mode] || a.mode;
+  const d = a.docker;
+  const rows = [
+    ["laBoxPilot", [
+      ["Version", a.version + (a.version === "dev" ? " (construction locale)" : "")],
+      ["Révision", a.commit],
+      ["Construit le", a.buildDate],
+      ["Démarré", `${fmtDate(a.started)} (depuis ${up})`],
+      ["Go", `${a.go} · ${a.platform}`],
+      ["Authentification", auth],
+      ["URL publique", a.publicUrl],
+      ["MCP", `${(me.publicUrl || location.origin).replace(/\/$/, "")}/mcp/<instance> · protocole ${a.mcpProtocols[0]} (et ${a.mcpProtocols.slice(1).join(", ")})`],
+      ["systemctl", a.systemctl],
+      ["Distributions", (a.distros || []).join(", ")],
+      ["Instances", String(a.instances)],
+    ]],
+    ["Hôte Docker", d ? [
+      ["Docker Engine", d.version],
+      ["Système", d.os],
+      ["Noyau", [d.kernel, d.arch].filter(Boolean).join(" · ")],
+      ["Ressources", `${d.cpus} vCPU · ${gib(d.memBytes)}`],
+      ["Stockage", d.storage],
+    ] : [["Docker", "informations indisponibles"]]],
+  ];
+  const text = rows.map(([t, l]) => [`[${t}]`, ...l.filter(([, v]) => v).map(([k, v]) => `${k} : ${v}`)].join("\n")).join("\n\n");
+  modal("À propos de laBoxPilot", [
+    h("div", { class: "about-head" }, h("img", { src: "/favicon.svg", alt: "" }),
+      h("div", {}, h("div", { class: "about-name" }, "laBoxPilot ", h("span", { class: "muted" }, a.version === "dev" ? "dev" : "v" + a.version)),
+        h("div", { class: "muted hint" }, "Machines de travail jetables et isolées pour assistants IA, pilotées par MCP."))),
+    h("ul", { class: "about-feat" }, ABOUT_FEATURES.map(([ic, t]) => h("li", {}, icon(ic, 16), h("span", {}, t)))),
+    ...rows.map(([t, l]) => h("section", { class: "about-sec" }, h("h3", {}, t),
+      h("dl", { class: "about-dl" }, l.filter(([, v]) => v).flatMap(([k, v]) => [h("dt", {}, k), h("dd", {}, v)])))),
+    h("p", { class: "muted hint" }, `Licence ${a.license} · `, h("a", { href: a.source, target: "_blank", rel: "noopener" }, "code source"),
+      " · ", h("a", { href: a.source + "/src/branch/main/doc/fonctions.md", target: "_blank", rel: "noopener" }, "guide des fonctions")),
+  ], (dlg) => [
+    h("button", { onclick: () => copy(text) }, "Copier les informations"),
+    h("button", { class: "primary", onclick: () => dlg.close() }, "Fermer"),
+  ]).classList.add("about");
+}
 
 function settingsDialog(tab = "account") {
   if (!SETTINGS_TABS.some((t) => t.id === tab && (!t.admin || me.admin))) tab = "account";

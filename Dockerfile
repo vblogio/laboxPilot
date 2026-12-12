@@ -3,13 +3,15 @@
 # --- 1. Backend : binaire Go statique (bibliothèque standard uniquement)
 FROM golang:1.24-alpine AS backend
 ARG VERSION=dev
+ARG COMMIT=
+ARG BUILD_DATE=
 WORKDIR /src
 COPY go.mod ./
 COPY cmd ./cmd
 COPY internal ./internal
 RUN --mount=type=cache,target=/root/.cache/go-build \
     CGO_ENABLED=0 go test ./... && \
-    CGO_ENABLED=0 go build -trimpath -ldflags="-s -w -X main.version=${VERSION}" -o /out/laboxpilot ./cmd/laboxpilot && \
+    CGO_ENABLED=0 go build -trimpath -ldflags="-s -w -X main.version=${VERSION} -X main.commit=${COMMIT} -X main.buildDate=${BUILD_DATE}" -o /out/laboxpilot ./cmd/laboxpilot && \
     mkdir -p /out/data
 
 # --- 2. Image finale : distroless, non-root (uid 65532)
