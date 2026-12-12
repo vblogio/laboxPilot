@@ -3741,7 +3741,11 @@ async function termSession(main, o) {
     onclick: () => go("/recordings") }, o.view ? "Retour" : "Détacher");
   const box = termPage(main, o.title, rootBadge, status, takeBtn, again, recBtn, leave, kill);
   const { term, fit } = newTerm({ cursorBlink: !o.view, disableStdin: !!o.view });
-  term.open(box);
+  // FitAddon mesure le parent du terminal sans retirer son padding (box-sizing: border-box) : le
+  // terminal s'ouvre donc dans un hôte sans padding, sinon la dernière ligne déborde et est coupée.
+  const host = h("div", { class: "termhost" });
+  box.append(host);
+  term.open(host);
   fit.fit();
   const q = o.open ? `?cols=${term.cols}&rows=${term.rows}${o.root ? "&root=1" : ""}` : "";
   const ws = new WebSocket(wsURL(o.url + q));
