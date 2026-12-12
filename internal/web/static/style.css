@@ -199,6 +199,7 @@ dialog .df { padding: 12px 20px 16px; display: flex; gap: 8px; justify-content: 
 .main.termpage { display: flex; flex-direction: column; height: 100%; padding-bottom: 14px; overflow: hidden; }
 .termbox { flex: 1; min-height: 0; background: #0f1218; border-radius: var(--radius); padding: 8px; overflow: hidden; }
 .termbox.player { overflow: auto; flex: 1 1 auto; }
+.termhost { height: 100%; }
 .termbox .xterm { height: 100%; }
 .controls { display: flex; align-items: center; gap: 12px; margin: 10px 0 0; padding: 10px 14px; }
 .controls input[type=range] { flex: 1; padding: 0; }
