@@ -20,6 +20,10 @@ Questions courantes, par thème. Le détail de chaque fonction est dans le [guid
 
 À donner à un assistant IA une machine Linux complète où il peut tout faire (installer, compiler, lancer des services), sans lui donner accès au poste ou au serveur de l'utilisateur. Chaque instance est un conteneur Docker durci, joignable par MCP avec un jeton qui ne vaut que pour elle. L'interface web sert à l'administrateur à créer, configurer, sauvegarder et superviser ces instances.
 
+### Où voir la version de laBoxPilot ?
+
+En bas du menu latéral, **À propos** : version, révision, date de construction, Go, authentification, MCP, et l'hôte Docker (moteur, système, noyau, ressources). La version est fixée au build par `LABOXPILOT_VERSION` (et `LABOXPILOT_COMMIT`, `BUILD_DATE`) dans le `.env` avant `docker compose build` ; sans elle, « dev ». Voir [Menu latéral et À propos](fonctions.md#menu-lateral-et-a-propos).
+
 ### Pourquoi des conteneurs et pas des VM ?
 
 Coût et vitesse : une instance démarre en quelques secondes et ne consomme que ce qu'elle utilise. L'isolation repose sur le noyau partagé (espaces de noms, capacités retirées, `no-new-privileges`, utilisateur non-root, limites cgroups). C'est moins étanche qu'un hyperviseur : voir les [limites connues](fonctions.md#limites-connues-et-durcissement) et le durcissement recommandé (Docker rootless dédié, filtrage `DOCKER-USER`).
@@ -92,11 +96,11 @@ Ils vivent dans la couche inscriptible du conteneur : ils survivent aux arrêts,
 
 ### Comment sont organisés les réseaux ?
 
-Sur le modèle de segments NSX. Chaque instance a un **réseau propre** `laboxpilot-<nom>`, réservé à elle et seul à pouvoir sortir sur Internet. Les **réseaux partagés** `lbpnet-<nom>`, créés dans la vue Infra, relient des instances entre elles (est-ouest) et sont toujours internes. Sur un même réseau, les instances se joignent par le nom de leur conteneur (`laboxpilot-<nom>`).
+Sur le modèle de segments NSX. Chaque instance a un **réseau propre** `laboxpilot-<nom>`, réservé à elle et seul à pouvoir sortir sur Internet. Les **réseaux partagés** `lbpnet-<nom>`, créés dans la vue Topologie, relient des instances entre elles (est-ouest) et sont toujours internes. Sur un même réseau, les instances se joignent par le nom de leur conteneur (`laboxpilot-<nom>`).
 
 ### Pourquoi une nouvelle instance n'a-t-elle pas Internet ?
 
-Tous les réseaux sont créés en `internal` : ni passerelle ni NAT. Un administrateur ouvre l'accès par l'interrupteur « Internet » de la carte ou dans la vue Infra. Ouvert, le réseau sort en NAT vers Internet mais aussi vers le LAN de l'hôte : à filtrer côté hôte si nécessaire.
+Tous les réseaux sont créés en `internal` : ni passerelle ni NAT. Un administrateur ouvre l'accès par l'interrupteur « Internet » de la carte ou dans la vue Topologie. Ouvert, le réseau sort en NAT vers Internet mais aussi vers le LAN de l'hôte : à filtrer côté hôte si nécessaire.
 
 ### Pourquoi ne peut-on pas ouvrir Internet sur un réseau partagé ?
 
@@ -138,7 +142,7 @@ En restauration sur place (Time navigator, « Restaurer ce point »), un port pu
 
 ### Mes ports ne répondent pas alors qu'ils sont publiés. Pourquoi ?
 
-Docker ne publie pas de port sur un réseau `internal`. Si le réseau propre de l'instance n'a pas l'accès Internet, ses ports sont inopérants (pastilles barrées dans la vue Infra) ; ils reviennent dès que l'accès est ouvert.
+Docker ne publie pas de port sur un réseau `internal`. Si le réseau propre de l'instance n'a pas l'accès Internet, ses ports sont inopérants (pastilles barrées dans la vue Topologie) ; ils reviennent dès que l'accès est ouvert.
 
 ### laBoxPilot ne voit pas les IP de mon hôte. Pourquoi ?
 

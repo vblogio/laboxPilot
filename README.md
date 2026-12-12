@@ -27,10 +27,11 @@ Pour situer : laBoxPilot joue pour des conteneurs, à petite échelle, le rôle 
 | Volumes | `/work` persistant (volume nommé ou dossier de l'hôte), volumes supplémentaires | [guide](doc/fonctions.md#volume-work) |
 | Snapshots | `docker commit` manuel ou automatique, restauration, clonage | [guide](doc/fonctions.md#snapshots) |
 | Time navigator | frise des snapshots, diff de configuration, restauration sur place ou dans une nouvelle instance | [guide](doc/fonctions.md#time-navigator) |
-| Vue Infra | schéma live hôte / réseaux / conteneurs / ports / volumes, export Excalidraw | [guide](doc/fonctions.md#vue-infra-et-export-excalidraw) |
+| Vue Topologie | schéma live hôte / réseaux / conteneurs / ports / volumes, export Excalidraw | [guide](doc/fonctions.md#vue-topologie-et-export-excalidraw) |
 | Console web | terminal dans le navigateur, sessions persistantes, enregistrées, rejouables, supervisables | [guide](doc/fonctions.md#console-web-et-sessions) |
 | Journal et pastille | audit chaîné, journal en direct, flash par appel MCP sur chaque carte | [guide](doc/fonctions.md#journal-et-pastille-dactivite) |
 | Accès MCP | point d'entrée `/mcp/<instance>`, jetons limités, instructions par client | [guide](doc/fonctions.md#acces-mcp-et-jetons) |
+| Interface | menu latéral à icônes, épinglable (repli automatique), thème clair/sombre, fenêtre « À propos » (version, hôte Docker) | [guide](doc/fonctions.md#menu-lateral-et-a-propos) |
 | Paramètres | compte, jetons, utilisateurs, adresses, maintenance (orphelins, purge du journal et des sessions) | [guide](doc/fonctions.md#parametres) |
 | Authentification | comptes locaux, OIDC (PKCE), ou reverse proxy | [guide](doc/fonctions.md#authentification-et-oidc) |
 
