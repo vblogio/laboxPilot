@@ -621,3 +621,34 @@ func TestVolumesSupplementaires(t *testing.T) {
 		t.Fatalf("audit ui:instance.mounts absent : %+v", evs)
 	}
 }
+
+func TestPurgeTraces(t *testing.T) {
+	ts, _ := setup(t)
+	admin := newClient(t, ts.URL)
+	admin.want(201, "POST", "/auth/local/register", map[string]string{"username": "alice", "name": "Alice", "password": "motdepasse-alice"})
+	admin.want(201, "POST", "/api/admin/users", map[string]string{"username": "bob", "name": "Bob", "password": "motdepasse-bob-1"})
+	bob := login(t, ts.URL, "bob", "motdepasse-bob-1")
+	bob.want(403, "GET", "/api/admin/traces", nil)
+	bob.want(403, "POST", "/api/admin/traces/purge", map[string]bool{"audit": true})
+	admin.want(400, "POST", "/api/admin/traces/purge", map[string]bool{})
+
+	var v tracesView
+	json.Unmarshal(admin.want(200, "GET", "/api/admin/traces", nil), &v)
+	if v.AuditEntries < 1 || !v.Console {
+		t.Fatalf("avant : %+v", v)
+	}
+	before := v.AuditEntries
+	var res struct {
+		Purged map[string]any `json:"purged"`
+		Traces tracesView     `json:"traces"`
+	}
+	json.Unmarshal(admin.want(200, "POST", "/api/admin/traces/purge", map[string]bool{"audit": true, "recordings": true}), &res)
+	if res.Traces.AuditEntries != 1 || int(res.Purged["auditEntries"].(float64)) < before {
+		t.Fatalf("après : %+v", res)
+	}
+	var evs []audit.Event
+	json.Unmarshal(admin.want(200, "GET", "/api/audit", nil), &evs)
+	if len(evs) != 1 || evs[0].Tool != "ui:maintenance.traces" || !evs[0].OK {
+		t.Fatalf("journal après purge : %+v", evs)
+	}
+}

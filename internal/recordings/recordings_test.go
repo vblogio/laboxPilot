@@ -4,8 +4,10 @@ import (
 	"bufio"
 	"encoding/json"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestSessionAsciicast(t *testing.T) {
@@ -118,5 +120,45 @@ func TestTaillePlafonnee(t *testing.T) {
 	m, _ := r.Close(nil)
 	if !m.Truncated {
 		t.Fatal("l'enregistrement doit être marqué tronqué")
+	}
+}
+
+func TestPurge(t *testing.T) {
+	dir := t.TempDir()
+	s, err := Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	done, _ := s.Start("dev", "alice", "Alice", 80, 24, false)
+	done.Output([]byte("fini\r\n"))
+	done.Close(nil)
+	live, _ := s.Start("dev", "alice", "Alice", 80, 24, false)
+	// Fichiers datés de plus de 10 s : la purge ne les prend pas pour une session qui démarre.
+	old := time.Now().Add(-time.Minute)
+	files, _ := filepath.Glob(filepath.Join(dir, "*", "*"))
+	for _, f := range files {
+		os.Chtimes(f, old, old)
+	}
+	n, freed, err := s.Purge()
+	if err != nil || n != 1 || freed <= 0 {
+		t.Fatalf("n=%d freed=%d err=%v", n, freed, err)
+	}
+	list, _ := s.List()
+	if len(list) != 1 || list[0].ID != live.ID() {
+		t.Fatalf("session en cours non gardée : %+v", list)
+	}
+	live.Close(nil)
+	if n, _, _ := s.Purge(); n != 0 {
+		t.Fatalf("fichiers récents purgés : %d", n)
+	}
+	files, _ = filepath.Glob(filepath.Join(dir, "*", "*"))
+	for _, f := range files {
+		os.Chtimes(f, old, old)
+	}
+	if n, _, _ := s.Purge(); n != 1 {
+		t.Fatalf("deuxième purge : %d", n)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "dev")); !os.IsNotExist(err) {
+		t.Fatal("dossier d'instance vide gardé")
 	}
 }

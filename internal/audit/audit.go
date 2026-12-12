@@ -140,6 +140,27 @@ func (l *Log) Follow(buf int) (snapshot []Event, events <-chan Event, stop func(
 	return snapshot, ch, stop, nil
 }
 
+// Reset vide le journal (maintenance) et repart d'une chaîne neuve depuis le
+// hachage initial. Renvoie le nombre d'entrées supprimées. Les abonnés sont
+// décrochés : ils se réabonnent et reçoivent un instantané vide.
+func (l *Log) Reset() (int, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	n, _, _ := verify(l.path) // simple décompte : une chaîne rompue se purge aussi
+	if err := l.f.Truncate(0); err != nil {
+		return 0, err
+	}
+	if err := l.f.Sync(); err != nil {
+		return 0, err
+	}
+	l.last = genesis
+	for ch := range l.subs {
+		delete(l.subs, ch)
+		close(ch)
+	}
+	return n, nil
+}
+
 // StopFollowers ferme tous les abonnements (arrêt du serveur).
 func (l *Log) StopFollowers() {
 	l.mu.Lock()

@@ -94,3 +94,39 @@ func TestTamperDetected(t *testing.T) {
 		t.Fatal("journal altéré ouvert sans erreur")
 	}
 }
+
+func TestReset(t *testing.T) {
+	file := filepath.Join(t.TempDir(), "audit.jsonl")
+	l, err := Open(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	write(t, l, "exec")
+	write(t, l, "read_file")
+	_, ch, _, err := l.Follow(4)
+	if err != nil {
+		t.Fatal(err)
+	}
+	n, err := l.Reset()
+	if err != nil || n != 2 {
+		t.Fatalf("n=%d err=%v", n, err)
+	}
+	if _, open := <-ch; open {
+		t.Fatal("abonné non décroché")
+	}
+	write(t, l, "exec")
+	l.Close()
+	if n, err := Verify(file); err != nil || n != 1 {
+		t.Fatalf("après purge : n=%d err=%v", n, err)
+	}
+	// La chaîne neuve se reprend à la réouverture.
+	l, err = Open(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	write(t, l, "list_dir")
+	l.Close()
+	if n, err := Verify(file); err != nil || n != 2 {
+		t.Fatalf("réouverture : n=%d err=%v", n, err)
+	}
+}

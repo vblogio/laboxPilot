@@ -3249,7 +3249,53 @@ function maintenanceTab(ctx) {
     h("p", { class: "muted" }, "Éléments de laBoxPilot restés sur l'hôte Docker sans instance pour s'en servir : snapshots et volumes d'instances supprimées sans purge, "
       + "réseaux et conteneurs abandonnés. Seuls les objets créés par laBoxPilot sont examinés."),
     box,
-    h("div", { class: "cfg-actions" }, rescan, purgeBtn));
+    h("div", { class: "cfg-actions" }, rescan, purgeBtn),
+    tracesSection(ctx));
+}
+
+// Maintenance : purge du journal d'activité et des enregistrements de sessions de console.
+function tracesSection(ctx) {
+  const auditCb = h("input", { type: "checkbox", checked: true });
+  const recCb = h("input", { type: "checkbox", checked: true });
+  const auditInfo = h("span", { class: "muted" }), recInfo = h("span", { class: "muted" });
+  const btn = h("button", { class: "danger" }, "Purger les traces");
+  let t = null;
+  const sync = () => { btn.disabled = !t || !(auditCb.checked || (t.console && recCb.checked)); };
+  const paint = (v) => {
+    t = v;
+    auditInfo.textContent = `(${v.auditEntries} entrée${v.auditEntries > 1 ? "s" : ""} · ${fmtSize(v.auditBytes)})`;
+    if (!v.console) { recCb.checked = false; recCb.disabled = true; recInfo.textContent = "(consoles désactivées)"; }
+    else recInfo.textContent = `(${v.recordings} session${v.recordings > 1 ? "s" : ""} · ${fmtSize(v.recordingsBytes)}`
+      + (v.running ? ` · ${v.running} en cours, gardée${v.running > 1 ? "s" : ""}` : "") + ")";
+    sync();
+  };
+  const load = () => api("GET", "/api/admin/traces").then(paint, (e) => ctx.error(e.message));
+  auditCb.addEventListener("change", sync);
+  recCb.addEventListener("change", sync);
+  btn.addEventListener("click", async () => {
+    const a = auditCb.checked, r = t.console && recCb.checked;
+    const what = [a ? "le journal d'activité" : null, r ? "les enregistrements des sessions de console terminées" : null].filter(Boolean).join(" et ");
+    const ok = await confirmBox("Purger les traces ?",
+      `Suppression définitive de ${what}. ` + (a ? "La chaîne de hachage du journal repart de zéro ; sa première entrée trace cette purge. " : "")
+      + "Les sessions de console en cours ne sont pas touchées.", "Purger");
+    if (!ok) return;
+    ctx.clear();
+    btn.disabled = true; btn.textContent = "Purge…";
+    try {
+      const res = await api("POST", "/api/admin/traces/purge", { audit: a, recordings: r });
+      const p = res.purged || {};
+      ctx.notice([a ? `${p.auditEntries || 0} entrée(s) du journal supprimée(s)` : null,
+        r ? `${p.recordings || 0} enregistrement(s) supprimé(s) (${fmtSize(p.freedBytes || 0)})` : null].filter(Boolean).join(", ") + ".");
+      paint(res.traces);
+    } catch (e) { ctx.error(e.message); load(); }
+    btn.textContent = "Purger les traces";
+  });
+  load();
+  return cfgSection("Journal et sessions",
+    h("p", { class: "hint" }, "Pour repartir à zéro : vide le journal d'activité (actions de l'interface et appels MCP) et supprime les enregistrements des sessions de console (vue Sessions)."),
+    h("div", {}, h("label", { class: "inline" }, auditCb, "Journal d'activité", auditInfo)),
+    h("div", {}, h("label", { class: "inline" }, recCb, "Enregistrements des sessions de console", recInfo)),
+    h("div", { class: "cfg-actions" }, btn));
 }
 
 // Adresses d'exposition : adresses IP de l'hôte nommées, proposées avec 127.0.0.1 et 0.0.0.0

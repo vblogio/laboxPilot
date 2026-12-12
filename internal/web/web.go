@@ -125,6 +125,8 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("DELETE /api/snapshots", s.deleteSnapshot)
 	mux.HandleFunc("GET /api/admin/orphans", s.listOrphans)
 	mux.HandleFunc("POST /api/admin/orphans/purge", s.purgeOrphans)
+	mux.HandleFunc("GET /api/admin/traces", s.tracesStats)
+	mux.HandleFunc("POST /api/admin/traces/purge", s.purgeTraces)
 	mux.HandleFunc("GET /api/admin/systemctl", s.systemctlStatus)
 	mux.HandleFunc("POST /api/admin/systemctl/check", s.checkSystemctl)
 	mux.HandleFunc("GET /api/host-addresses", s.listHostAddrs)

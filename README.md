@@ -31,7 +31,7 @@ Pour situer : laBoxPilot joue pour des conteneurs, à petite échelle, le rôle 
 | Console web | terminal dans le navigateur, sessions persistantes, enregistrées, rejouables, supervisables | [guide](doc/fonctions.md#console-web-et-sessions) |
 | Journal et pastille | audit chaîné, journal en direct, flash par appel MCP sur chaque carte | [guide](doc/fonctions.md#journal-et-pastille-dactivite) |
 | Accès MCP | point d'entrée `/mcp/<instance>`, jetons limités, instructions par client | [guide](doc/fonctions.md#acces-mcp-et-jetons) |
-| Paramètres | compte, jetons, utilisateurs, adresses, maintenance des orphelins | [guide](doc/fonctions.md#parametres) |
+| Paramètres | compte, jetons, utilisateurs, adresses, maintenance (orphelins, purge du journal et des sessions) | [guide](doc/fonctions.md#parametres) |
 | Authentification | comptes locaux, OIDC (PKCE), ou reverse proxy | [guide](doc/fonctions.md#authentification-et-oidc) |
 
 **Documentation** : [guide des fonctions](doc/fonctions.md) · [FAQ](doc/faq.md) · [spécification](SPEC.md).

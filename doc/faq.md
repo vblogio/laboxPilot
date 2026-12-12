@@ -234,7 +234,7 @@ Chaque ligne est chaînée à la précédente par SHA-256. `laboxpilot audit ver
 
 ### Que contient Paramètres › Maintenance ?
 
-L'inventaire de ce que laBoxPilot a laissé sur l'hôte sans instance pour s'en servir : snapshots d'instances supprimées, volumes `laboxpilot-*` non montés, réseaux propres d'instances supprimées, réseaux partagés vides, conteneurs et instances orphelins. La purge porte sur une sélection et refait l'inventaire au dernier moment. Seuls les objets de laBoxPilot sont examinés.
+L'inventaire de ce que laBoxPilot a laissé sur l'hôte sans instance pour s'en servir : snapshots d'instances supprimées, volumes `laboxpilot-*` non montés, réseaux propres d'instances supprimées, réseaux partagés vides, conteneurs et instances orphelins. La purge porte sur une sélection et refait l'inventaire au dernier moment. Seuls les objets de laBoxPilot sont examinés. La section « Journal et sessions » vide aussi le journal d'activité et les enregistrements des sessions de console terminées ; une seule entrée subsiste, celle qui trace la purge.
 
 ### Comment configurer OIDC ?
 

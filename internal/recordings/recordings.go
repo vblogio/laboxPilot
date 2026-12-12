@@ -335,3 +335,47 @@ func (s *Store) Remove(id string) error {
 	}
 	return os.Remove(meta)
 }
+
+// Purge supprime tous les enregistrements, sauf ceux des sessions en cours
+// (et les fichiers de moins de 10 s, qu'une session vient peut-être d'ouvrir).
+// Renvoie le nombre de sessions supprimées et les octets libérés.
+func (s *Store) Purge() (n int, freed int64, err error) {
+	dirs, err := os.ReadDir(s.dir)
+	if err != nil {
+		return 0, 0, err
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	recent := time.Now().Add(-10 * time.Second)
+	for _, d := range dirs {
+		if !d.IsDir() {
+			continue
+		}
+		sub := filepath.Join(s.dir, d.Name())
+		files, _ := os.ReadDir(sub)
+		ids := map[string]bool{}
+		for _, f := range files {
+			name := f.Name()
+			ext := filepath.Ext(name)
+			if f.IsDir() || (ext != ".cast" && ext != ".json") {
+				continue
+			}
+			id := strings.TrimSuffix(name, ext)
+			info, ierr := f.Info()
+			if ierr != nil || s.active[id] || info.ModTime().After(recent) {
+				continue
+			}
+			if rerr := os.Remove(filepath.Join(sub, name)); rerr != nil && !os.IsNotExist(rerr) {
+				if err == nil {
+					err = rerr
+				}
+				continue
+			}
+			freed += info.Size()
+			ids[id] = true
+		}
+		n += len(ids)
+		_ = os.Remove(sub) // dossier d'instance vide : supprimé, sinon gardé
+	}
+	return n, freed, err
+}

@@ -234,7 +234,7 @@ Roue crantée de la barre du haut : fenêtre modale à onglets, comme upandown. 
 - **Général** (administrateurs) : configuration lue, maximums RAM / vCPU par instance (voir [Instances et interface](#instances-et-interface)), état du systemctl de remplacement en cache (« Vérifier maintenant »).
 - **Utilisateurs** (administrateurs) : validation des comptes en attente (compteur sur la roue), rôles.
 - **Adresses** (administrateurs) : adresses d'exposition des ports (voir [Ports](#ports-publies-et-adresses-dexposition)).
-- **Maintenance** (administrateurs) : orphelins (voir ci-dessous).
+- **Maintenance** (administrateurs) : orphelins, purge du journal et des sessions (voir ci-dessous).
 
 <a id="maintenance-orphelins"></a>
 
@@ -248,6 +248,8 @@ Paramètres › Maintenance (administrateurs) : inventaire de ce que laBoxPilot 
 - **Conteneurs** laBoxPilot sans instance ; **instances** dont le conteneur a disparu (décochées par défaut ; la purge les retire de la liste sans toucher volumes ni snapshots).
 
 L'inventaire est refait au moment de la purge : un élément redevenu utilisé est ignoré. La case « Purger » de la suppression d'une instance supprime `/work`, les volumes `laboxpilot-<nom>-…` et les snapshots de l'instance (sauf ceux dont part une autre instance).
+
+**Journal et sessions** (même onglet) : pour repartir à zéro, vide le journal d'activité et/ou supprime les enregistrements des sessions de console, avec le volume de chacun affiché et une confirmation (`GET /api/admin/traces`, `POST /api/admin/traces/purge` avec `{"audit":true,"recordings":true}`). Le journal repart d'une chaîne de hachage neuve dont la première entrée, `ui:maintenance.traces`, trace la purge (qui, quand, combien). Les sessions de console en cours et leurs enregistrements sont gardés ; les vues Journal ouvertes se rechargent d'elles-mêmes.
 
 <a id="authentification-et-oidc"></a>
 
