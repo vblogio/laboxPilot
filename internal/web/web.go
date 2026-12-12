@@ -61,6 +61,9 @@ type Server struct {
 	OIDCName string
 
 	Version   string
+	Commit    string    // révision du dépôt (-X main.commit), facultative
+	BuildDate string    // date de construction (-X main.buildDate), facultative
+	Started   time.Time // démarrage du serveur (fenêtre « À propos »)
 	PublicURL string
 	// Registration : closed, approval ou open (comptes locaux).
 	Registration string
@@ -96,6 +99,7 @@ type Metrics interface {
 func (s *Server) Handler() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /api/me", s.me)
+	mux.HandleFunc("GET /api/about", s.about)
 	mux.HandleFunc("GET /api/instances", s.listInstances)
 	mux.HandleFunc("GET /api/instances/stats", s.instanceStats)
 	mux.HandleFunc("GET /api/volumes", s.listVolumes)
@@ -1014,7 +1018,7 @@ func (s *Server) setNetworks(w http.ResponseWriter, r *http.Request) {
 		}
 		k := slices.IndexFunc(nets, func(m instances.ManagedNetwork) bool { return m.Name == n })
 		if k >= 0 && nets[k].Instance != "" && s.canSeeNetwork(c, nets[k]) {
-			writeErr(w, http.StatusForbidden, fmt.Sprintf("réseau %q : réseau propre de l'instance %s, réservé à elle ; brancher les instances sur un réseau partagé (vue Infra)", n, nets[k].Instance))
+			writeErr(w, http.StatusForbidden, fmt.Sprintf("réseau %q : réseau propre de l'instance %s, réservé à elle ; brancher les instances sur un réseau partagé (vue Topologie)", n, nets[k].Instance))
 			return
 		}
 		if k < 0 || !s.canUseNetwork(c, nets[k]) {
