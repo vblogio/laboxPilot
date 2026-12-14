@@ -6,14 +6,14 @@ Chaque *instance* est un conteneur Docker durci (Debian ou Ubuntu) avec son rés
 
 Pour situer : laBoxPilot joue pour des conteneurs, à petite échelle, le rôle de vCenter (inventaire, cycle de vie, snapshots, console) et de NSX (segments isolés, routage, exposition), avec un point d'entrée MCP par machine à la place d'un accès SSH.
 
-## À quoi ça sert
+## Quésako ?
 
 - Laisser un LLM **installer, compiler, tester, administrer** dans un vrai système Linux sans lui ouvrir le poste ou le serveur de l'utilisateur.
 - **Cloisonner** : une instance par projet ou par assistant, un jeton par instance, réseaux internes par défaut, root et Internet accordés au cas par cas par un administrateur.
 - **Revenir en arrière** : snapshots automatiques avant chaque changement de configuration, restauration en un clic d'un état et de la configuration d'époque.
 - **Garder la trace** : journal d'audit inaltérable (chaîne SHA-256), consoles enregistrées et rejouables, activité MCP visible en direct.
 
-## Fonctions principales
+## Fonctions
 
 | Fonction | En bref | Détail |
 |---|---|---|
