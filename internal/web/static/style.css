@@ -738,3 +738,29 @@ dialog.about { width: min(620px, 94vw); }
 
 /* Fenêtre « Assistant » : jetons de l'instance, révocables */
 h3.tok-title { font-size: 0.95rem; margin: 18px 0 8px; }
+
+/* Fenêtre « Assistant » : tout sur une page (client, jeton, marche à suivre, jetons existants). */
+dialog.connect { width: min(900px, 96vw); }
+dialog.connect .db { max-height: calc(96vh - 110px); }
+dialog.connect { max-height: 96vh; }
+.conn-grid { display: grid; grid-template-columns: minmax(0, 1.6fr) minmax(0, 1fr) 150px auto; gap: 0 10px; align-items: end; }
+.conn-grid label { margin-top: 8px; }
+.conn-mk button { white-space: nowrap; height: 36px; }
+@media (max-width: 760px) {
+  .conn-grid { grid-template-columns: minmax(0, 1fr) 150px; }
+  .conn-client { grid-column: 1 / -1; }
+  .conn-mk { grid-column: 1 / -1; margin-top: 10px; }
+  .conn-mk button { width: 100%; }
+}
+dialog.connect p.hint { margin: 6px 0 0; }
+dialog.connect .err { margin-top: 4px; min-height: 0; }
+dialog.connect .err:empty { display: none; }
+dialog.connect .cmd { padding: 6px 70px 6px 10px; margin: 3px 0; }
+dialog.connect .cmd button { top: 3px; right: 4px; }
+dialog.connect .client-guide p { margin: 8px 0 2px; }
+.client-guide .kv, .kv.secret-kv { display: grid; grid-template-columns: 200px minmax(0, 1fr); gap: 10px; align-items: center; }
+.kv.secret-kv { margin-top: 8px; }
+.kv.secret-kv > span { color: var(--warn); font-weight: 600; }
+@media (max-width: 600px) { .client-guide .kv, .kv.secret-kv { grid-template-columns: 1fr; gap: 0; } }
+dialog.connect h3.tok-title { margin: 12px 0 6px; }
+dialog.connect ul.rows li { padding: 6px 10px; }

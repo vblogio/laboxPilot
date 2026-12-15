@@ -2745,7 +2745,7 @@ const MCP_CLIENTS = [
   { id: "claude-app", group: "Anthropic", label: "claude.ai, Claude Desktop, mobile (connecteur personnalisé)",
     steps: (u, n, t) => ["Paramètres › Connecteurs › Ajouter un connecteur personnalisé.",
       "Nom :", { code: n }, "URL du serveur MCP distant :", { code: u },
-      "Authentification par en-tête de requête (pas OAuth). Nom de l'en-tête :", { code: "Authorization" },
+      "Authentification par en-tête de requête (pas OAuth).", "En-tête :", { code: "Authorization" },
       "Valeur :", { code: `Bearer ${t}` }],
     note: "Les appels partent des serveurs d'Anthropic (160.79.104.0/21) : l'URL doit être joignable depuis Internet. En offre Team ou Enterprise, seul un propriétaire ajoute le connecteur et le jeton sert alors à toute l'organisation." },
   { id: "chatgpt", group: "OpenAI", label: "ChatGPT (application)", unsupported: true,
@@ -2774,8 +2774,7 @@ const MCP_CLIENTS = [
   { id: "vscode", group: "Autres", label: "VS Code (Copilot)",
     steps: (u, n, t) => ["Dans .vscode/mcp.json. VS Code demande le jeton au premier démarrage et le conserve chiffré :",
       { code: JSON.stringify({ servers: { [n]: { type: "http", url: u, headers: { Authorization: "Bearer ${input:laboxpilot-token}" } } },
-        inputs: [{ type: "promptString", id: "laboxpilot-token", description: "Jeton laBoxPilot", password: true }] }, null, 2) },
-      "Jeton à saisir :", { code: t }] },
+        inputs: [{ type: "promptString", id: "laboxpilot-token", description: "Jeton laBoxPilot", password: true }] }, null, 2) }] },
   { id: "generic", group: "Autres", label: "Autre client (Cursor, Windsurf…, format mcpServers)",
     steps: (u, n, t) => ["Transport Streamable HTTP (réponses JSON, pas de flux SSE), en-tête Authorization: Bearer. Format mcpServers courant :",
       { code: JSON.stringify({ mcpServers: { [n]: { url: u, headers: { Authorization: `Bearer ${t}` } } } }, null, 2) }] },
@@ -2793,9 +2792,17 @@ function clientGuide(instance) {
     const c = MCP_CLIENTS.find((x) => x.id === pick.value) || MCP_CLIENTS[0];
     if (c.unsupported) { out.replaceChildren(h("div", { class: "banner warn" }, c.note)); return; }
     const steps = c.steps(mcpURL(instance), `laboxpilot-${instance}`, secret || TOKEN_PH);
+    // Libellé court finissant par « : » suivi d'une valeur : une ligne « libellé | valeur ».
+    const items = [];
+    for (let k = 0; k < steps.length; k++) {
+      const s = steps[k], nx = steps[k + 1];
+      if (typeof s === "string" && s.endsWith(":") && s.length <= 40 && nx && typeof nx !== "string") {
+        items.push(h("div", { class: "kv" }, h("span", {}, s.slice(0, -1).trim()), cmdBox(nx.code))); k++;
+      } else items.push(typeof s === "string" ? h("p", {}, s) : cmdBox(s.code));
+    }
     // replaceChildren n'aplatit pas les tableaux et écrit « null » : liste à plat, sans vides.
     out.replaceChildren(...[
-      ...steps.map((s) => typeof s === "string" ? h("p", {}, s) : cmdBox(s.code)),
+      ...items,
       c.note ? h("p", { class: "muted" }, c.note) : null,
       secret ? null : h("p", { class: "muted" }, `${TOKEN_PH} sera remplacé par le jeton une fois créé.`),
     ].filter(Boolean));
@@ -2804,13 +2811,14 @@ function clientGuide(instance) {
   draw();
   const el = h("div", {}, h("label", {}, "Assistant / client MCP"), pick, out);
   el.setSecret = (s) => { secret = s; draw(); };
+  el.pick = pick; el.out = out; // pour une mise en page à part (fenêtre « Assistant »)
   return el;
 }
 
 function connectDialog(inst) {
   const out = h("div", {});
-  const ttl = h("select", {}, [["24", "24 heures"], ["168", "7 jours"], ["720", "30 jours"], ["0", "Sans expiration"]].map(([v, l]) => h("option", { value: v }, l)));
-  const name = h("input", { value: `assistant-${inst.name}` });
+  const ttl = h("select", { "aria-label": "Durée de validité" }, [["24", "24 heures"], ["168", "7 jours"], ["720", "30 jours"], ["0", "Sans expiration"]].map(([v, l]) => h("option", { value: v }, l)));
+  const name = h("input", { value: `assistant-${inst.name}`, "aria-label": "Nom du jeton" });
   const err = h("div", { class: "err" });
   const guide = clientGuide(inst.name);
   // Jetons existants qui donnent accès à l'instance, révocables ici (propriétaire ou administrateur).
@@ -2821,32 +2829,33 @@ function connectDialog(inst) {
     error(t) { msg.textContent = t; msg.className = "err"; },
   };
   let created = null; // jeton créé dans cette fenêtre : sa révocation efface le secret affiché
+  const mk = h("button", { class: "primary", onclick: async () => {
+    err.textContent = "";
+    try {
+      const r = await api("POST", "/api/tokens", { name: name.value, instances: [inst.name], ttlHours: +ttl.value });
+      mk.disabled = true;
+      created = r.token && r.token.id;
+      out.replaceChildren(h("div", { class: "kv secret-kv" }, h("span", {}, "Jeton (affiché une seule fois)"), cmdBox(r.secret, "secret")));
+      guide.setSecret(r.secret);
+      toks.reload().catch((e) => report.error(e.message));
+    } catch (e) { err.textContent = e.message; }
+  } }, "Créer le jeton");
   const toks = tokenList((t) => t.scope.includes(inst.name) || t.scope.includes("*"), report, "Aucun jeton pour cette instance.", (t) => {
-    if (created && t.id === created) { created = null; out.replaceChildren(); guide.setSecret(null); if (mkBtn) mkBtn.disabled = false; }
+    if (created && t.id === created) { created = null; out.replaceChildren(); guide.setSecret(null); mk.disabled = false; }
   });
-  let mkBtn = null;
   toks.reload().catch((e) => report.error(e.message));
+  // Une seule page : client, puis jeton (nom, durée, création sur une ligne), puis la marche à
+  // suivre (le point d'entrée y figure déjà), puis les jetons existants.
   const body = h("div", {},
-    h("p", {}, "Point d'entrée MCP de l'instance (Streamable HTTP, jeton Bearer) :"),
-    cmdBox(mcpURL(inst.name)),
-    h("p", { class: "muted" }, "Il faut un jeton limité à cette instance. Il n'est affiché qu'une fois."),
-    h("label", {}, "Nom du jeton"), name, h("label", {}, "Durée de validité"), ttl, err, out, guide,
+    h("div", { class: "conn-grid" },
+      h("div", { class: "conn-client" }, h("label", {}, "Assistant / client MCP"), guide.pick),
+      h("div", {}, h("label", {}, "Nom du jeton"), name),
+      h("div", {}, h("label", {}, "Validité"), ttl),
+      h("div", { class: "conn-mk" }, mk)),
+    h("p", { class: "muted hint" }, "Jeton limité à cette instance (Streamable HTTP, en-tête Bearer)."),
+    err, out, guide.out,
     h("h3", { class: "tok-title" }, "Jetons de cette instance"), msg, toks.list);
-  modal(`Connecter un assistant à « ${inst.name} »`, body, (d) => {
-    const mk = h("button", { class: "primary", onclick: async () => {
-      err.textContent = "";
-      try {
-        const r = await api("POST", "/api/tokens", { name: name.value, instances: [inst.name], ttlHours: +ttl.value });
-        mk.disabled = true;
-        created = r.token && r.token.id;
-        out.replaceChildren(secretBlock(null, r.secret));
-        guide.setSecret(r.secret);
-        toks.reload().catch((e) => report.error(e.message));
-      } catch (e) { err.textContent = e.message; }
-    } }, "Créer le jeton");
-    mkBtn = mk;
-    return [h("button", { onclick: () => d.close() }, "Fermer"), mk];
-  });
+  modal(`Connecter un assistant à « ${inst.name} »`, body, (d) => [h("button", { onclick: () => d.close() }, "Fermer")]).classList.add("connect");
 }
 
 function cmdBox(text, cls) {
