@@ -22,7 +22,7 @@ Questions courantes, par thème. Le détail de chaque fonction est dans le [guid
 
 ### Où voir la version de laBoxPilot ?
 
-En bas du menu latéral, **À propos** : version, révision, date de construction, Go, authentification, MCP, et l'hôte Docker (moteur, système, noyau, ressources). La version est fixée au build par `LABOXPILOT_VERSION` (et `LABOXPILOT_COMMIT`, `BUILD_DATE`) dans le `.env` avant `docker compose build` ; sans elle, « dev ». Voir [Menu latéral et À propos](fonctions.md#menu-lateral-et-a-propos).
+En bas du menu latéral, **À propos** : version, révision, date de construction, Go, authentification, MCP, et l'hôte Docker (moteur, système, noyau, ressources). La version est celle du code (tableau « Versions » du README), avec la date du build ; `LABOXPILOT_VERSION` (et `LABOXPILOT_COMMIT`, `BUILD_DATE`) dans le `.env` la remplace au `docker compose build`. Voir [Menu latéral et À propos](fonctions.md#menu-lateral-et-a-propos).
 
 ### Pourquoi des conteneurs et pas des VM ?
 
