@@ -35,9 +35,11 @@ import (
 	"github.com/vLab-BZH/laboxpilot/internal/web"
 )
 
-// Renseignés au build : -ldflags "-X main.version=... -X main.commit=... -X main.buildDate=...".
+// version : version publiée du code (ligne la plus récente du tableau « Versions »
+// du README, vérifié par TestVersionREADME), affichée dans « À propos ».
+// Remplaçables au build : -ldflags "-X main.version=... -X main.commit=... -X main.buildDate=...".
 var (
-	version   = "dev"
+	version   = "1.0.1"
 	commit    = ""
 	buildDate = ""
 )
