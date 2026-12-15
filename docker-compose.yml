@@ -6,7 +6,7 @@ services:
       context: .
       # Version affichée dans « À propos » (menu latéral) : celle du code par défaut,
       # date du build comprise ; pour forcer d'autres valeurs, ex. :
-      # LABOXPILOT_VERSION=1.0.1 LABOXPILOT_COMMIT=$(git rev-parse --short HEAD) BUILD_DATE=$(date -u +%F) docker compose build
+      # LABOXPILOT_VERSION=1.0.2 LABOXPILOT_COMMIT=$(git rev-parse --short HEAD) BUILD_DATE=$(date -u +%F) docker compose build
       args:
         VERSION: ${LABOXPILOT_VERSION:-}
         COMMIT: ${LABOXPILOT_COMMIT:-}
