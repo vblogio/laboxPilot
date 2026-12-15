@@ -656,6 +656,21 @@ func (c *Client) GetFile(ctx context.Context, name, file string, max int64) ([]b
 	return io.ReadAll(io.LimitReader(tr, max+1))
 }
 
+// Change est une modification du système de fichiers d'un conteneur par
+// rapport à son image (docker diff) : Kind 0 modifié, 1 ajouté, 2 supprimé.
+type Change struct {
+	Path string `json:"Path"`
+	Kind int    `json:"Kind"`
+}
+
+// Changes liste les modifications du système de fichiers d'un conteneur par
+// rapport à son image (GET /containers/{name}/changes, comme docker diff).
+func (c *Client) Changes(ctx context.Context, name string) ([]Change, error) {
+	var out []Change
+	err := c.call(ctx, http.MethodGet, "/containers/"+url.PathEscape(name)+"/changes", nil, nil, &out)
+	return out, err
+}
+
 // Stats est l'usage instantané d'un conteneur.
 type Stats struct {
 	MemBytes  int64   // mémoire utilisée, hors cache de pages inactif

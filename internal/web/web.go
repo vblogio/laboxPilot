@@ -111,6 +111,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /api/instances/{name}/forward", s.setForward)
 	mux.HandleFunc("POST /api/instances/{name}/services", s.setServices)
 	mux.HandleFunc("GET /api/instances/{name}/services/plan", s.servicesPlan)
+	mux.HandleFunc("GET /api/instances/{name}/dockerfile", s.instanceDockerfile)
 	mux.HandleFunc("PUT /api/instances/{name}/ports", s.setPorts)
 	mux.HandleFunc("PUT /api/instances/{name}/resources", s.setResources)
 	mux.HandleFunc("PUT /api/admin/limits", s.setLimits)
@@ -774,6 +775,24 @@ func (s *Server) servicesPlan(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, p)
+}
+
+// instanceDockerfile renvoie le Dockerfile équivalent de l'instance
+// (propriétaire ou administrateur, comme le Compose) : le conteneur démarré
+// est inspecté en agent, sans rien modifier.
+func (s *Server) instanceDockerfile(w http.ResponseWriter, r *http.Request) {
+	inst, _, ok := s.Instance(w, r)
+	if !ok {
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), 60*time.Second)
+	defer cancel()
+	d, err := s.Instances.Dockerfile(ctx, inst.Name)
+	if err != nil {
+		instanceErr(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, d)
 }
 
 // setServices active ou coupe le démarrage des services d'une instance

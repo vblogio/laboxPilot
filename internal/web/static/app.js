@@ -1528,19 +1528,65 @@ function excalidrawFromSvg(root, hand) {
   }
 }
 
-// --- docker-compose équivalent ----------------------------------------------------------------
-/* À la demande, par le bouton « Compose » de chaque carte : le fichier docker compose
-   équivalent (généré côté serveur à partir de la même description que le conteneur créé). */
+// --- docker-compose et Dockerfile équivalents -------------------------------------------------
+/* À la demande, par le bouton « Compose » de chaque carte : deux onglets.
+   Compose : le fichier docker compose équivalent (généré côté serveur à partir de la même
+   description que le conteneur créé). Dockerfile : brouillon autonome pour reconstruire l'image à
+   la main (image amont, paquets de l'image et ajoutés, systemctl et lbp-boot, comptes, services,
+   fichiers modifiés en commentaires), demandé au serveur à l'ouverture de l'onglet : le conteneur
+   démarré est inspecté en agent, sans rien modifier. */
 
-function composeDialog(i) {
-  const pre = h("pre", { class: "compose" }, i.compose || "");
-  modal(`docker-compose équivalent : « ${i.name} »`, [
-    h("p", { class: "hint" }, "Généré à partir de la configuration réelle du conteneur. Lecture seule : laBoxPilot ne s'en sert pas pour créer l'instance."),
-    pre,
-  ], (d) => [
-    h("button", { onclick: () => copy(pre.textContent) }, "Copier"),
+function composeDialog(i, tab = "compose") {
+  const nav = h("nav", { class: "tabs", role: "tablist" });
+  const panel = h("div", { class: "compose-panel" });
+  const files = {
+    compose: { label: "Compose", file: `compose.${i.name}.yaml`, text: i.compose || "",
+      hint: "Généré à partir de la configuration réelle du conteneur. Lecture seule : laBoxPilot ne s'en sert pas pour créer l'instance." },
+    dockerfile: { label: "Dockerfile", file: `Dockerfile.${i.name}`, text: null, notes: [], live: false, error: "",
+      hint: "Brouillon pour reconstruire l'image à la main, sans contexte de build (docker build - < Dockerfile). Les fichiers modifiés sont listés en commentaires. Ressources, réseaux, volumes et ports publiés restent dans le Compose." },
+  };
+  const loadDockerfile = async () => {
+    const f = files.dockerfile;
+    f.text = null; f.error = "";
+    paint();
+    try {
+      const r = await api("GET", `/api/instances/${encodeURIComponent(i.name)}/dockerfile`);
+      Object.assign(f, { text: r.dockerfile, notes: r.notes || [], live: r.live });
+    } catch (e) { f.error = e.message; }
+    if (tab === "dockerfile") paint();
+  };
+  function paint() {
+    nav.replaceChildren(...Object.entries(files).map(([id, f]) => h("button", {
+      role: "tab", "aria-selected": String(tab === id), class: tab === id ? "on" : "",
+      onclick: () => { tab = id; if (id === "dockerfile" && files.dockerfile.text === null && !files.dockerfile.error) loadDockerfile(); else paint(); },
+    }, icon("filecode", 16), h("span", {}, f.label))));
+    const f = files[tab];
+    const kids = [h("p", { class: "hint" }, f.hint)];
+    if (f.error) kids.push(h("div", { class: "banner bad" }, f.error));
+    else if (f.text === null) kids.push(h("p", { class: "hint" }, "Inspection du conteneur…"));
+    else {
+      for (const n of f.notes || []) kids.push(h("p", { class: "warn-box" }, n));
+      kids.push(h("pre", { class: "compose" }, f.text));
+    }
+    panel.replaceChildren(...kids);
+    copyBtn.disabled = dlBtn.disabled = !f.text;
+    reloadBtn.hidden = tab !== "dockerfile";
+  }
+  const current = () => files[tab];
+  const copyBtn = h("button", { onclick: () => copy(current().text) }, "Copier");
+  const dlBtn = h("button", { onclick: () => {
+    const f = current();
+    const a = h("a", { href: URL.createObjectURL(new Blob([f.text], { type: "text/plain" })), download: f.file });
+    document.body.append(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+  } }, "Télécharger");
+  const reloadBtn = h("button", { title: "Inspecter à nouveau le conteneur", onclick: () => loadDockerfile() }, "Actualiser");
+  const dlg = modal(h("span", {}, "Équivalents de ", h("span", { class: "mono" }, i.name)), [nav, panel], (d) => [
+    reloadBtn, copyBtn, dlBtn,
     h("button", { class: "primary", onclick: () => d.close() }, "Fermer"),
-  ]).classList.add("compose-dialog");
+  ]);
+  dlg.classList.add("compose-dialog");
+  if (tab === "dockerfile") loadDockerfile(); else paint();
 }
 
 // Interrupteurs « Root » et « Forward » de la carte (administrateurs), alignés sur les jauges (même
@@ -1639,7 +1685,7 @@ function instanceCard(i, reload) {
     h("div", { class: "actions win-actions" },
       h("button", { class: "primary win-btn", title: "Ports, volumes, réseaux, ressources, accès root, routage IP", onclick: () => configDialog(i, reload) },
         icon("sliders", 16), "Configuration"),
-      h("button", { class: "win-btn", title: "Voir le docker-compose équivalent", onclick: () => composeDialog(i) }, icon("filecode", 16), "Compose"),
+      h("button", { class: "win-btn", title: "Voir le docker-compose et le Dockerfile équivalents", onclick: () => composeDialog(i) }, icon("filecode", 16), "Compose"),
       h("button", { class: "win-btn", title: "Connecter un assistant : configurer un client MCP (Claude, ChatGPT…)", onclick: () => connectDialog(i) }, icon("bot", 16), "Assistant")),
     // Seconde ligne : actions directes sur l'instance.
     h("div", { class: "actions" },
@@ -2767,21 +2813,38 @@ function connectDialog(inst) {
   const name = h("input", { value: `assistant-${inst.name}` });
   const err = h("div", { class: "err" });
   const guide = clientGuide(inst.name);
+  // Jetons existants qui donnent accès à l'instance, révocables ici (propriétaire ou administrateur).
+  const msg = h("div", { class: "err" });
+  const report = {
+    clear() { msg.textContent = ""; msg.className = "err"; },
+    notice(t) { msg.textContent = t; msg.className = "hint"; },
+    error(t) { msg.textContent = t; msg.className = "err"; },
+  };
+  let created = null; // jeton créé dans cette fenêtre : sa révocation efface le secret affiché
+  const toks = tokenList((t) => t.scope.includes(inst.name) || t.scope.includes("*"), report, "Aucun jeton pour cette instance.", (t) => {
+    if (created && t.id === created) { created = null; out.replaceChildren(); guide.setSecret(null); if (mkBtn) mkBtn.disabled = false; }
+  });
+  let mkBtn = null;
+  toks.reload().catch((e) => report.error(e.message));
   const body = h("div", {},
     h("p", {}, "Point d'entrée MCP de l'instance (Streamable HTTP, jeton Bearer) :"),
     cmdBox(mcpURL(inst.name)),
     h("p", { class: "muted" }, "Il faut un jeton limité à cette instance. Il n'est affiché qu'une fois."),
-    h("label", {}, "Nom du jeton"), name, h("label", {}, "Durée de validité"), ttl, err, out, guide);
+    h("label", {}, "Nom du jeton"), name, h("label", {}, "Durée de validité"), ttl, err, out, guide,
+    h("h3", { class: "tok-title" }, "Jetons de cette instance"), msg, toks.list);
   modal(`Connecter un assistant à « ${inst.name} »`, body, (d) => {
     const mk = h("button", { class: "primary", onclick: async () => {
       err.textContent = "";
       try {
         const r = await api("POST", "/api/tokens", { name: name.value, instances: [inst.name], ttlHours: +ttl.value });
         mk.disabled = true;
+        created = r.token && r.token.id;
         out.replaceChildren(secretBlock(null, r.secret));
         guide.setSecret(r.secret);
+        toks.reload().catch((e) => report.error(e.message));
       } catch (e) { err.textContent = e.message; }
     } }, "Créer le jeton");
+    mkBtn = mk;
     return [h("button", { onclick: () => d.close() }, "Fermer"), mk];
   });
 }
@@ -2799,6 +2862,41 @@ function secretBlock(instance, secret) {
 }
 
 // --- Jetons (onglet Jetons MCP des Paramètres) -------------------------------------------------
+
+// Liste des jetons (une ligne par jeton, façon jetons/partages d'upandown) avec révocation :
+// onglet Jetons MCP des Paramètres (tous les jetons visibles) et fenêtre « Assistant » d'une
+// instance (jetons qui y donnent accès). report : { clear, notice, error }.
+function tokenList(keep, report, empty = "Aucun jeton.", onRevoke = () => {}) {
+  const list = h("ul", { class: "rows" }, h("li", { class: "muted empty" }, "Chargement…"));
+  async function reload() {
+    const items = (await api("GET", "/api/tokens")).filter(keep);
+    if (!items.length) { list.replaceChildren(h("li", { class: "muted empty" }, empty)); return; }
+    list.replaceChildren(...items.map((t) => {
+      const expired = t.expires && new Date(t.expires) < new Date();
+      const all = t.scope.includes("*");
+      return h("li", {}, icon("key", 18),
+        h("div", { class: "grow" },
+          h("div", {}, h("strong", {}, t.name), " ",
+            t.scope.map((sc) => h("span", { class: "badge acc" }, sc === "*" ? "toutes les instances" : sc)),
+            expired ? h("span", { class: "badge bad" }, "expiré") : null),
+          h("small", { class: "muted" }, [
+            t.ownerName && !t.mine ? `créé par ${t.ownerName}` : null,
+            t.created ? `créé le ${fmtDate(t.created)}` : null,
+            t.expires ? (expired ? `expiré le ${fmtDate(t.expires)}` : `expire le ${fmtDate(t.expires)}`) : "sans expiration",
+            t.lastUsed ? `utilisé ${ago(t.lastUsed)}` : "jamais utilisé",
+          ].filter(Boolean).join(" · "))),
+        h("button", { class: "icon-btn danger", title: "Révoquer", "aria-label": `Révoquer ${t.name}`, onclick: async () => {
+          const what = all ? " Il donne accès à toutes les instances : toutes sont coupées pour ce client." : t.scope.length > 1 ? ` Il donne aussi accès à : ${t.scope.join(", ")}.` : "";
+          if (await confirmBox("Révoquer ce jeton ?", `« ${t.name} » cessera immédiatement de fonctionner.${what}`, "Révoquer")) {
+            report.clear();
+            try { await api("DELETE", `/api/tokens/${t.id}`); report.notice("Jeton révoqué."); onRevoke(t); } catch (e) { report.error(e.message); }
+            reload().catch((e) => report.error(e.message));
+          }
+        } }, icon("trash", 18)));
+    }));
+  }
+  return { list, reload };
+}
 
 async function createTokenDialog(done) {
   const insts = await api("GET", "/api/instances");
@@ -3556,32 +3654,7 @@ const SETTINGS_RENDER = {
 
   // Jetons d'accès MCP, présentés comme les jetons et partages d'upandown : une ligne par jeton.
   tokens(ctx) {
-    const list = h("ul", { class: "rows" }, h("li", { class: "muted empty" }, "Chargement…"));
-    async function reload() {
-      const items = await api("GET", "/api/tokens");
-      if (!items.length) { list.replaceChildren(h("li", { class: "muted empty" }, "Aucun jeton.")); return; }
-      list.replaceChildren(...items.map((t) => {
-        const expired = t.expires && new Date(t.expires) < new Date();
-        return h("li", {}, icon("key", 18),
-          h("div", { class: "grow" },
-            h("div", {}, h("strong", {}, t.name), " ",
-              t.scope.map((sc) => h("span", { class: "badge acc" }, sc === "*" ? "toutes les instances" : sc)),
-              expired ? h("span", { class: "badge bad" }, "expiré") : null),
-            h("small", { class: "muted" }, [
-              t.ownerName && !t.mine ? `créé par ${t.ownerName}` : null,
-              t.created ? `créé le ${fmtDate(t.created)}` : null,
-              t.expires ? (expired ? `expiré le ${fmtDate(t.expires)}` : `expire le ${fmtDate(t.expires)}`) : "sans expiration",
-              t.lastUsed ? `utilisé ${ago(t.lastUsed)}` : "jamais utilisé",
-            ].filter(Boolean).join(" · "))),
-          h("button", { class: "icon-btn danger", title: "Révoquer", "aria-label": `Révoquer ${t.name}`, onclick: async () => {
-            if (await confirmBox("Révoquer ce jeton ?", `« ${t.name} » cessera immédiatement de fonctionner.`, "Révoquer")) {
-              ctx.clear();
-              try { await api("DELETE", `/api/tokens/${t.id}`); ctx.notice("Jeton révoqué."); } catch (e) { ctx.error(e.message); }
-              reload();
-            }
-          } }, icon("trash", 18)));
-      }));
-    }
+    const { list, reload } = tokenList(() => true, ctx);
     reload().catch((e) => ctx.error(e.message));
     return h("div", {},
       h("p", { class: "muted" }, "Un jeton donne à un client MCP (Claude, Codex, Mistral, Gemini, VS Code…) l'accès à des instances précises. "
