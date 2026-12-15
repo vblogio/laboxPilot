@@ -3345,6 +3345,8 @@ async function aboutDialog() {
     h("div", { class: "about-head" }, h("img", { src: "/favicon.svg", alt: "" }),
       h("div", {}, h("div", { class: "about-name" }, "laBoxPilot ", h("span", { class: "muted" }, a.version === "dev" ? "dev" : "v" + a.version)),
         h("div", { class: "muted hint" }, "Machines de travail jetables et isolées pour assistants IA, pilotées par MCP."))),
+    h("a", { class: "about-vblog", href: "https://vblog.io", target: "_blank", rel: "noopener", title: "vBlog.io" },
+      h("span", { class: "muted hint" }, "Un projet"), h("span", { class: "about-vblog-logo", role: "img", "aria-label": "vBlog.io" })),
     h("ul", { class: "about-feat" }, ABOUT_FEATURES.map(([ic, t]) => h("li", {}, icon(ic, 16), h("span", {}, t)))),
     ...rows.map(([t, l]) => h("section", { class: "about-sec" }, h("h3", {}, t),
       h("dl", { class: "about-dl" }, l.filter(([, v]) => v).flatMap(([k, v]) => [h("dt", {}, k), h("dd", {}, v)])))),
