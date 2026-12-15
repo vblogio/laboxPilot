@@ -1528,19 +1528,65 @@ function excalidrawFromSvg(root, hand) {
   }
 }
 
-// --- docker-compose équivalent ----------------------------------------------------------------
-/* À la demande, par le bouton « Compose » de chaque carte : le fichier docker compose
-   équivalent (généré côté serveur à partir de la même description que le conteneur créé). */
+// --- docker-compose et Dockerfile équivalents -------------------------------------------------
+/* À la demande, par le bouton « Compose » de chaque carte : deux onglets.
+   Compose : le fichier docker compose équivalent (généré côté serveur à partir de la même
+   description que le conteneur créé). Dockerfile : brouillon autonome pour reconstruire l'image à
+   la main (image amont, paquets de l'image et ajoutés, systemctl et lbp-boot, comptes, services,
+   fichiers modifiés en commentaires), demandé au serveur à l'ouverture de l'onglet : le conteneur
+   démarré est inspecté en agent, sans rien modifier. */
 
-function composeDialog(i) {
-  const pre = h("pre", { class: "compose" }, i.compose || "");
-  modal(`docker-compose équivalent : « ${i.name} »`, [
-    h("p", { class: "hint" }, "Généré à partir de la configuration réelle du conteneur. Lecture seule : laBoxPilot ne s'en sert pas pour créer l'instance."),
-    pre,
-  ], (d) => [
-    h("button", { onclick: () => copy(pre.textContent) }, "Copier"),
+function composeDialog(i, tab = "compose") {
+  const nav = h("nav", { class: "tabs", role: "tablist" });
+  const panel = h("div", { class: "compose-panel" });
+  const files = {
+    compose: { label: "Compose", file: `compose.${i.name}.yaml`, text: i.compose || "",
+      hint: "Généré à partir de la configuration réelle du conteneur. Lecture seule : laBoxPilot ne s'en sert pas pour créer l'instance." },
+    dockerfile: { label: "Dockerfile", file: `Dockerfile.${i.name}`, text: null, notes: [], live: false, error: "",
+      hint: "Brouillon pour reconstruire l'image à la main, sans contexte de build (docker build - < Dockerfile). Les fichiers modifiés sont listés en commentaires. Ressources, réseaux, volumes et ports publiés restent dans le Compose." },
+  };
+  const loadDockerfile = async () => {
+    const f = files.dockerfile;
+    f.text = null; f.error = "";
+    paint();
+    try {
+      const r = await api("GET", `/api/instances/${encodeURIComponent(i.name)}/dockerfile`);
+      Object.assign(f, { text: r.dockerfile, notes: r.notes || [], live: r.live });
+    } catch (e) { f.error = e.message; }
+    if (tab === "dockerfile") paint();
+  };
+  function paint() {
+    nav.replaceChildren(...Object.entries(files).map(([id, f]) => h("button", {
+      role: "tab", "aria-selected": String(tab === id), class: tab === id ? "on" : "",
+      onclick: () => { tab = id; if (id === "dockerfile" && files.dockerfile.text === null && !files.dockerfile.error) loadDockerfile(); else paint(); },
+    }, icon("filecode", 16), h("span", {}, f.label))));
+    const f = files[tab];
+    const kids = [h("p", { class: "hint" }, f.hint)];
+    if (f.error) kids.push(h("div", { class: "banner bad" }, f.error));
+    else if (f.text === null) kids.push(h("p", { class: "hint" }, "Inspection du conteneur…"));
+    else {
+      for (const n of f.notes || []) kids.push(h("p", { class: "warn-box" }, n));
+      kids.push(h("pre", { class: "compose" }, f.text));
+    }
+    panel.replaceChildren(...kids);
+    copyBtn.disabled = dlBtn.disabled = !f.text;
+    reloadBtn.hidden = tab !== "dockerfile";
+  }
+  const current = () => files[tab];
+  const copyBtn = h("button", { onclick: () => copy(current().text) }, "Copier");
+  const dlBtn = h("button", { onclick: () => {
+    const f = current();
+    const a = h("a", { href: URL.createObjectURL(new Blob([f.text], { type: "text/plain" })), download: f.file });
+    document.body.append(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+  } }, "Télécharger");
+  const reloadBtn = h("button", { title: "Inspecter à nouveau le conteneur", onclick: () => loadDockerfile() }, "Actualiser");
+  const dlg = modal(h("span", {}, "Équivalents de ", h("span", { class: "mono" }, i.name)), [nav, panel], (d) => [
+    reloadBtn, copyBtn, dlBtn,
     h("button", { class: "primary", onclick: () => d.close() }, "Fermer"),
-  ]).classList.add("compose-dialog");
+  ]);
+  dlg.classList.add("compose-dialog");
+  if (tab === "dockerfile") loadDockerfile(); else paint();
 }
 
 // Interrupteurs « Root » et « Forward » de la carte (administrateurs), alignés sur les jauges (même
@@ -1639,7 +1685,7 @@ function instanceCard(i, reload) {
     h("div", { class: "actions win-actions" },
       h("button", { class: "primary win-btn", title: "Ports, volumes, réseaux, ressources, accès root, routage IP", onclick: () => configDialog(i, reload) },
         icon("sliders", 16), "Configuration"),
-      h("button", { class: "win-btn", title: "Voir le docker-compose équivalent", onclick: () => composeDialog(i) }, icon("filecode", 16), "Compose"),
+      h("button", { class: "win-btn", title: "Voir le docker-compose et le Dockerfile équivalents", onclick: () => composeDialog(i) }, icon("filecode", 16), "Compose"),
       h("button", { class: "win-btn", title: "Connecter un assistant : configurer un client MCP (Claude, ChatGPT…)", onclick: () => connectDialog(i) }, icon("bot", 16), "Assistant")),
     // Seconde ligne : actions directes sur l'instance.
     h("div", { class: "actions" },
