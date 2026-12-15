@@ -71,8 +71,9 @@ true`
 
 // dfClassify classe les chemins passés en arguments (en agent) : fichier de
 // configuration d'un paquet modifié (M), fichier hors paquet (F), illisible
-// (U), lien symbolique hors paquet (L). Les fichiers de paquets intacts et les
-// dossiers sont ignorés.
+// (U), lien symbolique hors paquet vers un fichier hors paquet (L). Les
+// fichiers de paquets intacts, les liens vers des fichiers de paquets (posés
+// par leurs scripts d'installation) et les dossiers sont ignorés.
 const dfClassify = `{ dpkg-query -W -f='${Conffiles}\n' 2>/dev/null | awk 'NF>=2{print "C " $2 " " $1}'
   cat /var/lib/dpkg/info/*.list 2>/dev/null | sed 's/^/P - /'
   for p in "$@"; do printf 'Q - %s\n' "$p"; done
@@ -80,7 +81,9 @@ const dfClassify = `{ dpkg-query -W -f='${Conffiles}\n' 2>/dev/null | awk 'NF>=2
   $1=="P"{p=$0; sub(/^P - /,"",p); k[p]=1; next}
   $1=="Q"{p=$0; sub(/^Q - /,"",p); if (p in c) print "C " c[p] " " p; else if (p in k) print "P - " p; else print "F - " p}' |
 while read -r kind sum p; do
-  if [ -L "$p" ]; then [ "$kind" = P ] || echo "L $p -> $(readlink "$p")"
+  if [ -L "$p" ]; then
+    # Lien vers un fichier de paquet : créé par le script du paquet (sites-enabled/default...).
+    [ "$kind" = P ] || dpkg -S "$(readlink -f "$p")" >/dev/null 2>&1 || echo "L $p -> $(readlink "$p")"
   elif [ -d "$p" ]; then :
   elif [ "$kind" = C ]; then cur=$(md5sum <"$p" 2>/dev/null | cut -d' ' -f1); [ "$cur" = "$sum" ] || echo "M $p"
   elif [ "$kind" = F ]; then if [ -r "$p" ]; then echo "F $p"; else echo "U $p"; fi
@@ -88,9 +91,10 @@ while read -r kind sum p; do
 done
 true`
 
-// dfNoise : fichiers générés (caches, sauvegardes de comptes, verrous), et
+// dfNoise : fichiers générés (caches, comptes et leurs sauvegardes, verrous,
+// /etc/shells tenu par add-shell des paquets), et
 // dossiers gérés par les paquets ou repris ailleurs dans le Dockerfile.
-var dfNoise = regexp.MustCompile(`^/etc/(ld\.so\.cache|\.pwd\.lock|(passwd|group|shadow|gshadow|subuid|subgid)-?|mtab|machine-id|hostname|hosts|resolv\.conf)$` +
+var dfNoise = regexp.MustCompile(`^/etc/(ld\.so\.cache|\.pwd\.lock|(passwd|group|shadow|gshadow|subuid|subgid)-?|mtab|machine-id|hostname|hosts|resolv\.conf|shells)$` +
 	`|^/etc/(alternatives|ssl/certs|rc[0-6S]\.d|systemd/system/[^/]+\.wants)/` +
 	`|^` + regexp.QuoteMeta(BootPath) + `$`)
 
