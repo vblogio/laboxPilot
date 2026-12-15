@@ -152,6 +152,15 @@ bash scripts/dev.sh                  # interface sur http://localhost:8092, depu
 
 Bibliothèque standard de Go uniquement, aucune dépendance. Le client Docker (`internal/docker`) parle HTTP à `DOCKER_HOST` (socket unix ou TCP).
 
+## Versions
+
+| Version | Date | Nouveautés |
+|---|---|---|
+| [1.0.1](https://gitea.vlab.bzh/vLab-BZH/laboxpilot/releases/tag/v1.0.1) | 2026-12-15 | Première version officielle. Dockerfile équivalent par instance, en plus du compose (onglet « Dockerfile » de la fenêtre Compose, [guide](doc/fonctions.md#instances-et-interface)) ; révocation des jetons MCP dans la fenêtre « Assistant » de l'instance. |
+| 1.0.0-beta | | Version bêta. |
+
+La version affichée dans « À propos » se fixe au build : `LABOXPILOT_VERSION=1.0.1` dans le `.env`.
+
 ## Licence
 
 Apache 2.0, voir [LICENSE](LICENSE) et [NOTICE](NOTICE). Parties adaptées d'Excalicloud et d'Upandown (MIT, vLab-BZH), voir [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
