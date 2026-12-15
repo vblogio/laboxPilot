@@ -39,7 +39,7 @@ import (
 // du README, vérifié par TestVersionREADME), affichée dans « À propos ».
 // Remplaçables au build : -ldflags "-X main.version=... -X main.commit=... -X main.buildDate=...".
 var (
-	version   = "1.0.1"
+	version   = "1.0.2"
 	commit    = ""
 	buildDate = ""
 )

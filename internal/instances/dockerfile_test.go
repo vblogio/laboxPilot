@@ -113,6 +113,9 @@ func TestRenderDockerfileStopped(t *testing.T) {
 func TestUpstreamImages(t *testing.T) {
 	for distro, img := range UpstreamImages {
 		b, err := os.ReadFile(filepath.Join("..", "..", "images", distro, "Dockerfile"))
+		if os.IsNotExist(err) {
+			t.Skip("images/ absent (build Docker : seuls cmd et internal sont copiés)")
+		}
 		if err != nil {
 			t.Fatal(err)
 		}
