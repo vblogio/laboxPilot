@@ -230,7 +230,7 @@ Boutons **Console** (shell `agent` dans `/work`) et **Console root** (si l'accè
 
 ## Accès MCP et jetons
 
-Chaque instance a son point d'entrée MCP, `https://<PUBLIC_URL>/mcp/<instance>`, protégé par un jeton Bearer `lbp_…`. Bouton **Assistant** de la carte : jeton limité à l'instance et instructions par client (voir le tableau « Clients MCP » du [README](../README.md#clients-mcp)). Les jetons se gèrent dans Paramètres › Jetons MCP ou par la CLI.
+Chaque instance a son point d'entrée MCP, `https://<PUBLIC_URL>/mcp/<instance>`, protégé par un jeton Bearer `lbp_…`. Bouton **Assistant** de la carte : jeton limité à l'instance, instructions par client, et liste des jetons qui donnent accès à l'instance (limités à elle ou à toutes), révocables sur place (propriétaire du jeton ou administrateur ; révoquer le jeton tout juste créé efface aussi son affichage) (voir le tableau « Clients MCP » du [README](../README.md#clients-mcp)). Les jetons se gèrent dans Paramètres › Jetons MCP ou par la CLI.
 
 - **Jetons** : 256 bits, conservés hachés (SHA-256) dans `data/.tokens.json` (0600), limités à des instances, expiration possible, révocables.
 - **Outils** : `exec`, `read_file`, `write_file`, `list_dir` (détail dans le [README](../README.md#outils-mcp)). Un jeton ne peut gérer ni les jetons ni les comptes.

@@ -2813,21 +2813,38 @@ function connectDialog(inst) {
   const name = h("input", { value: `assistant-${inst.name}` });
   const err = h("div", { class: "err" });
   const guide = clientGuide(inst.name);
+  // Jetons existants qui donnent accès à l'instance, révocables ici (propriétaire ou administrateur).
+  const msg = h("div", { class: "err" });
+  const report = {
+    clear() { msg.textContent = ""; msg.className = "err"; },
+    notice(t) { msg.textContent = t; msg.className = "hint"; },
+    error(t) { msg.textContent = t; msg.className = "err"; },
+  };
+  let created = null; // jeton créé dans cette fenêtre : sa révocation efface le secret affiché
+  const toks = tokenList((t) => t.scope.includes(inst.name) || t.scope.includes("*"), report, "Aucun jeton pour cette instance.", (t) => {
+    if (created && t.id === created) { created = null; out.replaceChildren(); guide.setSecret(null); if (mkBtn) mkBtn.disabled = false; }
+  });
+  let mkBtn = null;
+  toks.reload().catch((e) => report.error(e.message));
   const body = h("div", {},
     h("p", {}, "Point d'entrée MCP de l'instance (Streamable HTTP, jeton Bearer) :"),
     cmdBox(mcpURL(inst.name)),
     h("p", { class: "muted" }, "Il faut un jeton limité à cette instance. Il n'est affiché qu'une fois."),
-    h("label", {}, "Nom du jeton"), name, h("label", {}, "Durée de validité"), ttl, err, out, guide);
+    h("label", {}, "Nom du jeton"), name, h("label", {}, "Durée de validité"), ttl, err, out, guide,
+    h("h3", { class: "tok-title" }, "Jetons de cette instance"), msg, toks.list);
   modal(`Connecter un assistant à « ${inst.name} »`, body, (d) => {
     const mk = h("button", { class: "primary", onclick: async () => {
       err.textContent = "";
       try {
         const r = await api("POST", "/api/tokens", { name: name.value, instances: [inst.name], ttlHours: +ttl.value });
         mk.disabled = true;
+        created = r.token && r.token.id;
         out.replaceChildren(secretBlock(null, r.secret));
         guide.setSecret(r.secret);
+        toks.reload().catch((e) => report.error(e.message));
       } catch (e) { err.textContent = e.message; }
     } }, "Créer le jeton");
+    mkBtn = mk;
     return [h("button", { onclick: () => d.close() }, "Fermer"), mk];
   });
 }
@@ -2845,6 +2862,41 @@ function secretBlock(instance, secret) {
 }
 
 // --- Jetons (onglet Jetons MCP des Paramètres) -------------------------------------------------
+
+// Liste des jetons (une ligne par jeton, façon jetons/partages d'upandown) avec révocation :
+// onglet Jetons MCP des Paramètres (tous les jetons visibles) et fenêtre « Assistant » d'une
+// instance (jetons qui y donnent accès). report : { clear, notice, error }.
+function tokenList(keep, report, empty = "Aucun jeton.", onRevoke = () => {}) {
+  const list = h("ul", { class: "rows" }, h("li", { class: "muted empty" }, "Chargement…"));
+  async function reload() {
+    const items = (await api("GET", "/api/tokens")).filter(keep);
+    if (!items.length) { list.replaceChildren(h("li", { class: "muted empty" }, empty)); return; }
+    list.replaceChildren(...items.map((t) => {
+      const expired = t.expires && new Date(t.expires) < new Date();
+      const all = t.scope.includes("*");
+      return h("li", {}, icon("key", 18),
+        h("div", { class: "grow" },
+          h("div", {}, h("strong", {}, t.name), " ",
+            t.scope.map((sc) => h("span", { class: "badge acc" }, sc === "*" ? "toutes les instances" : sc)),
+            expired ? h("span", { class: "badge bad" }, "expiré") : null),
+          h("small", { class: "muted" }, [
+            t.ownerName && !t.mine ? `créé par ${t.ownerName}` : null,
+            t.created ? `créé le ${fmtDate(t.created)}` : null,
+            t.expires ? (expired ? `expiré le ${fmtDate(t.expires)}` : `expire le ${fmtDate(t.expires)}`) : "sans expiration",
+            t.lastUsed ? `utilisé ${ago(t.lastUsed)}` : "jamais utilisé",
+          ].filter(Boolean).join(" · "))),
+        h("button", { class: "icon-btn danger", title: "Révoquer", "aria-label": `Révoquer ${t.name}`, onclick: async () => {
+          const what = all ? " Il donne accès à toutes les instances : toutes sont coupées pour ce client." : t.scope.length > 1 ? ` Il donne aussi accès à : ${t.scope.join(", ")}.` : "";
+          if (await confirmBox("Révoquer ce jeton ?", `« ${t.name} » cessera immédiatement de fonctionner.${what}`, "Révoquer")) {
+            report.clear();
+            try { await api("DELETE", `/api/tokens/${t.id}`); report.notice("Jeton révoqué."); onRevoke(t); } catch (e) { report.error(e.message); }
+            reload().catch((e) => report.error(e.message));
+          }
+        } }, icon("trash", 18)));
+    }));
+  }
+  return { list, reload };
+}
 
 async function createTokenDialog(done) {
   const insts = await api("GET", "/api/instances");
@@ -3602,32 +3654,7 @@ const SETTINGS_RENDER = {
 
   // Jetons d'accès MCP, présentés comme les jetons et partages d'upandown : une ligne par jeton.
   tokens(ctx) {
-    const list = h("ul", { class: "rows" }, h("li", { class: "muted empty" }, "Chargement…"));
-    async function reload() {
-      const items = await api("GET", "/api/tokens");
-      if (!items.length) { list.replaceChildren(h("li", { class: "muted empty" }, "Aucun jeton.")); return; }
-      list.replaceChildren(...items.map((t) => {
-        const expired = t.expires && new Date(t.expires) < new Date();
-        return h("li", {}, icon("key", 18),
-          h("div", { class: "grow" },
-            h("div", {}, h("strong", {}, t.name), " ",
-              t.scope.map((sc) => h("span", { class: "badge acc" }, sc === "*" ? "toutes les instances" : sc)),
-              expired ? h("span", { class: "badge bad" }, "expiré") : null),
-            h("small", { class: "muted" }, [
-              t.ownerName && !t.mine ? `créé par ${t.ownerName}` : null,
-              t.created ? `créé le ${fmtDate(t.created)}` : null,
-              t.expires ? (expired ? `expiré le ${fmtDate(t.expires)}` : `expire le ${fmtDate(t.expires)}`) : "sans expiration",
-              t.lastUsed ? `utilisé ${ago(t.lastUsed)}` : "jamais utilisé",
-            ].filter(Boolean).join(" · "))),
-          h("button", { class: "icon-btn danger", title: "Révoquer", "aria-label": `Révoquer ${t.name}`, onclick: async () => {
-            if (await confirmBox("Révoquer ce jeton ?", `« ${t.name} » cessera immédiatement de fonctionner.`, "Révoquer")) {
-              ctx.clear();
-              try { await api("DELETE", `/api/tokens/${t.id}`); ctx.notice("Jeton révoqué."); } catch (e) { ctx.error(e.message); }
-              reload();
-            }
-          } }, icon("trash", 18)));
-      }));
-    }
+    const { list, reload } = tokenList(() => true, ctx);
     reload().catch((e) => ctx.error(e.message));
     return h("div", {},
       h("p", { class: "muted" }, "Un jeton donne à un client MCP (Claude, Codex, Mistral, Gemini, VS Code…) l'accès à des instances précises. "

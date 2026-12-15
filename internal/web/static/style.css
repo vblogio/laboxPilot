@@ -730,3 +730,6 @@ dialog.about { width: min(620px, 94vw); }
 .about-dl { display: grid; grid-template-columns: 140px minmax(0, 1fr); gap: 3px 12px; margin: 0; font-size: 13px; }
 .about-dl dt { color: var(--muted); }
 .about-dl dd { margin: 0; overflow-wrap: anywhere; }
+
+/* Fenêtre « Assistant » : jetons de l'instance, révocables */
+h3.tok-title { font-size: 0.95rem; margin: 18px 0 8px; }
