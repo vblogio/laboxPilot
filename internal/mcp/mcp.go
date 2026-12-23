@@ -1,28 +1,29 @@
 // Package mcp expose les instances à un client MCP (Model Context Protocol)
-// en transport « Streamable HTTP » : JSON-RPC 2.0 par POST sur une route par
-// instance (/mcp/<instance>), réponses JSON, sans flux ni session. Le jeton
-// Bearer est vérifié ici (portée de l'instance) et chaque appel d'outil est
-// consigné dans le journal d'audit.
+// sur une route par instance (/mcp/<instance>). Le protocole (JSON-RPC 2.0 par
+// POST, « Streamable HTTP » sans flux ni session) est celui de vBlogLib/mcp ;
+// ce paquet vérifie le jeton Bearer (portée de l'instance), déclare les outils
+// de l'instance et consigne chaque appel dans le journal d'audit.
 package mcp
 
 import (
 	"context"
 	"encoding/json"
 	"errors"
-	"io"
 	"log/slog"
 	"net/http"
 	"slices"
 	"strings"
 	"time"
 
+	vmcp "gitea.vlab.bzh/vLab-BZH/vBlogLib/mcp"
 	"github.com/vLab-BZH/laboxpilot/internal/audit"
 	"github.com/vLab-BZH/laboxpilot/internal/docker"
 	"github.com/vLab-BZH/laboxpilot/internal/instances"
 	"github.com/vLab-BZH/laboxpilot/internal/tokens"
 )
 
-// Versions du protocole acceptées, la plus récente d'abord.
+// protocolVersions : versions du protocole MCP acceptées par vBlogLib/mcp, la plus
+// récente d'abord (affichées dans l'interface ; la lib ne les exporte pas).
 var protocolVersions = []string{"2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"}
 
 // ProtocolVersions renvoie les versions du protocole MCP acceptées, la plus récente d'abord.
@@ -55,32 +56,6 @@ type Server struct {
 	MaxOutput int        // octets de sortie conservés par flux (défaut 256 Kio)
 	Version   string
 }
-
-type request struct {
-	JSONRPC string          `json:"jsonrpc"`
-	ID      json.RawMessage `json:"id,omitempty"`
-	Method  string          `json:"method"`
-	Params  json.RawMessage `json:"params,omitempty"`
-}
-
-type rpcError struct {
-	Code    int    `json:"code"`
-	Message string `json:"message"`
-}
-
-type response struct {
-	JSONRPC string          `json:"jsonrpc"`
-	ID      json.RawMessage `json:"id"`
-	Result  any             `json:"result,omitempty"`
-	Error   *rpcError       `json:"error,omitempty"`
-}
-
-const (
-	errParse          = -32700
-	errInvalidRequest = -32600
-	errMethod         = -32601
-	errParams         = -32602
-)
 
 func (s *Server) maxBody() int64 {
 	if s.MaxBody > 0 {
@@ -120,29 +95,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "instance introuvable", http.StatusNotFound)
 		return
 	}
-	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, s.maxBody()))
-	if err != nil {
-		reply(w, response{JSONRPC: "2.0", ID: json.RawMessage("null"), Error: &rpcError{errInvalidRequest, "requête trop volumineuse"}})
-		return
-	}
-	var req request
-	if err := json.Unmarshal(body, &req); err != nil || req.JSONRPC != "2.0" {
-		reply(w, response{JSONRPC: "2.0", ID: json.RawMessage("null"), Error: &rpcError{errParse, "message JSON-RPC 2.0 attendu (les lots ne sont pas pris en charge)"}})
-		return
-	}
-	if len(req.ID) == 0 || req.Method == "" {
-		w.WriteHeader(http.StatusAccepted) // notification
-		return
-	}
-	res := response{JSONRPC: "2.0", ID: req.ID}
-	res.Result, res.Error = s.call(r.Context(), &session{inst: inst, tok: tok}, req)
-	reply(w, res)
-}
-
-func reply(w http.ResponseWriter, res response) {
-	w.Header().Set("Content-Type", "application/json")
-	w.Header().Set("Cache-Control", "no-store")
-	_ = json.NewEncoder(w).Encode(res)
+	s.protocol(&session{inst: inst, tok: tok}).ServeHTTP(w, r)
 }
 
 // session regroupe ce qu'un appel d'outil doit connaître.
@@ -151,67 +104,34 @@ type session struct {
 	tok  tokens.Token
 }
 
-func (s *Server) call(ctx context.Context, ses *session, req request) (any, *rpcError) {
-	switch req.Method {
-	case "initialize":
-		var p struct {
-			ProtocolVersion string `json:"protocolVersion"`
-		}
-		_ = json.Unmarshal(req.Params, &p)
-		v := protocolVersions[0]
-		if slices.Contains(protocolVersions, p.ProtocolVersion) {
-			v = p.ProtocolVersion
-		}
-		return map[string]any{
-			"protocolVersion": v,
-			"capabilities":    map[string]any{"tools": map[string]any{"listChanged": false}},
-			"serverInfo":      map[string]any{"name": "laboxpilot", "title": "laBoxPilot : " + ses.inst.Name, "version": s.Version},
-			"instructions":    instructions(ses.inst),
-		}, nil
-	case "ping":
-		return map[string]any{}, nil
-	case "tools/list":
-		var list []toolDef
-		for _, d := range defs {
-			if ses.inst.ToolEnabled(d.Name) {
-				if d.Name == "exec" && ses.inst.Root {
-					d = execRootDef()
-				}
-				list = append(list, d)
-			}
-		}
-		return map[string]any{"tools": list}, nil
-	case "tools/call":
-		var p struct {
-			Name      string          `json:"name"`
-			Arguments json.RawMessage `json:"arguments"`
-		}
-		if json.Unmarshal(req.Params, &p) != nil {
-			return nil, &rpcError{errParams, "paramètres invalides"}
-		}
-		h, ok := handlers[p.Name]
-		if !ok {
-			return nil, &rpcError{errParams, "outil inconnu : " + p.Name}
-		}
-		if len(p.Arguments) == 0 || string(p.Arguments) == "null" {
-			p.Arguments = json.RawMessage("{}")
-		}
-		if !ses.inst.ToolEnabled(p.Name) {
-			return toolError(argError("outil désactivé pour cette instance : " + p.Name)), nil
-		}
-		start := time.Now()
-		out, rec, err := h(&toolCall{s: s, ctx: ctx, inst: ses.inst}, p.Arguments)
-		s.record(ses, p.Name, rec, err, time.Since(start))
-		if err != nil {
-			return toolError(err), nil
-		}
-		text, _ := json.MarshalIndent(out, "", " ")
-		return map[string]any{
-			"content":           []any{map[string]any{"type": "text", "text": string(text)}},
-			"structuredContent": out,
-		}, nil
+// protocol construit le serveur vBlogLib/mcp de l'instance : consignes, outils
+// activés (exec avec as_root si l'accès root est ouvert), journal d'audit. Il est
+// refait à chaque requête : la configuration de l'instance peut changer entre deux
+// appels, et la construction ne coûte que quelques allocations.
+func (s *Server) protocol(ses *session) *vmcp.Server {
+	p := &vmcp.Server{
+		Name: "laboxpilot", Title: "laBoxPilot : " + ses.inst.Name, Version: s.Version,
+		Instructions: instructions(ses.inst), MaxBody: s.maxBody(),
+		Enabled:   func(_ context.Context, tool string) bool { return ses.inst.ToolEnabled(tool) },
+		ErrorText: errorText,
 	}
-	return nil, &rpcError{errMethod, "méthode inconnue : " + req.Method}
+	for _, d := range defs {
+		if d.Name == "exec" && ses.inst.Root {
+			d = execRootDef()
+		}
+		h := handlers[d.Name]
+		name := d.Name
+		p.Add(vmcp.Tool{
+			Name: d.Name, Description: d.Description, Schema: d.InputSchema, ReadOnly: d.ReadOnly,
+			Handler: func(ctx context.Context, raw json.RawMessage) (any, error) {
+				start := time.Now()
+				out, rec, err := h(&toolCall{s: s, ctx: ctx, inst: ses.inst}, raw)
+				s.record(ses, name, rec, err, time.Since(start))
+				return out, err
+			},
+		})
+	}
+	return p
 }
 
 // record consigne l'appel dans le journal d'audit.
@@ -234,23 +154,17 @@ func (s *Server) record(ses *session, tool string, rec *auditInfo, err error, d 
 	}
 }
 
-// toolError renvoie une erreur d'outil lisible par le modèle (isError).
-func toolError(err error) map[string]any {
-	msg := err.Error()
-	var arg argError
+// errorText traduit les erreurs Docker en message lisible par le modèle ; les
+// autres (ok=false) sont journalisées et masquées par vBlogLib/mcp.
+func errorText(err error) (string, bool) {
 	var de *docker.Error
 	switch {
-	case errors.As(err, &arg):
 	case errors.Is(err, docker.ErrTooLarge), errors.Is(err, docker.ErrNotRegular):
+		return err.Error(), true
 	case docker.IsNotFound(err):
-		msg = "introuvable : " + msg
+		return "introuvable : " + err.Error(), true
 	case errors.As(err, &de) && de.Status == http.StatusConflict:
-		msg = "l'instance n'est pas démarrée"
-	case errors.Is(err, context.DeadlineExceeded):
-		msg = "délai dépassé"
-	default:
-		slog.Error("mcp", "err", err)
-		msg = "erreur interne (voir les journaux du serveur)"
+		return "l'instance n'est pas démarrée", true
 	}
-	return map[string]any{"content": []any{map[string]any{"type": "text", "text": msg}}, "isError": true}
+	return "", false
 }

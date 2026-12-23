@@ -10,8 +10,8 @@
 //	DELETE /api/tokens/{id}                 révocation
 //	GET    /api/audit?n=100                 journal d'audit (filtré selon les droits)
 //	GET    /api/audit/stream?n=500          suivi en direct (SSE) : instantané puis nouveaux événements
-//	POST   /api/account/password            changement du mot de passe (compte local)
-//	GET|POST /api/admin/users, PATCH|DELETE /api/admin/users/{id}   comptes (administrateur)
+//	POST   /api/account/password, PATCH /api/account   compte connecté (vBlogLib/stdapi)
+//	GET|POST /api/admin/users, PATCH|DELETE /api/admin/users/{id}   comptes (administrateur, vBlogLib/stdapi)
 //
 // Droits : un administrateur voit et gère tout ; un utilisateur gère les instances
 // qu'il a créées (champ Owner) et les jetons qu'il a émis. Une instance créée par
@@ -34,8 +34,9 @@ import (
 	"sync"
 	"time"
 
+	"gitea.vlab.bzh/vLab-BZH/vBlogLib/auth"
+	"gitea.vlab.bzh/vLab-BZH/vBlogLib/stdapi"
 	"github.com/vLab-BZH/laboxpilot/internal/audit"
-	"github.com/vLab-BZH/laboxpilot/internal/auth"
 	"github.com/vLab-BZH/laboxpilot/internal/docker"
 	"github.com/vLab-BZH/laboxpilot/internal/instances"
 	"github.com/vLab-BZH/laboxpilot/internal/recordings"
@@ -98,7 +99,6 @@ type Metrics interface {
 // Handler renvoie le gestionnaire de l'interface : API, authentification et fichiers statiques.
 func (s *Server) Handler() http.Handler {
 	mux := http.NewServeMux()
-	mux.HandleFunc("GET /api/me", s.me)
 	mux.HandleFunc("GET /api/about", s.about)
 	mux.HandleFunc("GET /api/instances", s.listInstances)
 	mux.HandleFunc("GET /api/instances/stats", s.instanceStats)
@@ -142,13 +142,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("DELETE /api/tokens/{id}", s.revokeToken)
 	mux.HandleFunc("GET /api/audit", s.readAudit)
 	mux.HandleFunc("GET /api/audit/stream", s.streamAudit)
-	if s.Accounts != nil {
-		mux.HandleFunc("POST /api/account/password", s.changePassword)
-		mux.HandleFunc("GET /api/admin/users", s.adminUsers)
-		mux.HandleFunc("POST /api/admin/users", s.adminCreateUser)
-		mux.HandleFunc("PATCH /api/admin/users/{id}", s.adminPatchUser)
-		mux.HandleFunc("DELETE /api/admin/users/{id}", s.adminDeleteUser)
-	}
+	s.registerStdAPI(mux)
 	if s.Auth != nil {
 		s.Auth.Register(mux)
 	}
@@ -162,7 +156,7 @@ func (s *Server) Handler() http.Handler {
 
 	var h http.Handler = mux
 	if s.Auth != nil {
-		h = s.Auth.Middleware(h, func(p string) bool { return p == "/api/me" })
+		h = s.Auth.Middleware(h, stdapi.PublicPath)
 	}
 	return secure(sameOrigin(h))
 }
@@ -323,64 +317,6 @@ func (s *Server) Record(c Caller, tool, instance string, args map[string]any, er
 }
 
 // --- Session et catalogue -----------------------------------------------------------------
-
-type meResponse struct {
-	Version      string                   `json:"version"`
-	Mode         string                   `json:"mode"`
-	Local        bool                     `json:"local"`
-	OIDC         bool                     `json:"oidc"`
-	OIDCName     string                   `json:"oidcName,omitempty"`
-	Registration string                   `json:"registration"`
-	Setup        bool                     `json:"setup,omitempty"`
-	PublicURL    string                   `json:"publicUrl"`
-	Distros      []string                 `json:"distros"`
-	Tools        []string                 `json:"tools"`
-	DefaultTools []string                 `json:"defaultTools"`
-	Console      bool                     `json:"console"`
-	Limits       instances.ResourceLimits `json:"limits"`
-	RecordInput  bool                     `json:"recordInput,omitempty"`
-
-	User        *meUser `json:"user,omitempty"`
-	Admin       bool    `json:"admin"`
-	Logout      string  `json:"logout,omitempty"`
-	CanChangePW bool    `json:"canChangePassword,omitempty"`
-	Pending     int     `json:"pending,omitempty"`
-}
-
-type meUser struct {
-	ID       string `json:"id"`
-	Name     string `json:"name"`
-	Email    string `json:"email,omitempty"`
-	Role     string `json:"role"`
-	Provider string `json:"provider,omitempty"`
-}
-
-func (s *Server) me(w http.ResponseWriter, r *http.Request) {
-	m := meResponse{
-		Version: s.Version, Mode: s.Mode, Local: s.Mode == "local" || s.Mode == "both",
-		OIDC: s.Mode == "oidc" || s.Mode == "both", OIDCName: s.OIDCName, Registration: s.Registration,
-		PublicURL: s.PublicURL, Distros: s.Instances.Distros(),
-		Tools: instances.KnownTools, DefaultTools: instances.DefaultTools,
-		Console: s.Recordings != nil && s.OpenTTY != nil, RecordInput: s.RecordInput,
-		Limits: s.Instances.Limits(r.Context()),
-	}
-	if m.Local && s.Accounts != nil {
-		m.Setup = s.Accounts.NeedsSetup()
-	}
-	if s.Mode == "none" {
-		m.User = &meUser{ID: NoAuthUser, Name: "Utilisateur", Role: auth.RoleAdmin}
-		m.Admin = true
-	} else if u := auth.UserFrom(r.Context()); u != nil {
-		m.User = &meUser{ID: u.ID, Name: u.Name, Email: u.Email, Role: u.Role, Provider: u.Provider}
-		m.Admin = u.Role == auth.RoleAdmin
-		m.Logout = "/auth/logout"
-		m.CanChangePW = u.Provider == auth.ProviderLocal
-		if m.Admin && s.Accounts != nil {
-			m.Pending = s.Accounts.PendingCount()
-		}
-	}
-	writeJSON(w, http.StatusOK, m)
-}
 
 // --- Instances ---------------------------------------------------------------------------------
 
@@ -1391,117 +1327,4 @@ func (s *Server) streamAudit(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}
-}
-
-// --- Compte et administration --------------------------------------------------------------------
-
-func accountErr(w http.ResponseWriter, err error) {
-	switch {
-	case errors.Is(err, auth.ErrNoAccount):
-		writeErr(w, http.StatusNotFound, err.Error())
-	case errors.Is(err, auth.ErrBadCredentials):
-		writeErr(w, http.StatusForbidden, "mot de passe actuel incorrect")
-	case errors.Is(err, auth.ErrInvalidAccount), errors.Is(err, auth.ErrLastAdmin), errors.Is(err, auth.ErrAccountExists):
-		writeErr(w, http.StatusBadRequest, err.Error())
-	default:
-		slog.Error("compte", "err", err)
-		writeErr(w, http.StatusInternalServerError, "erreur interne")
-	}
-}
-
-func (s *Server) changePassword(w http.ResponseWriter, r *http.Request) {
-	c, ok := s.need(w, r)
-	if !ok {
-		return
-	}
-	var req struct {
-		Current string `json:"current"`
-		New     string `json:"new"`
-	}
-	if !decode(w, r, &req) {
-		return
-	}
-	if err := s.Accounts.ChangePassword(c.ID, req.Current, req.New); err != nil {
-		accountErr(w, err)
-		return
-	}
-	w.WriteHeader(http.StatusNoContent)
-}
-
-func (s *Server) adminUsers(w http.ResponseWriter, r *http.Request) {
-	if _, ok := s.needAdmin(w, r); !ok {
-		return
-	}
-	writeJSON(w, http.StatusOK, s.Accounts.List())
-}
-
-func (s *Server) adminCreateUser(w http.ResponseWriter, r *http.Request) {
-	c, ok := s.needAdmin(w, r)
-	if !ok {
-		return
-	}
-	var req struct {
-		Username, Name, Email, Password, Role string
-	}
-	if !decode(w, r, &req) {
-		return
-	}
-	acc, err := s.Accounts.CreateLocal(auth.NewAccount{Username: req.Username, Name: req.Name, Email: req.Email,
-		Password: req.Password, Role: req.Role, Status: auth.StatusActive})
-	s.Record(c, "ui:user.create", "", map[string]any{"user": req.Username, "role": req.Role}, err)
-	if err != nil {
-		accountErr(w, err)
-		return
-	}
-	writeJSON(w, http.StatusCreated, acc.Info())
-}
-
-func (s *Server) adminPatchUser(w http.ResponseWriter, r *http.Request) {
-	c, ok := s.needAdmin(w, r)
-	if !ok {
-		return
-	}
-	var req struct {
-		Name     *string `json:"name"`
-		Email    *string `json:"email"`
-		Role     *string `json:"role"`
-		Status   *string `json:"status"`
-		Password *string `json:"password"`
-	}
-	if !decode(w, r, &req) {
-		return
-	}
-	id := r.PathValue("id")
-	acc, err := s.Accounts.Update(id, auth.Patch{Name: req.Name, Email: req.Email, Role: req.Role, Status: req.Status, Password: req.Password})
-	s.Record(c, "ui:user.update", "", map[string]any{"user": id, "role": req.Role, "status": req.Status, "password": req.Password != nil}, err)
-	if err != nil {
-		accountErr(w, err)
-		return
-	}
-	writeJSON(w, http.StatusOK, acc.Info())
-}
-
-func (s *Server) adminDeleteUser(w http.ResponseWriter, r *http.Request) {
-	c, ok := s.needAdmin(w, r)
-	if !ok {
-		return
-	}
-	id := r.PathValue("id")
-	if id == c.ID {
-		writeErr(w, http.StatusBadRequest, "vous ne pouvez pas supprimer votre propre compte")
-		return
-	}
-	err := s.Accounts.Delete(id)
-	s.Record(c, "ui:user.delete", "", map[string]any{"user": id}, err)
-	if err != nil {
-		accountErr(w, err)
-		return
-	}
-	// Ses jetons ne doivent pas lui survivre.
-	for _, t := range s.Tokens.List() {
-		if t.Owner == id {
-			_ = s.Tokens.Revoke(t.ID)
-		}
-	}
-	w.WriteHeader(http.StatusNoContent)
 }

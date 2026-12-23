@@ -4,6 +4,8 @@ services:
   laboxpilot:
     build:
       context: .
+      # Accès en lecture au dépôt privé vBlogLib (voir secrets: en bas de fichier).
+      secrets: [gitea_netrc]
       # Version affichée dans « À propos » (menu latéral) : celle du code par défaut,
       # date du build comprise ; pour forcer d'autres valeurs, ex. :
       # LABOXPILOT_VERSION=1.0.2 LABOXPILOT_COMMIT=$(git rev-parse --short HEAD) BUILD_DATE=$(date -u +%F) docker compose build
@@ -132,3 +134,12 @@ networks:
     external: true
   backend:
     internal: true
+
+secrets:
+  # Fichier netrc (0600, hors du dépôt) avec un jeton Gitea read:repository :
+  #   machine gitea.vlab.bzh
+  #   login <compte>
+  #   password <jeton>
+  # Chemin : GITEA_NETRC dans le .env, sinon ./gitea.netrc (ignoré par git).
+  gitea_netrc:
+    file: ${GITEA_NETRC:-./gitea.netrc}
