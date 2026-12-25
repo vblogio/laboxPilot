@@ -33,16 +33,32 @@ func (s *Server) registerStdAPI(mux *http.ServeMux) {
 	mux.Handle("POST /api/account/password", std)
 	mux.Handle("PATCH /api/account", std)
 	mux.Handle("GET /api/admin/users", std)
-	mux.Handle("POST /api/admin/users", s.audited("ui:user.create", std, func(_ *http.Request, body map[string]any) map[string]any {
-		return map[string]any{"user": body["username"], "role": body["role"]}
+	mux.Handle("POST /api/admin/users", s.audited("ui:user.create", std, func(_ *http.Request, body userBody) map[string]any {
+		return map[string]any{"user": body.Username, "role": value(body.Role)}
 	}))
-	mux.Handle("PATCH /api/admin/users/{id}", s.audited("ui:user.update", std, func(r *http.Request, body map[string]any) map[string]any {
-		_, pw := body["password"]
-		return map[string]any{"user": r.PathValue("id"), "role": body["role"], "status": body["status"], "password": pw}
+	mux.Handle("PATCH /api/admin/users/{id}", s.audited("ui:user.update", std, func(r *http.Request, body userBody) map[string]any {
+		return map[string]any{"user": r.PathValue("id"), "role": body.Role, "status": body.Status, "password": body.Password != nil}
 	}))
-	mux.Handle("DELETE /api/admin/users/{id}", s.audited("ui:user.delete", std, func(r *http.Request, _ map[string]any) map[string]any {
+	mux.Handle("DELETE /api/admin/users/{id}", s.audited("ui:user.delete", std, func(r *http.Request, _ userBody) map[string]any {
 		return map[string]any{"user": r.PathValue("id")}
 	}))
+}
+
+// userBody : champs d'une requête d'administration qui vont au journal. Décodé
+// comme dans stdapi (clés insensibles à la casse) : {"Role":"admin"} agit, il
+// doit donc aussi être journalisé.
+type userBody struct {
+	Username string  `json:"username"`
+	Role     *string `json:"role"`
+	Status   *string `json:"status"`
+	Password *string `json:"password"`
+}
+
+func value(p *string) string {
+	if p == nil {
+		return ""
+	}
+	return *p
 }
 
 // meExtra : champs propres à laBoxPilot dans GET /api/me (catalogue, limites, console).
@@ -100,17 +116,23 @@ func (e auditError) Error() string { return string(e) }
 // appels d'un administrateur avec un corps JSON valide sont consignés (comme
 // avant la migration). args extrait du corps ce qui va au journal, jamais un
 // mot de passe.
-func (s *Server) audited(tool string, next http.Handler, args func(r *http.Request, body map[string]any) map[string]any) http.Handler {
+func (s *Server) audited(tool string, next http.Handler, args func(r *http.Request, body userBody) map[string]any) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		c, ok := s.Who(r)
 		if !ok || !c.Admin {
 			next.ServeHTTP(w, r)
 			return
 		}
-		var body map[string]any
+		var body userBody
 		if r.Body != nil && r.Method != http.MethodDelete {
 			raw, err := io.ReadAll(http.MaxBytesReader(w, r.Body, 1<<20))
-			if err != nil || json.Unmarshal(raw, &body) != nil {
+			if err != nil {
+				// Ne pas transmettre un corps tronqué : il pourrait rester un JSON
+				// valide (remplissage d'espaces) et agir sans être journalisé.
+				writeErr(w, http.StatusBadRequest, "requête JSON invalide")
+				return
+			}
+			if json.Unmarshal(raw, &body) != nil {
 				r.Body = io.NopCloser(bytes.NewReader(raw))
 				next.ServeHTTP(w, r) // stdapi répond 400 : rien à journaliser
 				return

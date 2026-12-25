@@ -1,7 +1,9 @@
 package web
 
 import (
+	"bytes"
 	"encoding/json"
+	"net/http"
 	"strings"
 	"testing"
 
@@ -57,4 +59,37 @@ func TestRoutesStandard(t *testing.T) {
 	if got["ui:user.create"] != 2 || got["ui:user.update"] != 1 || got["ui:user.delete"] != 1 || failed != 1 {
 		t.Fatalf("journal des comptes : %v (échecs %d)", got, failed)
 	}
+}
+
+// Le journal voit ce que stdapi applique : clés en majuscules comprises, et un
+// corps de plus de 1 Mio est refusé au lieu d'agir sans trace.
+func TestAuditComptesSansEchappatoire(t *testing.T) {
+	ts, _ := setup(t)
+	admin := newClient(t, ts.URL)
+	admin.want(201, "POST", "/auth/local/register", map[string]string{"username": "alice", "name": "Alice", "password": "motdepasse-alice"})
+
+	admin.want(201, "POST", "/api/admin/users", map[string]string{"Username": "carol", "Password": "motdepasse-carol", "Role": "admin"})
+	big := json.RawMessage(`{"username":"dave","password":"motdepasse-dave-1"}`)
+	padded := append(append([]byte{}, big...), bytes.Repeat([]byte(" "), 1<<20)...)
+	req, _ := http.NewRequest("POST", ts.URL+"/api/admin/users", bytes.NewReader(padded))
+	resp, err := admin.c.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != 400 {
+		t.Fatalf("corps de plus de 1 Mio : %d, attendu 400", resp.StatusCode)
+	}
+	if list := admin.want(200, "GET", "/api/admin/users", nil); strings.Contains(string(list), "dave") {
+		t.Fatal("compte créé par un corps trop gros")
+	}
+
+	var evs []audit.Event
+	json.Unmarshal(admin.want(200, "GET", "/api/audit", nil), &evs)
+	for _, e := range evs {
+		if e.Tool == "ui:user.create" && e.Args["user"] == "carol" && e.Args["role"] == "admin" {
+			return
+		}
+	}
+	t.Fatalf("création de carol en administratrice absente du journal : %+v", evs)
 }

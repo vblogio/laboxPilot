@@ -158,6 +158,7 @@ Une seule dépendance Go : vBlogLib (v0.10.1, MIT, dépôt Gitea privé `vLab-BZ
 
 | Version | Date | Nouveautés |
 |---|---|---|
+| 1.1.0 | 2026-12-25 | Authentification, routes de compte et protocole MCP fournis par vBlogLib v0.10.1. Les jetons `lbp_` et les comptes existants sont conservés. À la mise à jour : créer `gitea.netrc` avant `docker compose build` (voir [Démarrage](#démarrage)), et chaque utilisateur se reconnecte une fois (cookies renommés). En OIDC avec `OIDC_ADMIN_GROUPS` ou `OIDC_ADMIN_EMAILS`, ces réglages décident seuls du rôle des comptes SSO, y compris pour le dernier administrateur. |
 | [1.0.2](https://gitea.vlab.bzh/vLab-BZH/laboxpilot/releases/tag/v1.0.2) | 2026-12-15 | Correctif : `docker compose build` échouait en 1.0.1 (test lisant `images/`, absent du contexte de build). Version portée par le code (plus de « dev » dans « À propos »), nouvelle icône, logo et lien vBlog.io dans « À propos » ; fenêtre « Assistant » compactée sur une page (point d'entrée en double retiré, création du jeton sur une ligne). |
 | [1.0.1](https://gitea.vlab.bzh/vLab-BZH/laboxpilot/releases/tag/v1.0.1) | 2026-12-15 | Première version officielle. Dockerfile équivalent par instance, en plus du compose (onglet « Dockerfile » de la fenêtre Compose, [guide](doc/fonctions.md#instances-et-interface)) ; révocation des jetons MCP dans la fenêtre « Assistant » de l'instance. |
 | 1.0.0-beta | | Version bêta. |
