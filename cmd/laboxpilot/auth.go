@@ -11,7 +11,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/vLab-BZH/laboxpilot/internal/auth"
+	"gitea.vlab.bzh/vLab-BZH/vBlogLib/auth"
 )
 
 // authentication prépare l'authentification de l'interface : comptes locaux et/ou
@@ -39,6 +39,7 @@ func authentication(ctx context.Context, mode, dataDir, registration string) (*a
 	}
 	secureCookies := strings.HasPrefix(publicURL(), "https://") || strings.HasPrefix(os.Getenv("OIDC_REDIRECT_URL"), "https://")
 	sessions := auth.NewSessions(secret, ttl, secureCookies)
+	sessions.CookiePrefix = "laboxpilot" // cookies propres à l'app (laboxpilot_session, laboxpilot_oidc)
 
 	a := auth.New(&auth.Auth{
 		Accounts:     accounts,

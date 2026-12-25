@@ -12,6 +12,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	vmcp "gitea.vlab.bzh/vLab-BZH/vBlogLib/mcp"
 	"github.com/vLab-BZH/laboxpilot/internal/docker"
 	"github.com/vLab-BZH/laboxpilot/internal/instances"
 )
@@ -25,12 +26,8 @@ const (
 	auditTrunc   = 500 // runes conservées par argument dans le journal
 )
 
-// argError est une erreur due aux arguments : son message est montré tel quel.
-type argError string
-
-func (e argError) Error() string { return string(e) }
-
-func argf(format string, a ...any) error { return argError(fmt.Sprintf(format, a...)) }
+// argf : erreur due aux arguments, montrée telle quelle au modèle (vBlogLib/mcp.ArgError).
+func argf(format string, a ...any) error { return vmcp.Argf(format, a...) }
 
 // auditInfo : ce qu'un outil verse au journal (jamais le contenu des fichiers).
 type auditInfo struct {
@@ -47,18 +44,13 @@ type toolCall struct {
 type handler func(c *toolCall, raw json.RawMessage) (any, *auditInfo, error)
 
 type toolDef struct {
-	Name        string         `json:"name"`
-	Description string         `json:"description"`
-	InputSchema map[string]any `json:"inputSchema"`
+	Name        string
+	Description string
+	InputSchema map[string]any
+	ReadOnly    bool // annotation readOnlyHint
 }
 
-func obj(required []string, props map[string]any) map[string]any {
-	m := map[string]any{"type": "object", "properties": props, "additionalProperties": false}
-	if len(required) > 0 {
-		m["required"] = required
-	}
-	return m
-}
+var obj = vmcp.Obj
 
 var defs = []toolDef{
 	{
@@ -75,6 +67,7 @@ var defs = []toolDef{
 	},
 	{
 		Name:        "read_file",
+		ReadOnly:    true,
 		Description: "Lit un fichier de /work. Le contenu est renvoyé en UTF-8, ou en base64 s'il n'est pas du texte.",
 		InputSchema: obj([]string{"path"}, map[string]any{
 			"path":      map[string]any{"type": "string", "description": "Chemin dans /work (relatif à /work ou absolu)."},
@@ -95,6 +88,7 @@ var defs = []toolDef{
 	},
 	{
 		Name:        "list_dir",
+		ReadOnly:    true,
 		Description: "Liste le contenu d'un dossier de /work (1000 entrées au plus), avec type, taille et date de modification.",
 		InputSchema: obj(nil, map[string]any{
 			"path": map[string]any{"type": "string", "description": "Dossier dans /work (défaut /work)."},

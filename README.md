@@ -55,6 +55,8 @@ Un administrateur voit et gère tout. Un utilisateur gère les instances qu'il a
 
 ```bash
 cp .env.example .env                          # adapter PUBLIC_URL
+# vBlogLib (dépôt privé) : netrc avec un jeton Gitea read:repository, lu au build (secret gitea_netrc)
+printf 'machine gitea.vlab.bzh\nlogin <compte>\npassword <jeton>\n' > gitea.netrc && chmod 600 gitea.netrc
 docker compose up -d --build                  # images d'instances (debian, ubuntu), serveur + proxy
 docker compose exec laboxpilot /laboxpilot instance create dev --distro debian
 docker compose exec laboxpilot /laboxpilot token create --name claude --instance dev --ttl 720h
@@ -150,12 +152,13 @@ bash scripts/dev.sh                  # interface sur http://localhost:8092, depu
 
 `smoke.sh` travaille sur une copie dans `~/laboxpilot-smoke` (Docker Desktop refuse parfois les bind mounts sous `~/Documents`), n'utilise que ses propres noms (instances `smoke` et `ubu`, port 8091) et ne conserve que les images construites.
 
-Bibliothèque standard de Go uniquement, aucune dépendance. Le client Docker (`internal/docker`) parle HTTP à `DOCKER_HOST` (socket unix ou TCP).
+Une seule dépendance Go : vBlogLib (v0.10.1, MIT, dépôt Gitea privé `vLab-BZH/vBlogLib`, elle-même sur la bibliothèque standard), qui fournit l'authentification (`auth` : comptes locaux, sessions, OIDC), les routes standard (`stdapi` : `/api/me`, `/api/account`, `/api/admin/users`) et le protocole MCP (`mcp`). Les jetons `lbp_` (portée par instance) restent propres à laBoxPilot (`internal/tokens`). Hors Docker, `GOPRIVATE=gitea.vlab.bzh/*` et un accès en lecture au dépôt (SSH ou `~/.netrc`) sont nécessaires. Le client Docker (`internal/docker`) parle HTTP à `DOCKER_HOST` (socket unix ou TCP).
 
 ## Versions
 
 | Version | Date | Nouveautés |
 |---|---|---|
+| 1.1.0 | 2026-12-25 | Authentification, routes de compte et protocole MCP fournis par vBlogLib v0.10.1. Les jetons `lbp_` et les comptes existants sont conservés. À la mise à jour : créer `gitea.netrc` avant `docker compose build` (voir [Démarrage](#démarrage)), et chaque utilisateur se reconnecte une fois (cookies renommés). En OIDC avec `OIDC_ADMIN_GROUPS` ou `OIDC_ADMIN_EMAILS`, ces réglages décident seuls du rôle des comptes SSO, y compris pour le dernier administrateur. |
 | [1.0.2](https://gitea.vlab.bzh/vLab-BZH/laboxpilot/releases/tag/v1.0.2) | 2026-12-15 | Correctif : `docker compose build` échouait en 1.0.1 (test lisant `images/`, absent du contexte de build). Version portée par le code (plus de « dev » dans « À propos »), nouvelle icône, logo et lien vBlog.io dans « À propos » ; fenêtre « Assistant » compactée sur une page (point d'entrée en double retiré, création du jeton sur une ligne). |
 | [1.0.1](https://gitea.vlab.bzh/vLab-BZH/laboxpilot/releases/tag/v1.0.1) | 2026-12-15 | Première version officielle. Dockerfile équivalent par instance, en plus du compose (onglet « Dockerfile » de la fenêtre Compose, [guide](doc/fonctions.md#instances-et-interface)) ; révocation des jetons MCP dans la fenêtre « Assistant » de l'instance. |
 | 1.0.0-beta | | Version bêta. |

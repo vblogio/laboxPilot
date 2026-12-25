@@ -15,8 +15,8 @@ import (
 	"sync"
 	"testing"
 
+	"gitea.vlab.bzh/vLab-BZH/vBlogLib/auth"
 	"github.com/vLab-BZH/laboxpilot/internal/audit"
-	"github.com/vLab-BZH/laboxpilot/internal/auth"
 	"github.com/vLab-BZH/laboxpilot/internal/docker"
 	"github.com/vLab-BZH/laboxpilot/internal/instances"
 	"github.com/vLab-BZH/laboxpilot/internal/recordings"
@@ -651,4 +651,32 @@ func TestPurgeTraces(t *testing.T) {
 	if len(evs) != 1 || evs[0].Tool != "ui:maintenance.traces" || !evs[0].OK {
 		t.Fatalf("journal après purge : %+v", evs)
 	}
+}
+
+// meResponse : forme de GET /api/me (stdapi.Me + champs de meExtra), pour les tests.
+type meResponse struct {
+	Version      string                   `json:"version"`
+	Mode         string                   `json:"mode"`
+	Local        bool                     `json:"local"`
+	OIDC         bool                     `json:"oidc"`
+	Registration string                   `json:"registration"`
+	Setup        bool                     `json:"setup"`
+	Title        string                   `json:"title"`
+	PublicURL    string                   `json:"publicUrl"`
+	Distros      []string                 `json:"distros"`
+	Tools        []string                 `json:"tools"`
+	DefaultTools []string                 `json:"defaultTools"`
+	Console      bool                     `json:"console"`
+	Limits       instances.ResourceLimits `json:"limits"`
+	RecordInput  bool                     `json:"recordInput"`
+	User         *struct {
+		ID       string `json:"id"`
+		Name     string `json:"name"`
+		Role     string `json:"role"`
+		Provider string `json:"provider"`
+	} `json:"user"`
+	Admin       bool   `json:"admin"`
+	Logout      string `json:"logout"`
+	CanChangePW bool   `json:"canChangePassword"`
+	Pending     int    `json:"pending"`
 }
